@@ -12,13 +12,16 @@
 ### Catalogue, Options & Promotions
 | Méthode | Chemin | Accès / Rôles | Description | Codes HTTP |
 |---|---|---|---|---|
-| `GET` | `/api/v1/menus` | Public | Lister les menus actifs (avec accompagnements & suppléments liés) | `200` |
+| `GET` | `/api/v1/menus` | Public / `ADMIN` | Lister menus (`?inclureInactifs=true` réservé `ADMIN`) | `200`, `403` |
 | `POST` | `/api/v1/menus` | `ADMIN` | Créer un menu (`PLAT_CUISINE` requiert ≥ 1 accompagnement) | `201`, `403`, `404`, `409`, `422` |
+| `PATCH` | `/api/v1/menus/{id}` | `ADMIN` | Modifier un menu, son statut ou ses accompagnements/suppléments | `200`, `403`, `404`, `409`, `422` |
+| `DELETE` | `/api/v1/menus/{id}` | `ADMIN` | Retirer un menu (`UC-12` : refusé `409` si produits actifs liés) | `200`, `403`, `404`, `409` |
 | `GET` | `/api/v1/menus/options` | Public | Lister tous les accompagnements actifs et suppléments autorisés | `200` |
 | `POST` | `/api/v1/menus/options` | `ADMIN` | Créer un `ACCOMPAGNEMENT` ou `SUPPLEMENT` | `201`, `403`, `422` |
-| `GET` | `/api/v1/produits` | Public | Lister produits (`?categorie=...&disponible=true`) | `200` |
-| `POST` | `/api/v1/produits` | `FOURNISSEUR`, `ADMIN` | Publier un produit rattaché à un menu | `201`, `403`, `404`, `409`, `422` |
-| `PATCH` | `/api/v1/produits/{id}` | `FOURNISSEUR` (owner), `ADMIN` | Modifier prix/stock/description (verrou optimiste `version`) | `200`, `403`, `404`, `409`, `422` |
+| `GET` | `/api/v1/produits` | Public / `FOURNISSEUR` | Lister produits (`?categorie=...&disponible=true`, ou `?mine=true` pour mes produits incl. brouillons) | `200`, `401`, `403` |
+| `GET` | `/api/v1/produits/{id}` | Public (owner/admin si `BROUILLON`) | Fiche détaillée produit + `accompagnements` & `supplements` du menu (`404` si `RETIRE`) | `200`, `404` |
+| `POST` | `/api/v1/produits` | `FOURNISSEUR`, `ADMIN` | Publier un produit rattaché à un menu (`imageUrl` supporté) | `201`, `403`, `404`, `409`, `422` |
+| `PATCH` | `/api/v1/produits/{id}` | `FOURNISSEUR` (owner), `ADMIN` | Modifier prix/stock/image/description (verrou optimiste `version`) | `200`, `403`, `404`, `409`, `422` |
 | `DELETE` | `/api/v1/produits/{id}` | `FOURNISSEUR` (owner), `ADMIN` | Retirer produit (`RETIRE`) et purger des paniers | `200`, `403`, `404` |
 | `GET` | `/api/v1/promotions` | Public | Lister promotions (`?statut=ACTIVE\|PROGRAMMEE\|ANNULEE`) | `200` |
 | `POST` | `/api/v1/promotions` | `ADMIN` | Créer une promo (`produits` OU `menus`) | `201`, `403`, `404`, `422` |
@@ -29,14 +32,22 @@
 |---|---|---|---|---|
 | `GET` | `/api/v1/panier/lignes` | Public (`Visiteur` via `X-Visitor-Token` ou `CLIENT`) | Consulter le panier courant | `200` |
 | `POST` | `/api/v1/panier/lignes` | Public (`Visiteur` / `CLIENT`) | Ajouter produit + accompagnement + suppléments | `200`, `409`, `422` |
+| `PATCH` | `/api/v1/panier/lignes/{id}` | Public (`Visiteur` / `CLIENT`) | Fixer quantité `>= 1` (`422` si `0`, `409` si > stock) ; renvoie panier complet | `200`, `404`, `409`, `422` |
 | `DELETE` | `/api/v1/panier/lignes/{id}` | Public (`Visiteur` / `CLIENT`) | Supprimer une ligne du panier | `200`, `404` |
-| `GET` | `/api/v1/commandes` | `CLIENT` (ses commandes), `ADMIN` (toutes) | Historique paginé (`?statut=...`) | `200`, `401` |
-| `GET` | `/api/v1/commandes/{id}` | `CLIENT` (propriétaire), `ADMIN` | Détail complet + lignes + suppléments + historique statuts | `200`, `403`, `404` |
-| `POST` | `/api/v1/commandes` | Public (`Visiteur` / `CLIENT`) | Passer commande (`Idempotency-Key` UUID requis) | `201`, `403`, `409`, `422` |
+| `GET` | `/api/v1/commandes` | `CLIENT`, `FOURNISSEUR` (ses commandes), `ADMIN` | Historique paginé (`?statut=...`) ; téléphone client masqué côté fournisseur | `200`, `401` |
+| `GET` | `/api/v1/commandes/suivi` | Public (`Visiteur`) | Consulter une commande par `?reference=OKK-XXXX&telephone=+2376...` | `200`, `404` |
+| `GET` | `/api/v1/commandes/{id}` | `CLIENT`, `FOURNISSEUR`, `ADMIN` ou `Visiteur` (`?telephone=...`) | Détail complet + destinataire + adresse + lignes + historique | `200`, `403`, `404` |
+| `GET` | `/api/v1/commandes/{id}/livraison` | Idem `GET /commandes/{id}` | Retrouver la livraison & suivi GPS (`id_livraison: null` si pas encore prête) | `200`, `403`, `404` |
+| `GET` | `/api/v1/commandes/{id}/paiement` | `CLIENT` (owner), `LIVREUR` (assigné), `ADMIN` | Retrouver le paiement lié (`id_paiement`, `mode_paiement`, `statut_paiement`) | `200`, `403`, `404` |
+| `POST` | `/api/v1/commandes` | Public (`Visiteur` / `CLIENT`) | Passer commande (`Idempotency-Key` + destinataire/adresse) | `201`, `403`, `409`, `422` |
 | `POST` | `/api/v1/commandes/{id}/annuler` | `CLIENT` (avant prép.), `ADMIN` | Annuler commande avec `motifAnnulation` obligatoire | `200`, `403`, `404`, `409`, `422` |
 | `PATCH` | `/api/v1/commandes/{id}/preparation` | `FOURNISSEUR` (impliqué), `ADMIN` | Passer en `EN_PREPARATION` ou `PRETE` (crée la course Livraison) | `200`, `403`, `404`, `409`, `422` |
+| `GET` | `/api/v1/produits/{id}/avis` | Public | Lister avis approuvés d'un produit + `summary: {moyenne, nombre_avis}` | `200`, `404` |
 | `POST` | `/api/v1/produits/{id}/avis` | `CLIENT` (`LIVREE` vérifiée) | Déposer une note (1–5) + commentaire (1 avis par achat) | `201`, `403`, `409`, `422` |
 | `DELETE` | `/api/v1/produits/{id}/avis?idAvis=...` | `ADMIN` | Supprimer un avis modéré | `200`, `403`, `404`, `422` |
+| `GET` | `/api/v1/avis` | `FOURNISSEUR` (ses produits), `ADMIN` (tous) | Liste paginée pour modération (`?produit=&fournisseur=&statut=`) | `200`, `403`, `422` |
+| `GET` | `/api/v1/admin/tableau-de-bord` | `ADMIN` | KPIs CA jour/période, statuts, stock bas, livraisons/incidents, 10 dernières | `200`, `403`, `422` |
+| `GET` | `/api/v1/fournisseur/tableau-de-bord` | `FOURNISSEUR` | KPIs CA fournisseur, statuts, stocks bas, 10 dernières commandes | `200`, `403` |
 
 ---
 

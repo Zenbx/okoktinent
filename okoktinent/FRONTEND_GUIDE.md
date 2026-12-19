@@ -140,12 +140,14 @@ export interface Produit {
   menu_nom: string;
   categorie: string;
   fournisseur: string;
+  id_fournisseur: string;
   nom: string;
   prix_fcfa: string;
   poids_net_g: number;
   unite_vente: string;
   composition: string;
   allergenes: string;
+  image_url: string;
   stock_disponible: number;
   stock_reserve: number;
   stock_seuil_critique: number;
@@ -158,6 +160,11 @@ export interface Commande {
   reference: string;
   id_creneau_ref: string;
   id_zone_ref: string | null;
+  nom_destinataire: string;
+  tel_destinataire: string;
+  adresse_livraison: string;
+  repere_livraison: string;
+  nb_articles: number;
   mode_remise: 'LIVRAISON' | 'RETRAIT';
   canal_vente: 'EN_LIGNE' | 'VENTE_DIRECTE';
   montant_produits: string;
@@ -195,20 +202,21 @@ export interface SuiviLivraison {
 
 ## 7. Matrice des écrans Angular recommandés par rôle
 
-1. **Espace Public / Client (`/catalogue`, `/panier`, `/checkout`, `/commandes`, `/suivi/:id`, `/profil`)** :
-   * Catalogue menus + produits + promos actives (`GET /menus`, `/produits`, `/promotions`).
-   * Panier visiteur (`X-Visitor-Token`) ou client (`Authorization`).
-   * Checkout : sélection zone (`GET /zones`), créneau (`GET /creneaux?dateCible=...`), validation (`POST /commandes` + `Idempotency-Key`), puis paiement (`POST /paiements`) avec compte à rebours **15 minutes** et polling `GET /paiements/{id}`.
-   * Suivi temps réel : polling **30 s** sur `GET /livraisons/{id}/suivi` (avec `?reference=...&telephone=...` si visiteur).
+1. **Espace Public / Client (`/catalogue`, `/produit/:id`, `/panier`, `/checkout`, `/commandes`, `/suivi`, `/profil`)** :
+   * Catalogue menus + produits (`GET /menus`, `/produits`, `/produits/{id}`, `/produits/{id}/avis`, `/promotions`).
+   * Panier visiteur (`X-Visitor-Token`) ou client (`Authorization`) avec `PATCH /panier/lignes/{id}`.
+   * Checkout : sélection zone (`GET /zones`), créneau (`GET /creneaux?dateCible=...`), adresse & destinataire (`POST /commandes` + `Idempotency-Key`), puis paiement (`POST /paiements`) avec compte à rebours **15 minutes** et polling `GET /paiements/{id}?telephone=...` si visiteur.
+   * Suivi temps réel : `GET /commandes/{id}/livraison` ou `GET /livraisons/suivi?reference=...&telephone=...` toutes les **30 s**.
    * Dépôt d'avis (`POST /produits/{id}/avis`) uniquement sur commandes `LIVREE`.
-2. **Espace Fournisseur (`/fournisseur/produits`, `/fournisseur/commandes`)** :
+2. **Espace Fournisseur (`/fournisseur`, `/fournisseur/produits`, `/fournisseur/commandes`, `/fournisseur/avis`)** :
+   * Tableau de bord (`GET /fournisseur/tableau-de-bord`).
    * Changement de mot de passe obligatoire au premier login (`doitChangerMdp`).
-   * CRUD produits (`POST /produits`, `PATCH /produits/{id}` avec `version`, `DELETE /produits/{id}`).
-   * Préparation commandes (`PATCH /commandes/{id}/preparation` → `EN_PREPARATION` → `PRETE`).
+   * CRUD produits (`GET /produits?mine=true`, `GET/PATCH/DELETE /produits/{id}` avec `version` et `imageUrl`).
+   * Préparation commandes (`GET /commandes` filtré automatiquement + `PATCH /commandes/{id}/preparation`) et lecture avis (`GET /avis`).
    * Alertes stock bas dans `GET /notifications?nonLues=true`.
-3. **Espace Livreur (`/livreur/courses`, `/livreur/course-active`)** :
-   * Liste des courses (`GET /livraisons/disponibles`), acceptation (`POST /accepter` — bloquer si déjà une course active).
+3. **Espace Livreur (`/livreur/courses`, `/livreur/course-active`, `/livreur/historique`)** :
+   * Toggle disponibilité (`GET/PATCH /livreurs/me`), courses disponibles (`GET /livraisons/disponibles`), reprise course en cours (`GET /livraisons/active`), historique (`GET /livraisons/historique`) et tournée (`GET /livraisons/tournee`).
    * Envoi GPS toutes les **30 s** (`POST /position`).
-   * Encaissement espèces si applicable (`POST /paiements/{id}/encaisser-especes`), puis remise (`POST /livraisons/{id}/terminer` avec `codeRemise`, `tempArriveeC >= 60`, `integriteScelle`) ou incident (`POST /incidents`).
-4. **Back-office Admin (`/admin/users`, `/admin/menus`, `/admin/promos`, `/admin/creneaux-zones`)** :
-   * Création/suspension staff (`/users/staff`, `/users/{id}/statut`), création accompagnements/suppléments/menus (`/menus/options`, `/menus`), promotions, créneaux/zones, modération avis, remboursements manuels (`/paiements/{id}/rembourser`) et templates (`/notifications/templates/{code}`).
+   * Encaissement espèces via `GET /commandes/{id}/paiement` → `POST /paiements/{id}/encaisser-especes`, puis remise (`POST /livraisons/{id}/terminer` avec `codeRemise`, `tempArriveeC >= 60`, `integriteScelle`) ou incident (`POST /incidents`).
+4. **Back-office Admin (`/admin`, `/admin/users`, `/admin/menus`, `/admin/promos`, `/admin/creneaux-zones`, `/admin/livraisons`)** :
+   * Tableau de bord (`GET /admin/tableau-de-bord`), gestion clients & staff (`GET /users`, `GET /users/{id}`, `/users/staff`, `/users/{id}/statut`), menus/options (`GET ?inclureInactifs=true`, `PATCH/DELETE /menus/{id}`), promotions, créneaux/zones (`PATCH /zones/{id}`, `?inclureInactifs=true`, `?inclureInactives=true`), suivi livraisons & incidents (`GET /livraisons`, `GET /incidents`, `PATCH /incidents/{id}`), modération avis (`GET /avis`), paiements & remboursements (`GET /paiements`, `POST /paiements/{id}/rembourser`) et templates.

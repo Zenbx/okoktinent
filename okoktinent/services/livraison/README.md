@@ -11,21 +11,32 @@
 ### Créneaux & Zones
 | Méthode | Chemin | Accès / Rôles | Description | Codes HTTP |
 |---|---|---|---|---|
-| `GET` | `/api/v1/creneaux` | Public | Lister créneaux actifs (`?dateCible=YYYY-MM-DD`) avec `places_restantes` | `200`, `422` |
+| `GET` | `/api/v1/creneaux` | Public / `ADMIN` | Lister créneaux (`?dateCible=YYYY-MM-DD`, `?inclureInactifs=true` réservé `ADMIN`) | `200`, `403`, `422` |
 | `POST` | `/api/v1/creneaux` | `ADMIN` | Créer un créneau (anti-chevauchement récurrent + daté) | `201`, `403`, `409`, `422` |
 | `PATCH` | `/api/v1/creneaux/{id}` | `ADMIN` | Modifier horaires/capacité/statut (bloqué si réservations actives) | `200`, `403`, `404`, `409`, `422` |
-| `GET` | `/api/v1/zones` | Public | Lister zones actives et tarifs FCFA | `200` |
+| `GET` | `/api/v1/zones` | Public / `ADMIN` | Lister zones (`?inclureInactives=true` réservé `ADMIN`) | `200`, `403` |
 | `POST` | `/api/v1/zones` | `ADMIN` | Créer une zone de livraison | `201`, `403`, `409`, `422` |
+| `PATCH` | `/api/v1/zones/{id}` | `ADMIN` | Modifier nom, tarif, durée, arrêts max ou état `active` | `200`, `403`, `404`, `409`, `422` |
+| `GET` | `/api/v1/livreurs/me` | `LIVREUR` | Lire son profil livreur et sa disponibilité | `200`, `403`, `404` |
+| `PATCH` | `/api/v1/livreurs/me` | `LIVREUR` | Basculer `disponibilite` (`409` si course active en cours) | `200`, `403`, `409`, `422` |
 
 ### Courses, GPS, Remise PIN (`UC-26`) & Incidents (`UC-27`)
 | Méthode | Chemin | Accès / Rôles | Description | Codes HTTP |
 |---|---|---|---|---|
-| `GET` | `/api/v1/livraisons/disponibles` | `LIVREUR` (`ACTIF` & disponible) | Courses `DISPONIBLE` non assignées (FIFO) | `200`, `403` |
-| `POST` | `/api/v1/livraisons/{id}/accepter` | `LIVREUR` | Accepter atomiquement (`ENF-03` : 1 seule course active par livreur) | `200`, `403`, `404`, `409` |
+| `GET` | `/api/v1/livraisons` | `ADMIN`, `SUPERVISEUR` | Lister toutes les livraisons (`?statut=&zone=&date=`) + position GPS si active | `200`, `403`, `422` |
+| `GET` | `/api/v1/livraisons/{id}` | `ADMIN`, `SUPERVISEUR` | Détail complet livraison + incidents + GPS | `200`, `403`, `404` |
+| `GET` | `/api/v1/livraisons/disponibles` | `LIVREUR` (`ACTIF` & disponible) | Courses `DISPONIBLE` (sans téléphone client avant acceptation) | `200`, `403` |
+| `GET` | `/api/v1/livraisons/active` | `LIVREUR` | Course active courante (`{ "data": null }` si aucune) | `200`, `403` |
+| `GET` | `/api/v1/livraisons/historique` | `LIVREUR` | Historique paginé des courses `LIVREE` / `ANNULEE` / `INCIDENT` | `200`, `403` |
+| `GET` | `/api/v1/livraisons/tournee` | `LIVREUR` | Tournée du jour (`?date=YYYY-MM-DD&creneau=...`) | `200`, `403`, `422` |
+| `GET` | `/api/v1/livraisons/suivi` | Public (`Visiteur`) | Suivi par `?reference=OKK-XXXX&telephone=+2376...` | `200`, `404` |
+| `POST` | `/api/v1/livraisons/{id}/accepter` | `LIVREUR` | Accepter atomiquement (`ENF-03`, renvoie coordonnées client) | `200`, `403`, `404`, `409` |
 | `POST` | `/api/v1/livraisons/{id}/position` | `LIVREUR` (assigné) | Envoyer position GPS (`ASSIGNEE` → `EN_COURS`, cache Redis 30 s) | `200`, `403`, `404`, `409`, `422` |
 | `GET` | `/api/v1/livraisons/{id}/suivi` | `CLIENT` (owner), `ADMIN`/`SUPERVISEUR`, ou `Visiteur` (`?reference=...&telephone=...`) | Suivre statut + position GPS (masquée si non active) | `200`, `403`, `404` |
 | `POST` | `/api/v1/livraisons/{id}/terminer` | `LIVREUR` (assigné) | Clôturer par PIN (max 5 essais) + `tempArriveeC >= 60` + scellé | `200`, `403`, `404`, `409`, `422`, `429` |
 | `POST` | `/api/v1/livraisons/{id}/incidents` | `LIVREUR` (sa course), `ADMIN`, `SUPERVISEUR` | Signaler incident (et remboursement si `repasIsole=true`) | `201`, `403`, `404`, `422` |
+| `GET` | `/api/v1/incidents` | `ADMIN`, `SUPERVISEUR` | Lister tous les incidents (`?statut=EN_ANALYSE\|...`) | `200`, `403` |
+| `PATCH` | `/api/v1/incidents/{id}` | `ADMIN`, `SUPERVISEUR` | Enregistrer `decisionAdmin` + `commentaireAdmin` | `200`, `403`, `404`, `422` |
 | `POST` | `/api/v1/livraisons/{id}/annuler` | `LIVREUR` (sa course), `ADMIN` | Annuler course avec `motifAnnulation`, libère créneau & rembourse | `200`, `403`, `404`, `409`, `422` |
 
 ---

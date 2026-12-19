@@ -18,6 +18,8 @@
 | `POST` | `/api/v1/auth/change-password` | `Authentifié` | Changer mot de passe (active un staff provisoire) | `200`, `401`, `422` |
 | `POST` | `/api/v1/auth/refresh` | Public (via `refreshToken`) | Rotation refresh token + nouvel `accessToken` | `200`, `401`, `403` |
 | `POST` | `/api/v1/auth/logout` | `Authentifié` | Révocation JWT access + refresh (Redis + BDD) | `200`, `401` |
+| `GET` | `/api/v1/users` | `ADMIN` | Lister et rechercher tous les comptes (`?role=CLIENT&q=...&statut=...`) | `200`, `401`, `403` |
+| `GET` | `/api/v1/users/{id}` | `ADMIN` | Fiche détaillée d'un compte (client ou staff, sans mot de passe) | `200`, `401`, `403`, `404` |
 | `GET` | `/api/v1/users/me` | `Authentifié` (`ACTIF`) | Consulter son profil courant | `200`, `401`, `403`, `404` |
 | `PATCH` | `/api/v1/users/me` | `Authentifié` (`ACTIF`) | Modifier profil (`adresse`, `nom`, `languePreferee` ; OTP si `telephone`) | `200`, `202`, `409`, `422`, `429` |
 | `DELETE` | `/api/v1/users/me` | `CLIENT` (`ACTIF`) | Auto-suppression RGPD (vérifie commandes actives via Boutique) | `200`, `401`, `403`, `409`, `429` |

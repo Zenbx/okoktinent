@@ -10,8 +10,9 @@
 
 | Méthode | Chemin | Accès / Rôles | Description | Codes HTTP |
 |---|---|---|---|---|
+| `GET` | `/api/v1/paiements` | `ADMIN` | Lister tous les paiements (`?statut=&operateur=&cursor=&limit=20`) | `200`, `403` |
 | `POST` | `/api/v1/paiements` | Public (`Visiteur` / `CLIENT`) | Initier paiement (`Idempotency-Key` UUID requis) | `201` (Espèces), `202` (MoMo/OM/Sandbox), `403`, `404`, `409`, `422` |
-| `GET` | `/api/v1/paiements/{id}` | `CLIENT` (owner), `ADMIN` | Consulter le statut exact d'une transaction | `200`, `403`, `404` |
+| `GET` | `/api/v1/paiements/{id}` | `CLIENT` (owner), `ADMIN`, ou `Visiteur` (`?telephone=+2376...`) | Consulter le statut exact d'une transaction | `200`, `403`, `404` |
 | `POST` | `/api/v1/paiements/{id}/encaisser-especes` | `LIVREUR`, `ADMIN` | Confirmer l'encaissement espèces à la remise (notifie Boutique) | `200`, `403`, `404`, `409` |
 | `POST` | `/api/v1/paiements/{id}/rembourser` | `ADMIN` | Déclencher un remboursement total ou partiel | `200` (effectué), `202` (manuel), `403`, `404`, `409`, `422` |
 | `POST` | `/api/v1/webhooks/momo` | Passrelle MTN MoMo (HMAC) | Callback asynchrone MTN Mobile Money | `200`, `401`, `404`, `409`, `422` |
