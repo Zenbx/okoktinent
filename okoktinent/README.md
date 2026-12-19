@@ -19,12 +19,16 @@ okoktinent/
 │   └── scripts/gen_keys.sh          # Génération paire RSA 2048 locale (JWT RS256)
 ├── shared/okok_common/              # RFC 7807 problem+json, RS256JWTAuthentication, ADR-003 fail-closed/open, curseur, bus Redis, client /internal/*
 └── services/
-    ├── auth/                        # schema_auth · 11 endpoints REST
-    ├── boutique/                    # schema_boutique · 22 endpoints (19 REST + 3 /internal/*)
-    ├── paiement/                    # schema_paiement · 7 endpoints (6 REST + 1 /internal/*)
-    ├── livraison/                   # schema_livraison · 15 endpoints (12 REST + 3 /internal/*)
-    └── notification/                # schema_notification · 4 endpoints REST + worker Celery/Redis
+    ├── auth/                        # schema_auth · Voir services/auth/README.md
+    ├── boutique/                    # schema_boutique · Voir services/boutique/README.md
+    ├── paiement/                    # schema_paiement · Voir services/paiement/README.md
+    ├── livraison/                   # schema_livraison · Voir services/livraison/README.md
+    └── notification/                # schema_notification · Voir services/notification/README.md
 ```
+
+## Documentation Frontend Angular
+* **Guide d'intégration transverse Angular** : [FRONTEND_GUIDE.md](FRONTEND_GUIDE.md) (Nginx `:8080`, `proxy.conf.json`, intercepteurs JWT/Refresh/Visiteur/`Idempotency-Key`, RFC 7807, types TypeScript, matrice des écrans par rôle).
+* **Contrats d'API par microservice** : `services/<service>/README.md`.
 
 ## Démarrage et vérification en local (hors EC2)
 

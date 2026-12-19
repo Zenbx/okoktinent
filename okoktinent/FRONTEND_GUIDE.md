@@ -1,0 +1,214 @@
+# Guide d'Intégration Frontend Angular — Projet OkokTinent
+
+Ce document rassemble toutes les règles techniques, conventions HTTP et schémas TypeScript nécessaires pour que l'équipe Frontend Angular travaille en totale autonomie contre les 5 microservices backend via la passerelle Nginx.
+
+---
+
+## 1. Démarrer le backend en local
+
+Depuis `/home/mayega/Documents/ecommerce/okoktinent` :
+
+```bash
+cp .env.example .env
+make up        # Génère les clés RSA 2048 et démarre Nginx + 5 services + Postgres + Redis
+make migrate   # Exécute les migrations des 5 schémas isolés
+make views     # Crée les 4 vues PostgreSQL lecture seule pour le module IA
+```
+
+* **URL d'accès unique côté Frontend** : `http://localhost:8080/api/v1` (Nginx).
+* **Ne jamais appeler directement** les ports internes ni les chemins `/internal/*` (bloqués `403` par Nginx).
+* **Documentation détaillée par service** :
+  * [services/auth/README.md](services/auth/README.md) — Inscription, OTP, JWT RS256, Profils, Staff
+  * [services/boutique/README.md](services/boutique/README.md) — Menus, Produits, Promotions, Panier, Commandes, Avis
+  * [services/paiement/README.md](services/paiement/README.md) — Mobile Money (MoMo/OM/Sandbox), Espèces, Remboursements
+  * [services/livraison/README.md](services/livraison/README.md) — Créneaux, Zones, Courses ENF-03, Suivi GPS 30 s, PIN & Chaîne du chaud
+  * [services/notification/README.md](services/notification/README.md) — Notifications `IN_APP`, Marquage lu, Templates FR/EN
+
+---
+
+## 2. Configuration Angular (`proxy.conf.json`)
+
+Pour éviter tout problème CORS en développement (`ng serve`), configurer un proxy dans `angular.json` pointant vers Nginx `:8080` :
+
+```json
+{
+  "/api/v1": {
+    "target": "http://localhost:8080",
+    "secure": false,
+    "changeOrigin": true
+  }
+}
+```
+Lancer ensuite : `ng serve --proxy-config proxy.conf.json`.
+
+---
+
+## 3. Intercepteurs HTTP obligatoires (`HttpInterceptorFn`)
+
+### A. `authInterceptor` (Bearer JWT RS256 + Rotation Atomique Refresh)
+1. Injecter `Authorization: Bearer <accessToken>` sur toutes les requêtes si un token est présent.
+2. Si le serveur renvoie **`401 Unauthorized`** (et que la requête n'est pas `/auth/login` ou `/auth/refresh`) :
+   * Utiliser un verrou (`BehaviorSubject<string | null>` / flag `isRefreshing`) pour n'envoyer **qu'un seul** `POST /api/v1/auth/refresh`.
+   * **Important** : l'API effectue une **rotation** du `refreshToken` à chaque appel réussi. Il faut impérativement sauvegarder le **nouvel `accessToken` ET le nouveau `refreshToken`** renvoyés.
+   * Si `/auth/refresh` échoue (`401` après 30 min d'inactivité ou `403`), vider la session locale et rediriger vers `/login`.
+3. Si `/auth/login` retourne **`doitChangerMdp: true`** (nouveau `LIVREUR` ou `FOURNISSEUR`), forcer la redirection vers l'écran `/changer-mot-de-passe` (`POST /api/v1/auth/change-password`).
+
+### B. `visitorTokenInterceptor` (Panier Visiteur sans compte)
+1. Lire `okok_visitor_token` depuis `localStorage` et l'envoyer dans `X-Visitor-Token: <uuid>` sur `/api/v1/panier/*` et `/api/v1/commandes` lorsque l'utilisateur n'est pas connecté.
+2. Lors de tout retour `GET/POST /api/v1/panier/lignes`, stocker `response.jeton_visiteur` dans `localStorage`.
+
+### C. `Idempotency-Key` sur Commandes & Paiements
+* Avant d'appeler `POST /api/v1/commandes` ou `POST /api/v1/paiements`, générer un `crypto.randomUUID()` côté client et le placer dans l'en-tête HTTP **`Idempotency-Key`**.
+* Conserver cette même clé tant que l'utilisateur clique sur « Réessayer » pour la même opération afin d'éviter toute double commande ou double débit (`409`).
+
+---
+
+## 4. Gestion standardisée des erreurs RFC 7807
+
+Toutes les erreurs (4xx/5xx et 429 Nginx) respectent le format **`application/problem+json`** :
+
+```ts
+export interface ProblemDetails {
+  type: string;
+  title: string;
+  status: number;
+  detail: string;
+  instance: string;
+  correlation_id?: string;
+  errors?: Array<{ field: string; code: string; message: string }>;
+}
+```
+
+| Code HTTP | Signification métier | Comportement UI Angular recommandé |
+|---|---|---|
+| `401` | Token absent, expiré, révoqué ou identifiants invalides | Tenter `/auth/refresh` une fois, sinon rediriger `/login` |
+| `403` | Rôle insuffisant ou compte `NON_ACTIVE`/`SUSPENDU` | Afficher message d'accès refusé (ou rediriger OTP si `NON_ACTIVE`) |
+| `404` | Ressource introuvable | Afficher état vide / page 404 |
+| `409` | Doublon, stock insuffisant, créneau plein, `version` produit périmée | Recharger les données fraîches et afficher `detail` |
+| `422` | Erreur de validation champ par champ ou règle métier (`< 60°C`, PIN invalide) | Mapper `errors[].field` sur les `FormControl.setErrors(...)` et afficher `detail` |
+| `429` | Limite de débit ou verrouillage (OTP 60s, login 15 min, PIN 5 essais) | Lire le header HTTP `Retry-After` et afficher un compte à rebours |
+
+---
+
+## 5. Pagination par curseur opaque
+
+Toutes les listes (`GET /menus`, `/produits`, `/promotions`, `/commandes`, `/creneaux`, `/zones`, `/livraisons/disponibles`, `/notifications`, `/users/staff`) renvoient :
+
+```ts
+export interface CursorPage<T> {
+  data: T[];
+  pagination: {
+    next_cursor: string | null;
+    has_more: boolean;
+  };
+}
+```
+Appeler `?limit=20`, puis pour charger la page suivante : `?cursor=${encodeURIComponent(next_cursor)}&limit=20`.
+
+---
+
+## 6. Interfaces TypeScript essentielles
+
+```ts
+export type UserRole = 'CLIENT' | 'FOURNISSEUR' | 'LIVREUR' | 'ADMIN' | 'SUPERVISEUR';
+
+export interface AuthTokens {
+  accessToken: string;
+  refreshToken: string;
+  expiresIn: number;
+  role: UserRole;
+  doitChangerMdp: boolean;
+}
+
+export interface UserProfile {
+  id_utilisateur: string;
+  role: UserRole;
+  nom: string;
+  prenom: string;
+  telephone: string;
+  email: string | null;
+  adresse: string;
+  statut_compte: 'NON_ACTIVE' | 'ACTIF' | 'SUSPENDU' | 'SUPPRIME';
+  langue_preferee: 'fr' | 'en';
+  doit_changer_mdp: boolean;
+  date_inscription: string;
+}
+
+export interface Produit {
+  id_produit: string;
+  menu: string;
+  menu_nom: string;
+  categorie: string;
+  fournisseur: string;
+  nom: string;
+  prix_fcfa: string;
+  poids_net_g: number;
+  unite_vente: string;
+  composition: string;
+  allergenes: string;
+  stock_disponible: number;
+  stock_reserve: number;
+  stock_seuil_critique: number;
+  statut_publication: 'BROUILLON' | 'PUBLIE' | 'INDISPONIBLE' | 'RETIRE';
+  version: number;
+}
+
+export interface Commande {
+  id_commande: string;
+  reference: string;
+  id_creneau_ref: string;
+  id_zone_ref: string | null;
+  mode_remise: 'LIVRAISON' | 'RETRAIT';
+  canal_vente: 'EN_LIGNE' | 'VENTE_DIRECTE';
+  montant_produits: string;
+  frais_livraison: string;
+  montant_remise: string;
+  montant_total: string;
+  statut_commande:
+    | 'EN_ATTENTE_PAIEMENT'
+    | 'CONFIRMEE'
+    | 'EN_PREPARATION'
+    | 'PRETE'
+    | 'EN_LIVRAISON'
+    | 'LIVREE'
+    | 'ANNULEE'
+    | 'EXPIREE'
+    | 'ECHEC_LIVRAISON';
+  expire_reservation_a: string;
+  date_commande: string;
+}
+
+export interface SuiviLivraison {
+  id_livraison: string;
+  id_commande_ref: string;
+  reference_commande: string;
+  statut_livraison: 'DISPONIBLE' | 'ASSIGNEE' | 'EN_COURS' | 'LIVREE' | 'INCIDENT' | 'ANNULEE';
+  frais_livraison: string;
+  heure_prise_en_charge: string | null;
+  heure_remise: string | null;
+  position: { lat: string; lon: string } | null;
+  carteDisponible: boolean;
+}
+```
+
+---
+
+## 7. Matrice des écrans Angular recommandés par rôle
+
+1. **Espace Public / Client (`/catalogue`, `/panier`, `/checkout`, `/commandes`, `/suivi/:id`, `/profil`)** :
+   * Catalogue menus + produits + promos actives (`GET /menus`, `/produits`, `/promotions`).
+   * Panier visiteur (`X-Visitor-Token`) ou client (`Authorization`).
+   * Checkout : sélection zone (`GET /zones`), créneau (`GET /creneaux?dateCible=...`), validation (`POST /commandes` + `Idempotency-Key`), puis paiement (`POST /paiements`) avec compte à rebours **15 minutes** et polling `GET /paiements/{id}`.
+   * Suivi temps réel : polling **30 s** sur `GET /livraisons/{id}/suivi` (avec `?reference=...&telephone=...` si visiteur).
+   * Dépôt d'avis (`POST /produits/{id}/avis`) uniquement sur commandes `LIVREE`.
+2. **Espace Fournisseur (`/fournisseur/produits`, `/fournisseur/commandes`)** :
+   * Changement de mot de passe obligatoire au premier login (`doitChangerMdp`).
+   * CRUD produits (`POST /produits`, `PATCH /produits/{id}` avec `version`, `DELETE /produits/{id}`).
+   * Préparation commandes (`PATCH /commandes/{id}/preparation` → `EN_PREPARATION` → `PRETE`).
+   * Alertes stock bas dans `GET /notifications?nonLues=true`.
+3. **Espace Livreur (`/livreur/courses`, `/livreur/course-active`)** :
+   * Liste des courses (`GET /livraisons/disponibles`), acceptation (`POST /accepter` — bloquer si déjà une course active).
+   * Envoi GPS toutes les **30 s** (`POST /position`).
+   * Encaissement espèces si applicable (`POST /paiements/{id}/encaisser-especes`), puis remise (`POST /livraisons/{id}/terminer` avec `codeRemise`, `tempArriveeC >= 60`, `integriteScelle`) ou incident (`POST /incidents`).
+4. **Back-office Admin (`/admin/users`, `/admin/menus`, `/admin/promos`, `/admin/creneaux-zones`)** :
+   * Création/suspension staff (`/users/staff`, `/users/{id}/statut`), création accompagnements/suppléments/menus (`/menus/options`, `/menus`), promotions, créneaux/zones, modération avis, remboursements manuels (`/paiements/{id}/rembourser`) et templates (`/notifications/templates/{code}`).

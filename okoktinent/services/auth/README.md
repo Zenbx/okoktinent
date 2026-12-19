@@ -1,0 +1,149 @@
+# API Microservice `auth` — Authentification, OTP, JWT RS256 & Profils
+
+- **Base URL via Nginx Gateway** : `/api/v1` (direct conteneur : `http://localhost:8080/api/v1`)
+- **Format d'erreur standard** : RFC 7807 (`Content-Type: application/problem+json`)
+- **Pagination des listes** : Curseur opaque (`?cursor=<opaque>&limit=20`, max `100`)
+- **Rate Limiting Nginx** : `10 req/min` (`burst=10`) sur `/api/v1/auth/*` ; `30 req/s` (`burst=30`) sur `/api/v1/users/*`
+
+---
+
+## 1. Tableau récapitulatif des endpoints
+
+| Méthode | Chemin | Accès / Rôles | Description | Codes HTTP |
+|---|---|---|---|---|
+| `POST` | `/api/v1/auth/register` | Public (`Visiteur`) | Créer un compte client (`NON_ACTIVE`) + envoi OTP SMS | `201`, `409`, `422` |
+| `POST` | `/api/v1/auth/resend-otp` | Public (`Visiteur`) | Renvoyer un OTP (délai min 60 s) | `200`, `404`, `409`, `422`, `429` |
+| `POST` | `/api/v1/auth/verify-otp` | Public (`Visiteur` / `Authentifié`) | Valider OTP inscription ou changement numéro (max 3 essais) | `200`, `403`, `409`, `422`, `429` |
+| `POST` | `/api/v1/auth/login` | Public | Connexion téléphone + mot de passe → JWT RS256 | `200`, `401`, `403`, `422`, `429` |
+| `POST` | `/api/v1/auth/change-password` | `Authentifié` | Changer mot de passe (active un staff provisoire) | `200`, `401`, `422` |
+| `POST` | `/api/v1/auth/refresh` | Public (via `refreshToken`) | Rotation refresh token + nouvel `accessToken` | `200`, `401`, `403` |
+| `POST` | `/api/v1/auth/logout` | `Authentifié` | Révocation JWT access + refresh (Redis + BDD) | `200`, `401` |
+| `GET` | `/api/v1/users/me` | `Authentifié` (`ACTIF`) | Consulter son profil courant | `200`, `401`, `403`, `404` |
+| `PATCH` | `/api/v1/users/me` | `Authentifié` (`ACTIF`) | Modifier profil (`adresse`, `nom`, `languePreferee` ; OTP si `telephone`) | `200`, `202`, `409`, `422`, `429` |
+| `DELETE` | `/api/v1/users/me` | `CLIENT` (`ACTIF`) | Auto-suppression RGPD (vérifie commandes actives via Boutique) | `200`, `401`, `403`, `409`, `429` |
+| `GET` | `/api/v1/users/staff` | `ADMIN` | Lister livreurs / fournisseurs (`?role=LIVREUR\|FOURNISSEUR`) | `200`, `401`, `403` |
+| `POST` | `/api/v1/users/staff` | `ADMIN` | Créer un compte `LIVREUR` ou `FOURNISSEUR` (mot de passe 72 h par SMS) | `201`, `403`, `409`, `422` |
+| `PATCH` | `/api/v1/users/staff/{id}` | `ADMIN` | Mettre à jour un compte staff | `200`, `403`, `404`, `409`, `422` |
+| `POST` | `/api/v1/users/{id}/statut` | `ADMIN` | Suspendre (`SUSPENDRE`) ou réactiver (`REACTIVER`) | `200`, `403`, `404`, `409`, `422` |
+
+---
+
+## 2. Contrats détaillés (Requête / Réponse)
+
+### `POST /api/v1/auth/register`
+**Body JSON :**
+```json
+{
+  "nom": "Mbarga",
+  "prenom": "Jean",
+  "telephone": "+237690000111",
+  "email": "jean@example.cm",
+  "adresse": "Ngoa-Ekelle, Yaoundé",
+  "motDePasse": "SecretOkok123!",
+  "confirmationMotDePasse": "SecretOkok123!",
+  "acceptePolitique": true,
+  "languePreferee": "fr"
+}
+```
+> Champs optionnels : `prenom`, `email`, `adresse`, `confirmationMotDePasse` (si présent doit être égal à `motDePasse`), `acceptePolitique` (défaut `true`, refusé si `false`), `languePreferee` (`fr` ou `en`, défaut `fr`).
+
+**Réponse `201 Created` (`ProfileOut`) :**
+```json
+{
+  "id_utilisateur": "7c9e6679-7425-40de-944b-e07fc1f90ae7",
+  "role": "CLIENT",
+  "nom": "Mbarga",
+  "prenom": "Jean",
+  "telephone": "+237690000111",
+  "email": "jean@example.cm",
+  "adresse": "Ngoa-Ekelle, Yaoundé",
+  "statut_compte": "NON_ACTIVE",
+  "langue_preferee": "fr",
+  "doit_changer_mdp": false,
+  "date_inscription": "2026-12-19T06:00:00Z"
+}
+```
+
+### `POST /api/v1/auth/resend-otp` & `POST /api/v1/auth/verify-otp`
+* **`resend-otp` body** : `{"telephone": "+237690000111"}` → `200 {"ok": true, "message": "Nouveau code OTP envoyé."}` (`429` avec en-tête `Retry-After: 60` si < 60 s).
+* **`verify-otp` body** : `{"telephone": "+237690000111", "codeOtp": "123456"}` → `200 ProfileOut` (`statut_compte: "ACTIF"`). Après **3 erreurs**, retourne `429` et exige un nouveau code via `resend-otp`.
+
+### `POST /api/v1/auth/login`
+**Body JSON :** `{"telephone": "+237690000111", "motDePasse": "SecretOkok123!"}`
+**Réponse `200 OK` :**
+```json
+{
+  "accessToken": "<JWT_RS256_15_MIN>",
+  "refreshToken": "<JWT_RS256_7_JOURS>",
+  "expiresIn": 900,
+  "role": "CLIENT",
+  "doitChangerMdp": false
+}
+```
+> **UX Frontend critique** : si `doitChangerMdp === true` (première connexion d'un `LIVREUR` ou `FOURNISSEUR`), rediriger immédiatement vers l'écran de changement de mot de passe (`POST /api/v1/auth/change-password`). Après **5 échecs** de connexion, compte bloqué **15 minutes** (`429`).
+
+### `POST /api/v1/auth/change-password`
+**Headers** : `Authorization: Bearer <accessToken>`
+**Body JSON :**
+```json
+{
+  "ancienMotDePasse": "PassTemp123",
+  "nouveauMotDePasse": "MonNouveauPass!2026",
+  "confirmationMotDePasse": "MonNouveauPass!2026"
+}
+```
+**Réponse `200 OK` :** `ProfileOut` avec `doit_changer_mdp: false` et `statut_compte: "ACTIF"`.
+
+### `POST /api/v1/auth/refresh`
+**Body JSON :** `{"refreshToken": "<refresh_actuel>"}`
+**Réponse `200 OK` :**
+```json
+{
+  "accessToken": "<nouveau_access_token>",
+  "refreshToken": "<nouveau_refresh_token_rotate>",
+  "expiresIn": 900,
+  "role": "CLIENT",
+  "doitChangerMdp": false
+}
+```
+> **Rotation obligatoire** : l'ancien `refreshToken` est immédiatement révoqué ; le frontend DOIT remplacer les deux jetons stockés à chaque appel `/refresh`. Si l'inactivité dépasse **30 minutes**, le serveur répond `401` → rediriger vers la page de connexion.
+
+### `POST /api/v1/auth/logout`
+**Headers** : `Authorization: Bearer <accessToken>`
+**Body JSON :** `{"refreshToken": "<refreshToken>"}` → `200 {"ok": true}` (révoque l'`accessToken` dans Redis et le `refreshToken` en BDD).
+
+### `GET / PATCH / DELETE /api/v1/users/me`
+* **`GET`** → `200 ProfileOut`
+* **`PATCH`** body partiel (`nom`, `prenom`, `adresse`, `languePreferee`, `telephone`) :
+  * Sans changement de téléphone → `200 ProfileOut`.
+  * Avec nouveau `telephone` → `202 {"statut": "EN_ATTENTE_OTP", "message": "Code OTP envoyé au nouveau numéro."}` ; le frontend doit afficher la saisie OTP puis appeler `POST /api/v1/auth/verify-otp` avec le **nouveau numéro**.
+* **`DELETE`** (`CLIENT` uniquement) body `{"motDePasse": "...", "motif": "..."}` → `200 {"ok": true}` (`409` si commande active dans Boutique, `429` 15 min après 3 mauvais mots de passe).
+
+### Administration Staff : `/api/v1/users/staff` & `/api/v1/users/{id}/statut`
+* **`GET /api/v1/users/staff?role=LIVREUR&cursor=...&limit=20`** → `{"data": [ProfileOut...], "pagination": {"next_cursor": ..., "has_more": ...}}`
+* **`POST /api/v1/users/staff`** body :
+```json
+{
+  "role": "LIVREUR",
+  "nom": "Tchoupo",
+  "prenom": "Paul",
+  "telephone": "+237691111222",
+  "email": "paul@okoktinent.cm",
+  "adresse": "Melen, Yaoundé",
+  "infosMetier": {
+    "idZone": "<uuid_zone>",
+    "vehicule": "Mototaxi",
+    "plaque": "CE-902-AB"
+  }
+}
+```
+  > Pour `FOURNISSEUR`, `infosMetier` accepte `nomEtablissement`, `adresse`, `nomResponsable`. Le microservice `auth` provisionne automatiquement le profil métier dans `boutique` ou `livraison`.
+* **`PATCH /api/v1/users/staff/{id}`** : mise à jour `nom`, `prenom`, `telephone`, `email`, `adresse`.
+* **`POST /api/v1/users/{id}/statut`** body `{"action": "SUSPENDRE" | "REACTIVER"}` → révoque instantanément toutes les sessions actives de l'utilisateur en cas de suspension.
+
+---
+
+## 3. Indications spécifiques pour l'équipe Frontend Angular
+1. **Ne jamais décoder/valider les mots de passe côté backend seulement** : implémenter `minLength(8)` + regex téléphone `^\+?[0-9]{8,15}$` dans les `FormControl` Angular pour éviter des allers-retours `422`.
+2. **Stockage tokens** : conserver `accessToken` en mémoire (ou session) et gérer le refresh atomiquement via un `BehaviorSubject` / verrou dans l'`HttpInterceptor` pour ne pas déclencher deux appels parallèles à `/auth/refresh` (le 2e échouerait en `401` à cause de la rotation).
+3. **Gestion `401` vs `403`** : `401` = session expirée/invalide (tenter `refresh` puis logout) ; `403` = rôle insuffisant ou compte `NON_ACTIVE`/`SUSPENDU` (afficher un écran explicatif, ne pas réessayer en boucle).
