@@ -1,9 +1,13 @@
+from datetime import timedelta
+from unittest.mock import patch
+
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from django.test import override_settings
+from django.utils import timezone
 from rest_framework.test import APITestCase
 
-from accounts.models import VerificationOtp
+from accounts.models import CompteUtilisateur, JetonRafraichissement, VerificationOtp
 from accounts.services import _hash_otp
 
 _KEY = rsa.generate_private_key(public_exponent=65537, key_size=2048)
@@ -11,68 +15,206 @@ _PRIV_PEM = _KEY.private_bytes(serialization.Encoding.PEM, serialization.Private
 _PUB_PEM = _KEY.public_key().public_bytes(serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo).decode()
 
 
+class _FakeRedisCache:
+    def __init__(self):
+        self.store: dict[str, str] = {}
+
+    def setex(self, key: str, _ttl: int, val: str):
+        self.store[key] = str(val)
+
+    def exists(self, key: str) -> int:
+        return 1 if key in self.store else 0
+
+    def get(self, key: str):
+        return self.store.get(key)
+
+
 @override_settings(JWT_PRIVATE_KEY=_PRIV_PEM, JWT_PUBLIC_KEY=_PUB_PEM)
 class AuthEndpointsTests(APITestCase):
-    def test_register_otp_login_refresh_profile_lifecycle(self):
-        # 1. Register -> 201
-        r = self.client.post("/api/v1/auth/register", {
-            "nom": "Mbarga",
-            "telephone": "+237690000111",
-            "motDePasse": "SecretOkok123!",
-        }, format="json")
+    def _register_and_activate(self, tel: str, pwd: str = "SecretOkok123!", nom: str = "Mbarga"):
+        r = self.client.post(
+            "/api/v1/auth/register",
+            {"nom": nom, "telephone": tel, "motDePasse": pwd, "confirmationMotDePasse": pwd},
+            format="json",
+        )
+        self.assertEqual(r.status_code, 201)
+        otp = VerificationOtp.objects.filter(telephone_cible=tel, est_consomme=False).latest("date_creation")
+        otp.code_hache = _hash_otp("123456")
+        otp.save(update_fields=["code_hache"])
+        ro = self.client.post("/api/v1/auth/verify-otp", {"telephone": tel, "codeOtp": "123456"}, format="json")
+        self.assertEqual(ro.status_code, 200)
+        return ro.data
+
+    def test_register_resend_otp_3_strikes_and_lockout_persists(self):
+        r = self.client.post(
+            "/api/v1/auth/register",
+            {"nom": "Ndi", "telephone": "+237690000101", "motDePasse": "SecretOkok123!"},
+            format="json",
+        )
         self.assertEqual(r.status_code, 201)
         self.assertEqual(r.data["statut_compte"], "NON_ACTIVE")
 
-        # Duplicate phone -> 409
-        r_dup = self.client.post("/api/v1/auth/register", {
-            "nom": "Mbarga",
-            "telephone": "+237690000111",
-            "motDePasse": "SecretOkok123!",
-        }, format="json")
-        self.assertEqual(r_dup.status_code, 409)
-        self.assertEqual(r_dup["Content-Type"], "application/problem+json")
+        # Duplicate unactivated phone -> 409; resend-otp within 60s -> 429
+        self.assertEqual(
+            self.client.post(
+                "/api/v1/auth/register",
+                {"nom": "Ndi", "telephone": "+237690000101", "motDePasse": "SecretOkok123!"},
+                format="json",
+            ).status_code,
+            409,
+        )
+        self.assertEqual(
+            self.client.post("/api/v1/auth/resend-otp", {"telephone": "+237690000101"}, format="json").status_code,
+            429,
+        )
 
-        # Login before activation -> 403
-        r_unact = self.client.post("/api/v1/auth/login", {
-            "telephone": "+237690000111",
-            "motDePasse": "SecretOkok123!",
-        }, format="json")
-        self.assertEqual(r_unact.status_code, 403)
+        # Backdate OTP to allow resend after 60s
+        VerificationOtp.objects.filter(telephone_cible="+237690000101").update(date_creation=timezone.now() - timedelta(seconds=70))
+        self.assertEqual(
+            self.client.post("/api/v1/auth/resend-otp", {"telephone": "+237690000101"}, format="json").status_code,
+            200,
+        )
 
-        # Verify OTP (set known hash for deterministic test)
-        otp = VerificationOtp.objects.first()
-        otp.code_hache = _hash_otp("123456")
-        otp.save()
+        # 3 wrong OTPs must persist nombre_tentatives despite 422 rollback guard
+        for _ in range(3):
+            bad = self.client.post("/api/v1/auth/verify-otp", {"telephone": "+237690000101", "codeOtp": "000000"}, format="json")
+            self.assertEqual(bad.status_code, 422)
+        otp = VerificationOtp.objects.filter(telephone_cible="+237690000101", est_consomme=False).latest("date_creation")
+        self.assertEqual(otp.nombre_tentatives, 3)
 
-        r_otp = self.client.post("/api/v1/auth/verify-otp", {
-            "telephone": "+237690000111",
-            "codeOtp": "123456",
-        }, format="json")
-        self.assertEqual(r_otp.status_code, 200)
-        self.assertEqual(r_otp.data["statut_compte"], "ACTIF")
+        # 4th attempt -> 429
+        locked = self.client.post("/api/v1/auth/verify-otp", {"telephone": "+237690000101", "codeOtp": "000000"}, format="json")
+        self.assertEqual(locked.status_code, 429)
 
-        # Login -> 200 JWT RS256
-        r_login = self.client.post("/api/v1/auth/login", {
-            "telephone": "+237690000111",
-            "motDePasse": "SecretOkok123!",
-        }, format="json")
-        self.assertEqual(r_login.status_code, 200)
-        access = r_login.data["accessToken"]
-        refresh = r_login.data["refreshToken"]
+    def test_login_lockout_refresh_rotation_and_redis_revocation(self):
+        fake_redis = _FakeRedisCache()
+        with override_settings(OKOK_REDIS_CACHE=fake_redis):
+            self._register_and_activate("+237690000202")
+            # 4 wrong passwords -> 401, 5th -> 429 lockout
+            for i in range(4):
+                self.assertEqual(
+                    self.client.post("/api/v1/auth/login", {"telephone": "+237690000202", "motDePasse": "WrongPass!"}, format="json").status_code,
+                    401,
+                    f"attempt {i}",
+                )
+            self.assertEqual(
+                self.client.post("/api/v1/auth/login", {"telephone": "+237690000202", "motDePasse": "WrongPass!"}, format="json").status_code,
+                429,
+            )
 
-        # GET /users/me -> 200
-        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {access}")
-        r_me = self.client.get("/api/v1/users/me")
-        self.assertEqual(r_me.status_code, 200)
+            # Expire lock window -> must allow login again and reset counter
+            CompteUtilisateur.objects.filter(telephone="+237690000202").update(bloque_jusqua=timezone.now() - timedelta(minutes=1))
+            r_login = self.client.post("/api/v1/auth/login", {"telephone": "+237690000202", "motDePasse": "SecretOkok123!"}, format="json")
+            self.assertEqual(r_login.status_code, 200)
+            acc = r_login.data["accessToken"]
+            ref = r_login.data["refreshToken"]
 
-        # Refresh -> 200
-        r_ref = self.client.post("/api/v1/auth/refresh", {"refreshToken": refresh}, format="json")
-        self.assertEqual(r_ref.status_code, 200)
+            # Refresh rotates token: old refresh fails afterward
+            r_ref = self.client.post("/api/v1/auth/refresh", {"refreshToken": ref}, format="json")
+            self.assertEqual(r_ref.status_code, 200)
+            self.assertNotEqual(r_ref.data["refreshToken"], ref)
+            self.assertEqual(self.client.post("/api/v1/auth/refresh", {"refreshToken": ref}, format="json").status_code, 401)
 
-        # Logout -> 200
-        r_out = self.client.post("/api/v1/auth/logout", {"refreshToken": refresh}, format="json")
-        self.assertEqual(r_out.status_code, 200)
+            # Inactivity timeout (> 30 min) -> 401
+            new_ref = r_ref.data["refreshToken"]
+            JetonRafraichissement.objects.filter(est_revoque=False).update(derniere_activite=timezone.now() - timedelta(minutes=35))
+            self.assertEqual(self.client.post("/api/v1/auth/refresh", {"refreshToken": new_ref}, format="json").status_code, 401)
 
-        # Staff endpoint requires ADMIN -> 403 for CLIENT
-        r_staff_forbidden = self.client.get("/api/v1/users/staff")
-        self.assertEqual(r_staff_forbidden.status_code, 403)
+            # Logout revokes access token in Redis
+            self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {acc}")
+            self.assertEqual(self.client.post("/api/v1/auth/logout", {}, format="json").status_code, 200)
+            self.assertEqual(self.client.get("/api/v1/users/me").status_code, 401)
+
+    @patch("accounts.services.call_internal_service")
+    def test_profile_patch_202_and_delete_account_security_and_rgpd(self, mock_internal):
+        fake_redis = _FakeRedisCache()
+        with override_settings(OKOK_REDIS_CACHE=fake_redis):
+            self._register_and_activate("+237690000303")
+            r_login = self.client.post("/api/v1/auth/login", {"telephone": "+237690000303", "motDePasse": "SecretOkok123!"}, format="json")
+            self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {r_login.data['accessToken']}")
+
+            # PATCH adresse -> 200
+            r_patch = self.client.patch("/api/v1/users/me", {"adresse": "Ngoa-Ekelle Yaoundé"}, format="json")
+            self.assertEqual(r_patch.status_code, 200)
+            self.assertEqual(r_patch.data["adresse"], "Ngoa-Ekelle Yaoundé")
+
+            # PATCH telephone -> 202 OTP pending
+            r_chg = self.client.patch("/api/v1/users/me", {"telephone": "+237690000399"}, format="json")
+            self.assertEqual(r_chg.status_code, 202)
+
+            # 2 wrong passwords on delete must persist attempts before 3rd locks out -> 429
+            self.assertEqual(self.client.delete("/api/v1/users/me", {"motDePasse": "Bad1!"}, format="json").status_code, 401)
+            self.assertEqual(self.client.delete("/api/v1/users/me", {"motDePasse": "Bad2!"}, format="json").status_code, 401)
+            self.assertEqual(self.client.delete("/api/v1/users/me", {"motDePasse": "Bad3!"}, format="json").status_code, 429)
+
+            # Unblock and test active order protection from Boutique internal check -> 409
+            CompteUtilisateur.objects.filter(telephone="+237690000303").update(bloque_jusqua=None, tentatives_echec_connexion=0)
+            mock_internal.return_value = (200, {"hasActiveOrders": True})
+            r_block = self.client.delete("/api/v1/users/me", {"motDePasse": "SecretOkok123!", "hasActiveOrders": False}, format="json")
+            self.assertEqual(r_block.status_code, 409)
+
+            # No active orders -> 200 + RGPD anonymization + Redis revocation
+            mock_internal.return_value = (200, {"hasActiveOrders": False})
+            r_del = self.client.delete("/api/v1/users/me", {"motDePasse": "SecretOkok123!", "motif": "Test"}, format="json")
+            self.assertEqual(r_del.status_code, 200)
+            u = CompteUtilisateur.objects.get(id_utilisateur=r_patch.data["id_utilisateur"])
+            self.assertEqual(u.statut_compte, "SUPPRIME")
+            self.assertTrue(u.telephone.startswith("DEL-"))
+            self.assertEqual(self.client.get("/api/v1/users/me").status_code, 401)
+
+    @patch("accounts.services.call_internal_service")
+    @patch("accounts.services.publish_domain_event")
+    def test_staff_provisioning_change_password_and_admin_suspend(self, mock_pub, mock_internal):
+        fake_redis = _FakeRedisCache()
+        with override_settings(OKOK_REDIS_CACHE=fake_redis):
+            mock_internal.return_value = (201, {"ok": True})
+            admin_data = self._register_and_activate("+237690000400", nom="Admin")
+            CompteUtilisateur.objects.filter(id_utilisateur=admin_data["id_utilisateur"]).update(
+                role=CompteUtilisateur.objects.get(id_utilisateur=admin_data["id_utilisateur"]).role
+            )
+            from accounts.models import RoleActeur
+            admin_role, _ = RoleActeur.objects.get_or_create(code_role="ADMIN", defaults={"libelle": "Admin", "permissions_json": {"all": True}})
+            CompteUtilisateur.objects.filter(id_utilisateur=admin_data["id_utilisateur"]).update(role=admin_role)
+
+            admin_tok = self.client.post("/api/v1/auth/login", {"telephone": "+237690000400", "motDePasse": "SecretOkok123!"}, format="json").data["accessToken"]
+            self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {admin_tok}")
+
+            # POST /users/staff creates NON_ACTIVE staff & publishes temp_password
+            r_staff = self.client.post("/api/v1/users/staff", {
+                "role": "LIVREUR",
+                "nom": "Tchoupo",
+                "telephone": "+237690000444",
+                "infosMetier": {"vehicule": "Moto", "plaque": "CE-999"},
+            }, format="json")
+            self.assertEqual(r_staff.status_code, 201)
+            self.assertEqual(r_staff.data["statut_compte"], "NON_ACTIVE")
+            self.assertTrue(r_staff.data["doit_changer_mdp"])
+            staff_id = r_staff.data["id_utilisateur"]
+
+            # Verify temp password was emitted in notification event
+            sent_evt = mock_pub.call_args[0][1]
+            temp_pwd = sent_evt["variables"]["password"]
+
+            # GET /users/staff list & PATCH /users/staff/{id}
+            self.assertEqual(len(self.client.get("/api/v1/users/staff?role=LIVREUR").data["data"]), 1)
+            self.assertEqual(self.client.patch(f"/api/v1/users/staff/{staff_id}", {"adresse": "Melen"}, format="json").status_code, 200)
+
+            # Staff logs in with temp password & activates via /auth/change-password
+            self.client.credentials()
+            r_slogin = self.client.post("/api/v1/auth/login", {"telephone": "+237690000444", "motDePasse": temp_pwd}, format="json")
+            self.assertEqual(r_slogin.status_code, 200)
+            staff_tok = r_slogin.data["accessToken"]
+            self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {staff_tok}")
+            r_chpwd = self.client.post("/api/v1/auth/change-password", {
+                "ancienMotDePasse": temp_pwd,
+                "nouveauMotDePasse": "NewStaffPass123!",
+            }, format="json")
+            self.assertEqual(r_chpwd.status_code, 200)
+            self.assertEqual(r_chpwd.data["statut_compte"], "ACTIF")
+
+            # Admin suspends staff -> revokes staff active tokens immediately via Redis
+            self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {admin_tok}")
+            self.assertEqual(self.client.post(f"/api/v1/users/{staff_id}/statut", {"action": "SUSPENDRE"}, format="json").status_code, 200)
+            r_slogin2 = self.client.post("/api/v1/auth/login", {"telephone": "+237690000444", "motDePasse": "NewStaffPass123!"}, format="json")
+            self.assertEqual(r_slogin2.status_code, 403)
+            self.assertEqual(self.client.post(f"/api/v1/users/{staff_id}/statut", {"action": "REACTIVER"}, format="json").status_code, 200)

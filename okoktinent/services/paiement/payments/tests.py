@@ -13,19 +13,51 @@ from django.test import override_settings
 from django.utils import timezone
 from rest_framework.test import APITestCase
 
-from payments.models import EcritureComptable, EvenementOutbox
+from payments.models import EcritureComptable, EvenementOutbox, Paiement
 
 _KEY = rsa.generate_private_key(public_exponent=65537, key_size=2048)
 _PRIV = _KEY.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()).decode()
 _PUB = _KEY.public_key().public_bytes(serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo).decode()
 
 
+def _jwt(sub: str, role: str) -> str:
+    now = timezone.now()
+    return jwt.encode(
+        {"iss": "okoktinent-auth", "sub": sub, "role": role, "jti": str(uuid.uuid4()), "token_type": "access", "iat": int(now.timestamp()), "exp": int((now + timedelta(minutes=15)).timestamp())},
+        _PRIV,
+        algorithm="RS256",
+    )
+
+
+def _sign(secret: bytes, ts: str, raw: bytes) -> str:
+    return hmac.new(secret, f"{ts}.".encode("utf-8") + raw, hashlib.sha256).hexdigest()
+
+
 @override_settings(JWT_PUBLIC_KEY=_PUB, PAYMENT_MODE="SANDBOX")
 class PaiementTests(APITestCase):
-    @patch.dict(os.environ, {"MOMO_WEBHOOK_SECRET": "momo-secret-test", "INTERNAL_SERVICE_TOKEN": "s2s-test"})
+    @patch.dict(os.environ, {"MOMO_WEBHOOK_SECRET": "momo-secret-test", "OM_WEBHOOK_SECRET": "om-secret-test", "INTERNAL_SERVICE_TOKEN": "s2s-test"})
     @patch("payments.services.call_internal_service")
-    def test_payment_webhook_antireplay_outbox_and_refund(self, mock_internal):
+    def test_payment_validation_webhook_antireplay_outbox_cash_and_refund(self, mock_internal):
+        client_id = str(uuid.uuid4())
         cmd_id = str(uuid.uuid4())
+        mock_internal.return_value = (200, {
+            "idCommande": cmd_id,
+            "idClientRef": client_id,
+            "montantTotal": "5000",
+            "statutCommande": "EN_ATTENTE_PAIEMENT",
+            "expireReservationA": (timezone.now() + timedelta(minutes=10)).isoformat(),
+        })
+
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {_jwt(client_id, 'CLIENT')}")
+        # Amount mismatch against Boutique order -> 422
+        r_bad_amt = self.client.post(
+            "/api/v1/paiements",
+            {"idCommande": cmd_id, "montantFcfa": 100, "operateur": "MTN_MOMO", "telPayeur": "+237690000111"},
+            HTTP_IDEMPOTENCY_KEY=str(uuid.uuid4()),
+            format="json",
+        )
+        self.assertEqual(r_bad_amt.status_code, 422)
+
         r_init = self.client.post(
             "/api/v1/paiements",
             {"idCommande": cmd_id, "montantFcfa": 5000, "operateur": "MTN_MOMO", "telPayeur": "+237690000111"},
@@ -33,29 +65,72 @@ class PaiementTests(APITestCase):
             format="json",
         )
         self.assertEqual(r_init.status_code, 202)
+        p_id = r_init.data["id_paiement"]
         ref_tx = r_init.data["reference_transaction"]
 
-        # Invalid HMAC -> 401
+        # GET /paiements/{id} owner -> 200; other client -> 403
+        self.assertEqual(self.client.get(f"/api/v1/paiements/{p_id}").status_code, 200)
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {_jwt(str(uuid.uuid4()), 'CLIENT')}")
+        self.assertEqual(self.client.get(f"/api/v1/paiements/{p_id}").status_code, 403)
+
+        # Cross-operator webhook (OM on MTN_MOMO tx) -> 409
+        self.client.credentials()
         now_ts = str(int(timezone.now().timestamp()))
-        payload = {"idEvenementOperateur": "evt-momo-1", "referenceTransaction": ref_tx, "statut": "SUCCES"}
+        payload = {"idEvenementOperateur": "evt-momo-1", "referenceTransaction": ref_tx, "statut": "SUCCES", "montantFcfa": 5000}
         raw = json.dumps(payload).encode("utf-8")
-        r_bad_sig = self.client.post("/api/v1/webhooks/momo", data=raw, content_type="application/json", HTTP_X_SIGNATURE_HMAC="bad", HTTP_X_WEBHOOK_TIMESTAMP=now_ts)
-        self.assertEqual(r_bad_sig.status_code, 401)
+        sig_om = _sign(b"om-secret-test", now_ts, raw)
+        self.assertEqual(
+            self.client.post("/api/v1/webhooks/om", data=raw, content_type="application/json", HTTP_X_SIGNATURE_HMAC=sig_om, HTTP_X_WEBHOOK_TIMESTAMP=now_ts).status_code,
+            409,
+        )
+
+        # Invalid/expired HMAC -> 401
+        self.assertEqual(
+            self.client.post("/api/v1/webhooks/momo", data=raw, content_type="application/json", HTTP_X_SIGNATURE_HMAC="bad", HTTP_X_WEBHOOK_TIMESTAMP=now_ts).status_code,
+            401,
+        )
 
         # Valid HMAC -> 200 & Outbox retry scheduled when Boutique returns 503 (C-02)
         mock_internal.return_value = (503, {"detail": "down"})
-        sig = hmac.new(b"momo-secret-test", raw, hashlib.sha256).hexdigest()
-        r_ok = self.client.post("/api/v1/webhooks/momo", data=raw, content_type="application/json", HTTP_X_SIGNATURE_HMAC=sig, HTTP_X_WEBHOOK_TIMESTAMP=now_ts)
+        sig_momo = _sign(b"momo-secret-test", now_ts, raw)
+        r_ok = self.client.post("/api/v1/webhooks/momo", data=raw, content_type="application/json", HTTP_X_SIGNATURE_HMAC=sig_momo, HTTP_X_WEBHOOK_TIMESTAMP=now_ts)
         self.assertEqual(r_ok.status_code, 200)
         self.assertEqual(r_ok.data["statut_paiement"], "PAYE")
         self.assertEqual(EvenementOutbox.objects.first().statut_publication, "EN_ATTENTE")
         self.assertEqual(EcritureComptable.objects.count(), 2)
 
         # Replay same event -> 409
-        r_rep = self.client.post("/api/v1/webhooks/momo", data=raw, content_type="application/json", HTTP_X_SIGNATURE_HMAC=sig, HTTP_X_WEBHOOK_TIMESTAMP=now_ts)
-        self.assertEqual(r_rep.status_code, 409)
+        self.assertEqual(
+            self.client.post("/api/v1/webhooks/momo", data=raw, content_type="application/json", HTTP_X_SIGNATURE_HMAC=sig_momo, HTTP_X_WEBHOOK_TIMESTAMP=now_ts).status_code,
+            409,
+        )
 
         # Internal refund -> 200 in SANDBOX
         r_ref = self.client.post("/internal/paiements/refund", {"idCommande": cmd_id, "motif": "Annulation"}, HTTP_X_INTERNAL_SERVICE_TOKEN="s2s-test", format="json")
         self.assertEqual(r_ref.status_code, 200)
         self.assertEqual(r_ref.data["statut_remboursement"], "EFFECTUE")
+
+        # Cash-on-delivery encaisser-especes notifies Boutique + Admin refund
+        cmd_cash = str(uuid.uuid4())
+        mock_internal.return_value = (200, {
+            "idCommande": cmd_cash,
+            "idClientRef": client_id,
+            "montantTotal": "3000",
+            "statutCommande": "EN_ATTENTE_PAIEMENT",
+            "expireReservationA": (timezone.now() + timedelta(minutes=10)).isoformat(),
+        })
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {_jwt(client_id, 'CLIENT')}")
+        rcash = self.client.post("/api/v1/paiements", {"idCommande": cmd_cash, "montantFcfa": 3000, "operateur": "ESPECES"}, HTTP_IDEMPOTENCY_KEY=str(uuid.uuid4()), format="json")
+        self.assertEqual(rcash.status_code, 201)
+        cash_pid = rcash.data["id_paiement"]
+
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {_jwt(str(uuid.uuid4()), 'LIVREUR')}")
+        mock_internal.return_value = (200, {"ok": True})
+        r_enc = self.client.post(f"/api/v1/paiements/{cash_pid}/encaisser-especes")
+        self.assertEqual(r_enc.status_code, 200)
+        self.assertEqual(r_enc.data["statut_paiement"], "PAYE")
+        self.assertTrue(any("/payment-confirmed" in c[0][0] for c in mock_internal.call_args_list))
+
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {_jwt(str(uuid.uuid4()), 'ADMIN')}")
+        self.assertEqual(self.client.post(f"/api/v1/paiements/{cash_pid}/rembourser", {"montantFcfa": 0}, format="json").status_code, 422)
+        self.assertEqual(self.client.post(f"/api/v1/paiements/{cash_pid}/rembourser", {"montantFcfa": 1500, "motif": "Partiel"}, format="json").status_code, 200)
