@@ -1,9 +1,12 @@
-"""REST & /internal/* views for Boutique microservice."""
+"""REST & /internal/* views for Boutique microservice (incl. B-01..B-07, B-11, B-13, B-16, B-18)."""
 from __future__ import annotations
+
+from datetime import date
+from decimal import Decimal
 
 from django.conf import settings
 from django.db import IntegrityError, transaction
-from django.db.models import Q
+from django.db.models import Avg, Count, F, Sum
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 from okok_common.events import call_internal_service, publish_domain_event
@@ -12,6 +15,7 @@ from okok_common.exceptions import (
     ForbiddenProblem,
     NotFoundProblem,
     UnprocessableProblem,
+    parse_bool_strict,
     require_decimal,
     require_int,
     require_uuid,
@@ -30,6 +34,7 @@ from .models import (
     EvenementOutbox,
     Fournisseur,
     HistoriqueStatutCommande,
+    LigneCommande,
     LignePanier,
     Menu,
     MenuAccompagnement,
@@ -46,6 +51,7 @@ from .serializers import (
     CommandeSerializer,
     LignePanierSerializer,
     MenuSerializer,
+    ProduitDetailSerializer,
     ProduitSerializer,
     PromotionSerializer,
     SupplementSerializer,
@@ -59,12 +65,20 @@ def _identity_from_request(request):
     return uid, visitor
 
 
+def _is_admin(request) -> bool:
+    return bool(getattr(request.user, "is_authenticated", False) and getattr(request.user, "role", "").upper() == "ADMIN")
+
+
 class MenusView(APIView):
     def get_permissions(self):
         return [require_roles("ADMIN")()] if self.request.method == "POST" else [AllowAny()]
 
     def get(self, request):
-        qs = Menu.objects.filter(statut="ACTIF").prefetch_related("accompagnements__accompagnement", "supplements__supplement")
+        include_inactive = request.query_params.get("inclureInactifs", "").lower() == "true"
+        if include_inactive and not _is_admin(request):
+            raise ForbiddenProblem("Paramètre inclureInactifs réservé à l'administrateur.")
+        qs = Menu.objects.all() if include_inactive else Menu.objects.filter(statut="ACTIF")
+        qs = qs.prefetch_related("menu_accompagnements__accompagnement", "menu_supplements__supplement")
         return paginate_queryset_response(qs, request, MenuSerializer)
 
     @transaction.atomic
@@ -102,6 +116,70 @@ class MenusView(APIView):
                 raise NotFoundProblem(f"Supplément {s_uuid} introuvable.")
             MenuSupplement.objects.get_or_create(menu=menu, supplement=supp)
         return Response(MenuSerializer(menu).data, status=status.HTTP_201_CREATED)
+
+
+class MenuDetailView(APIView):
+    """B-16 : Édition et suppression UC-12 d'un menu (ADMIN)."""
+
+    permission_classes = [require_roles("ADMIN")]
+
+    @transaction.atomic
+    def patch(self, request, id_menu: str):
+        menu = Menu.objects.select_for_update().filter(id_menu=id_menu).first()
+        if not menu:
+            raise NotFoundProblem("Menu introuvable.")
+        if "nom" in request.data:
+            new_nom = str(request.data["nom"]).strip()
+            if not new_nom:
+                raise UnprocessableProblem("Nom du menu invalide.")
+            if Menu.objects.filter(nom__iexact=new_nom).exclude(id_menu=menu.id_menu).exists():
+                raise ConflictProblem("Un autre menu porte déjà ce nom.")
+            menu.nom = new_nom
+        if "categorie" in request.data:
+            cat = str(request.data["categorie"]).upper()
+            if cat not in ("FEUILLES_CONDITIONNEES", "PLAT_CUISINE", "OKOK"):
+                raise UnprocessableProblem("Catégorie invalide.")
+            menu.categorie = cat
+        if "description" in request.data:
+            menu.description = str(request.data["description"])
+        if "imageUrl" in request.data:
+            menu.image_url = str(request.data["imageUrl"])
+        if "statut" in request.data:
+            st = str(request.data["statut"]).upper()
+            if st not in ("ACTIF", "INACTIF", "RETIRE"):
+                raise UnprocessableProblem("Statut menu invalide (ACTIF, INACTIF, RETIRE).")
+            menu.statut = st
+        menu.save()
+
+        if "accompagnements" in request.data:
+            accomp_ids = request.data.get("accompagnements") or []
+            if menu.categorie == "PLAT_CUISINE" and not accomp_ids:
+                raise UnprocessableProblem("Un menu plat cuisiné requiert au moins un accompagnement.")
+            MenuAccompagnement.objects.filter(menu=menu).delete()
+            for aid in accomp_ids:
+                acc = Accompagnement.objects.filter(id_accompagnement=require_uuid(aid, "accompagnements"), actif=True).first()
+                if not acc:
+                    raise NotFoundProblem("Accompagnement introuvable.")
+                MenuAccompagnement.objects.create(menu=menu, accompagnement=acc)
+        if "supplements" in request.data:
+            MenuSupplement.objects.filter(menu=menu).delete()
+            for sid in (request.data.get("supplements") or []):
+                supp = Supplement.objects.filter(id_supplement=require_uuid(sid, "supplements")).first()
+                if not supp:
+                    raise NotFoundProblem("Supplément introuvable.")
+                MenuSupplement.objects.create(menu=menu, supplement=supp)
+        return Response(MenuSerializer(menu).data, status=status.HTTP_200_OK)
+
+    @transaction.atomic
+    def delete(self, _request, id_menu: str):
+        menu = Menu.objects.select_for_update().filter(id_menu=id_menu).first()
+        if not menu:
+            raise NotFoundProblem("Menu introuvable.")
+        if Produit.objects.filter(menu=menu).exclude(statut_publication__in=("RETIRE", "SUPPRIME")).exists():
+            raise ConflictProblem("Suppression impossible : des produits issus de ce menu sont encore actifs (UC-12 5a).")
+        menu.statut = "RETIRE"
+        menu.save(update_fields=["statut"])
+        return Response({"ok": True}, status=status.HTTP_200_OK)
 
 
 class MenuOptionsView(APIView):
@@ -144,9 +222,22 @@ class ProduitsListCreateView(APIView):
         return [require_roles("FOURNISSEUR", "ADMIN")()] if self.request.method == "POST" else [AllowAny()]
 
     def get(self, request):
-        qs = Produit.objects.select_related("menu").exclude(statut_publication__in=("SUPPRIME", "RETIRE"))
-        cat = request.query_params.get("categorie")
-        if cat:
+        qs = Produit.objects.select_related("menu", "fournisseur").exclude(statut_publication__in=("SUPPRIME", "RETIRE"))
+        if request.query_params.get("mine", "").lower() == "true":
+            if not getattr(request.user, "is_authenticated", False):
+                return Response(
+                    {"type": "https://okoktinent.cm/errors/unauthorized", "title": "Unauthorized", "status": 401, "detail": "Authentification requise pour ?mine=true."},
+                    status=status.HTTP_401_UNAUTHORIZED,
+                    content_type="application/problem+json",
+                )
+            if getattr(request.user, "role", "").upper() not in ("FOURNISSEUR", "ADMIN"):
+                raise ForbiddenProblem("Filtre mine=true réservé au fournisseur.")
+            if request.user.role.upper() == "FOURNISSEUR":
+                qs = qs.filter(fournisseur__id_utilisateur_ref=request.user.id)
+        else:
+            qs = qs.exclude(statut_publication="BROUILLON")
+
+        if cat := request.query_params.get("categorie"):
             qs = qs.filter(menu__categorie__iexact=cat)
         if request.query_params.get("disponible", "").lower() == "true":
             qs = qs.filter(stock_disponible__gt=0, statut_publication="PUBLIE")
@@ -172,7 +263,12 @@ class ProduitsListCreateView(APIView):
         if Produit.objects.filter(fournisseur=fournisseur, nom__iexact=nom).exclude(statut_publication__in=("SUPPRIME", "RETIRE")).exists():
             raise ConflictProblem("Vous possédez déjà un produit actif avec ce nom (UC-09 5e).")
 
-        statut_pub = "PUBLIE" if stock > 0 else "INDISPONIBLE"
+        req_statut = str(request.data.get("statutPublication", "")).upper()
+        if req_statut == "BROUILLON":
+            statut_pub = "BROUILLON"
+        else:
+            statut_pub = "PUBLIE" if stock > 0 else "INDISPONIBLE"
+
         prod = Produit.objects.create(
             menu=menu,
             fournisseur=fournisseur,
@@ -182,15 +278,34 @@ class ProduitsListCreateView(APIView):
             unite_vente=str(request.data.get("uniteVente", "PLAT")),
             composition=str(request.data.get("composition", "")),
             allergenes=str(request.data.get("allergenes", "")),
+            image_url=str(request.data.get("imageUrl", "")),
             stock_disponible=stock,
             stock_seuil_critique=seuil,
             statut_publication=statut_pub,
         )
-        return Response(ProduitSerializer(prod).data, status=status.HTTP_201_CREATED)
+        return Response(ProduitDetailSerializer(prod).data, status=status.HTTP_201_CREATED)
 
 
 class ProduitDetailView(APIView):
-    permission_classes = [require_roles("FOURNISSEUR", "ADMIN")]
+    def get_permissions(self):
+        return [AllowAny()] if self.request.method == "GET" else [require_roles("FOURNISSEUR", "ADMIN")()]
+
+    def get(self, request, id_produit: str):
+        prod = (
+            Produit.objects.select_related("fournisseur", "menu")
+            .prefetch_related("menu__menu_accompagnements__accompagnement", "menu__menu_supplements__supplement")
+            .filter(id_produit=id_produit)
+            .exclude(statut_publication__in=("SUPPRIME", "RETIRE"))
+            .first()
+        )
+        if not prod:
+            raise NotFoundProblem("Produit introuvable.")
+        if prod.statut_publication == "BROUILLON":
+            uid = str(request.user.id) if getattr(request.user, "is_authenticated", False) else None
+            is_owner = uid and (str(prod.fournisseur.id_utilisateur_ref) == uid or _is_admin(request))
+            if not is_owner:
+                raise NotFoundProblem("Produit introuvable.")
+        return Response(ProduitDetailSerializer(prod).data, status=status.HTTP_200_OK)
 
     def _get_owned_product(self, id_produit: str, request, *, lock: bool = False) -> Produit:
         qs = Produit.objects.select_related("fournisseur", "menu").filter(id_produit=id_produit).exclude(statut_publication__in=("SUPPRIME", "RETIRE"))
@@ -228,6 +343,8 @@ class ProduitDetailView(APIView):
             prod.composition = str(request.data["composition"])
         if "allergenes" in request.data:
             prod.allergenes = str(request.data["allergenes"])
+        if "imageUrl" in request.data:
+            prod.image_url = str(request.data["imageUrl"])
         if "uniteVente" in request.data:
             prod.unite_vente = str(request.data["uniteVente"])
         if "statutPublication" in request.data:
@@ -251,7 +368,7 @@ class ProduitDetailView(APIView):
                     "variables": {"produit": prod.nom, "stock": prod.stock_disponible},
                 },
             )
-        return Response(ProduitSerializer(prod).data, status=status.HTTP_200_OK)
+        return Response(ProduitDetailSerializer(prod).data, status=status.HTTP_200_OK)
 
     @transaction.atomic
     def delete(self, request, id_produit: str):
@@ -325,7 +442,7 @@ class PromotionsView(APIView):
 class PromotionDetailView(APIView):
     permission_classes = [require_roles("ADMIN")]
 
-    def delete(self, request, id_offre: str):
+    def delete(self, _request, id_offre: str):
         offre = OffrePromotionnelle.objects.filter(id_offre=id_offre).first()
         if not offre:
             raise NotFoundProblem("Promotion introuvable.")
@@ -334,18 +451,22 @@ class PromotionDetailView(APIView):
         return Response({"ok": True}, status=status.HTTP_200_OK)
 
 
+def _panier_response_payload(panier: Panier) -> dict:
+    lignes = panier.lignes.select_related("produit", "accompagnement").all()
+    return {
+        "id_panier": str(panier.id_panier),
+        "jeton_visiteur": str(panier.jeton_visiteur),
+        "lignes": LignePanierSerializer(lignes, many=True).data,
+    }
+
+
 class PanierLignesView(APIView):
     permission_classes = [AllowAny]
 
     def get(self, request):
         uid, visitor = _identity_from_request(request)
         panier = resolve_or_create_panier(uid, visitor)
-        lignes = panier.lignes.select_related("produit", "accompagnement").all()
-        return Response({
-            "id_panier": str(panier.id_panier),
-            "jeton_visiteur": str(panier.jeton_visiteur),
-            "lignes": LignePanierSerializer(lignes, many=True).data,
-        })
+        return Response(_panier_response_payload(panier))
 
     @transaction.atomic
     def post(self, request):
@@ -394,16 +515,29 @@ class PanierLignesView(APIView):
                 supplements_json=norm_supps,
             )
 
-        lignes = panier.lignes.select_related("produit", "accompagnement").all()
-        return Response({
-            "id_panier": str(panier.id_panier),
-            "jeton_visiteur": str(panier.jeton_visiteur),
-            "lignes": LignePanierSerializer(lignes, many=True).data,
-        })
+        return Response(_panier_response_payload(panier))
 
 
 class PanierLigneDetailView(APIView):
     permission_classes = [AllowAny]
+
+    @transaction.atomic
+    def patch(self, request, id_ligne: str):
+        """B-03 : Fixe la quantité exacte (>= 1) d'une ligne de panier (0 refusé en 422, utiliser DELETE)."""
+        uid, visitor = _identity_from_request(request)
+        panier_base = resolve_or_create_panier(uid, visitor)
+        panier = Panier.objects.select_for_update().get(id_panier=panier_base.id_panier)
+        lp = LignePanier.objects.select_for_update().select_related("produit").filter(
+            id_ligne_panier=id_ligne, panier=panier
+        ).first()
+        if not lp:
+            raise NotFoundProblem("Ligne de panier introuvable.")
+        qte = require_int(request.data.get("quantite"), "quantite", min_val=1)
+        if lp.produit.statut_publication != "PUBLIE" or qte > lp.produit.stock_disponible:
+            raise ConflictProblem("Stock disponible insuffisant pour cette quantité.")
+        lp.quantite = qte
+        lp.save(update_fields=["quantite"])
+        return Response(_panier_response_payload(panier), status=status.HTTP_200_OK)
 
     def delete(self, request, id_ligne: str):
         uid, visitor = _identity_from_request(request)
@@ -419,12 +553,25 @@ class CommandesView(APIView):
         return [IsAuthenticated()] if self.request.method == "GET" else [AllowAny()]
 
     def get(self, request):
+        role = request.user.role.upper()
         qs = Commande.objects.prefetch_related("lignes__supplements", "historiques").all()
-        if request.user.role.upper() != "ADMIN":
+        hide_phone = False
+        if role == "ADMIN":
+            pass
+        elif role == "FOURNISSEUR":
+            qs = qs.filter(lignes__produit__fournisseur__id_utilisateur_ref=request.user.id).distinct()
+            hide_phone = True
+        else:
             qs = qs.filter(id_client_ref=request.user.id)
+
         if st := request.query_params.get("statut"):
             qs = qs.filter(statut_commande=st.upper())
-        return paginate_queryset_response(qs, request, CommandeSerializer)
+        return paginate_queryset_response(
+            qs,
+            request,
+            CommandeSerializer,
+            serializer_context={"request": request, "hide_phone": hide_phone},
+        )
 
     def post(self, request):
         idemp_key = request.headers.get("Idempotency-Key") or request.data.get("idempotencyKey")
@@ -437,6 +584,8 @@ class CommandesView(APIView):
             raise ForbiddenProblem("Seul un fournisseur ou administrateur peut enregistrer une VENTE_DIRECTE.")
 
         frais = require_int(request.data.get("fraisLivraisonFcfa", 0), "fraisLivraisonFcfa", min_val=0)
+        nom_dest = str(request.data.get("nomDestinataire") or request.data.get("nomVisiteur") or "")
+        tel_dest = str(request.data.get("telDestinataire") or request.data.get("telVisiteur") or "")
         cmd = BoutiqueService.create_order(
             user_id=uid,
             jeton_visiteur=visitor,
@@ -444,8 +593,10 @@ class CommandesView(APIView):
             mode_remise=str(request.data.get("modeRemise", "LIVRAISON")),
             id_creneau_ref=str(request.data.get("idCreneau", "")),
             id_zone_ref=request.data.get("idZone"),
-            nom_visiteur=str(request.data.get("nomVisiteur", "")),
-            tel_visiteur=str(request.data.get("telVisiteur", "")),
+            nom_destinataire=nom_dest,
+            tel_destinataire=tel_dest,
+            adresse_livraison=str(request.data.get("adresseLivraison", "")),
+            repere_livraison=str(request.data.get("repereLivraison", "")),
             frais_livraison_fcfa=frais,
             canal_vente=canal,
             correlation_id=getattr(request, "correlation_id", ""),
@@ -453,16 +604,125 @@ class CommandesView(APIView):
         return Response(CommandeSerializer(cmd).data, status=status.HTTP_201_CREATED)
 
 
+def _authorize_order_reader(request, cmd: Commande, *, allow_visitor_phone: bool = True) -> bool:
+    """Authorize ADMIN, owner CLIENT, involved FOURNISSEUR (hide_phone=True), or visitor with matching telephone."""
+    if getattr(request.user, "is_authenticated", False):
+        role = request.user.role.upper()
+        if role == "ADMIN" or str(cmd.id_client_ref) == str(request.user.id):
+            return False
+        if role == "FOURNISSEUR":
+            if cmd.lignes.filter(produit__fournisseur__id_utilisateur_ref=request.user.id).exists():
+                return True
+            raise ForbiddenProblem("Cette commande ne concerne pas vos produits.")
+        raise ForbiddenProblem("Accès refusé.")
+
+    if allow_visitor_phone:
+        tel = request.query_params.get("telephone", "").strip()
+        if tel and cmd.tel_visiteur and tel == cmd.tel_visiteur:
+            return False
+    raise NotFoundProblem("Commande introuvable.")
+
+
 class CommandeDetailView(APIView):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [AllowAny]
 
     def get(self, request, id_commande: str):
         cmd = Commande.objects.prefetch_related("lignes__supplements", "historiques").filter(id_commande=id_commande).first()
         if not cmd:
             raise NotFoundProblem("Commande introuvable.")
-        if request.user.role.upper() != "ADMIN" and str(cmd.id_client_ref) != str(request.user.id):
-            raise ForbiddenProblem("Accès refusé.")
+        hide_phone = _authorize_order_reader(request, cmd)
+        return Response(CommandeSerializer(cmd, context={"hide_phone": hide_phone}).data, status=status.HTTP_200_OK)
+
+
+class CommandeSuiviVisiteurView(APIView):
+    """B-06 : Recherche publique sécurisée d'une commande par référence + téléphone."""
+
+    permission_classes = [AllowAny]
+
+    def get(self, request):
+        ref = request.query_params.get("reference", "").strip()
+        tel = request.query_params.get("telephone", "").strip()
+        if not ref or not tel:
+            raise NotFoundProblem("Commande introuvable.")
+        cmd = (
+            Commande.objects.prefetch_related("lignes__supplements", "historiques")
+            .filter(reference__iexact=ref, tel_visiteur=tel)
+            .first()
+        )
+        if not cmd:
+            raise NotFoundProblem("Commande introuvable.")
         return Response(CommandeSerializer(cmd).data, status=status.HTTP_200_OK)
+
+
+class CommandeLivraisonView(APIView):
+    """B-11 : Retrouve la livraison associée à une commande (ou retourne id_livraison=null si pas encore prête)."""
+
+    permission_classes = [AllowAny]
+
+    def get(self, request, id_commande: str):
+        cmd = Commande.objects.filter(id_commande=id_commande).first()
+        if not cmd:
+            raise NotFoundProblem("Commande introuvable.")
+        _authorize_order_reader(request, cmd)
+        code_http, resp_liv = call_internal_service(
+            f"{settings.LIVRAISON_INTERNAL_URL}/livraisons/by-commande/{cmd.id_commande}",
+            method="GET",
+            correlation_id=getattr(request, "correlation_id", ""),
+        )
+        if code_http == 404:
+            return Response(
+                {
+                    "id_commande": str(cmd.id_commande),
+                    "reference": cmd.reference,
+                    "statut_commande": cmd.statut_commande,
+                    "id_livraison": None,
+                    "carteDisponible": False,
+                    "position": None,
+                },
+                status=status.HTTP_200_OK,
+            )
+        return Response(
+            {
+                "id_commande": str(cmd.id_commande),
+                "reference": cmd.reference,
+                "statut_commande": cmd.statut_commande,
+                **resp_liv,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
+class CommandePaiementView(APIView):
+    """B-13 : Retrouve le paiement rattaché à une commande (client, admin, ou livreur assigné à sa livraison)."""
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, id_commande: str):
+        cmd = Commande.objects.filter(id_commande=id_commande).first()
+        if not cmd:
+            raise NotFoundProblem("Commande introuvable.")
+        role = request.user.role.upper()
+        if role == "ADMIN" or str(cmd.id_client_ref) == str(request.user.id):
+            pass
+        elif role == "LIVREUR":
+            l_code, l_resp = call_internal_service(
+                f"{settings.LIVRAISON_INTERNAL_URL}/livraisons/by-commande/{cmd.id_commande}",
+                method="GET",
+                correlation_id=getattr(request, "correlation_id", ""),
+            )
+            if l_code != 200 or str(l_resp.get("id_utilisateur_livreur") or "") != str(request.user.id):
+                raise ForbiddenProblem("Seul le livreur assigné à cette course peut consulter ce paiement.")
+        else:
+            raise ForbiddenProblem("Accès refusé.")
+
+        p_code, p_resp = call_internal_service(
+            f"{settings.PAIEMENT_INTERNAL_URL}/paiements/by-commande/{cmd.id_commande}",
+            method="GET",
+            correlation_id=getattr(request, "correlation_id", ""),
+        )
+        if p_code != 200:
+            raise NotFoundProblem("Aucun paiement enregistré pour cette commande.")
+        return Response(p_resp, status=status.HTTP_200_OK)
 
 
 class CommandeAnnulerView(APIView):
@@ -490,7 +750,7 @@ class CommandePreparationView(APIView):
 
     @transaction.atomic
     def patch(self, request, id_commande: str):
-        cmd = Commande.objects.select_for_update().filter(id_commande=id_commande).first()
+        cmd = Commande.objects.select_for_update().prefetch_related("lignes").filter(id_commande=id_commande).first()
         if not cmd:
             raise NotFoundProblem("Commande introuvable.")
         if request.user.role.upper() == "FOURNISSEUR":
@@ -514,6 +774,7 @@ class CommandePreparationView(APIView):
         HistoriqueStatutCommande.objects.create(commande=cmd, ancien_statut=ancien, nouveau_statut=new_st, auteur_ref=request.user.id)
 
         if new_st == "PRETE" and cmd.mode_remise == "LIVRAISON":
+            nb_articles = sum(lc.quantite for lc in cmd.lignes.all())
             liv_code, _ = call_internal_service(
                 f"{settings.LIVRAISON_INTERNAL_URL}/livraisons",
                 method="POST",
@@ -526,6 +787,9 @@ class CommandePreparationView(APIView):
                     "fraisLivraison": str(cmd.frais_livraison),
                     "nomDestinataire": cmd.nom_visiteur or "Client",
                     "telDestinataire": cmd.tel_visiteur or "",
+                    "adresseLivraison": cmd.adresse_livraison,
+                    "repereLivraison": cmd.repere_livraison,
+                    "nbArticles": nb_articles,
                 },
                 correlation_id=getattr(request, "correlation_id", ""),
             )
@@ -541,7 +805,25 @@ class CommandePreparationView(APIView):
 
 class ProduitAvisView(APIView):
     def get_permissions(self):
-        return [require_roles("ADMIN")()] if self.request.method == "DELETE" else [require_roles("CLIENT")()]
+        if self.request.method == "GET":
+            return [AllowAny()]
+        if self.request.method == "DELETE":
+            return [require_roles("ADMIN")()]
+        return [require_roles("CLIENT")()]
+
+    def get(self, request, id_produit: str):
+        """B-02 : Lecture publique des avis publiés d'un produit + moyenne et total."""
+        prod = Produit.objects.filter(id_produit=id_produit).exclude(statut_publication__in=("SUPPRIME", "RETIRE")).first()
+        if not prod:
+            raise NotFoundProblem("Produit introuvable.")
+        qs = Avis.objects.select_related("produit").filter(produit=prod, statut_moderation="APPROUVE")
+        agg = qs.aggregate(moyenne=Avg("note"), total=Count("id_avis"))
+        resp = paginate_queryset_response(qs, request, AvisSerializer)
+        resp.data["summary"] = {
+            "moyenne": round(float(agg["moyenne"]), 2) if agg["moyenne"] is not None else None,
+            "nombre_avis": agg["total"] or 0,
+        }
+        return resp
 
     def post(self, request, id_produit: str):
         note = require_int(request.data.get("note"), "note", min_val=1, max_val=5)
@@ -554,11 +836,16 @@ class ProduitAvisView(APIView):
         ).first()
         if not cmd:
             raise ForbiddenProblem("Seul un achat livré vérifié permet de déposer un avis.")
+
+        auteur_label = "Client vérifié"
+        if cmd.nom_visiteur:
+            auteur_label = cmd.nom_visiteur.split()[0]
         try:
             avis = Avis.objects.create(
                 produit_id=id_produit,
                 commande=cmd,
                 id_client_ref=request.user.id,
+                auteur_nom=auteur_label,
                 note=note,
                 commentaire=str(request.data.get("commentaire", "")),
             )
@@ -572,6 +859,113 @@ class ProduitAvisView(APIView):
         if not deleted:
             raise NotFoundProblem("Avis introuvable.")
         return Response({"ok": True}, status=status.HTTP_200_OK)
+
+
+class AvisListView(APIView):
+    """B-02 : Modération et consultation des avis pour FOURNISSEUR (ses produits) et ADMIN (tous)."""
+
+    permission_classes = [require_roles("FOURNISSEUR", "ADMIN")]
+
+    def get(self, request):
+        qs = Avis.objects.select_related("produit__fournisseur").all()
+        if request.user.role.upper() == "FOURNISSEUR":
+            qs = qs.filter(produit__fournisseur__id_utilisateur_ref=request.user.id)
+        elif raw_f := request.query_params.get("fournisseur"):
+            qs = qs.filter(produit__fournisseur_id=require_uuid(raw_f, "fournisseur"))
+
+        if raw_p := request.query_params.get("produit"):
+            qs = qs.filter(produit_id=require_uuid(raw_p, "produit"))
+        if st := request.query_params.get("statut"):
+            qs = qs.filter(statut_moderation=st.strip().upper())
+        return paginate_queryset_response(qs, request, AvisSerializer)
+
+
+class AdminDashboardView(APIView):
+    """B-18 : Agrégats du tableau de bord administrateur."""
+
+    permission_classes = [require_roles("ADMIN")]
+
+    def get(self, request):
+        target_date = timezone.localdate()
+        if raw_d := request.query_params.get("date"):
+            try:
+                target_date = date.fromisoformat(raw_d.strip())
+            except ValueError as exc:
+                raise UnprocessableProblem("date invalide (YYYY-MM-DD attendu).") from exc
+
+        paid_statuses = ("CONFIRMEE", "EN_PREPARATION", "PRETE", "EN_LIVRAISON", "LIVREE")
+        ca_jour = Commande.objects.filter(
+            statut_commande__in=paid_statuses,
+            date_commande__date=target_date,
+        ).aggregate(total=Sum("montant_total"))["total"] or Decimal("0")
+        ca_total = Commande.objects.filter(statut_commande__in=paid_statuses).aggregate(total=Sum("montant_total"))["total"] or Decimal("0")
+
+        by_status = {
+            row["statut_commande"]: row["count"]
+            for row in Commande.objects.values("statut_commande").annotate(count=Count("id_commande"))
+        }
+        low_stock_qs = Produit.objects.select_related("menu").filter(
+            stock_disponible__lte=F("stock_seuil_critique")
+        ).exclude(statut_publication__in=("SUPPRIME", "RETIRE"))[:20]
+
+        liv_stats = {"livraisons_en_cours": 0, "incidents_ouverts": 0}
+        l_code, l_resp = call_internal_service(
+            f"{settings.LIVRAISON_INTERNAL_URL}/stats",
+            method="GET",
+            correlation_id=getattr(request, "correlation_id", ""),
+        )
+        if l_code == 200:
+            liv_stats = l_resp
+
+        recent_cmds = Commande.objects.prefetch_related("lignes__supplements", "historiques").all()[:10]
+        return Response(
+            {
+                "date": target_date.isoformat(),
+                "chiffre_affaires_jour_fcfa": str(ca_jour),
+                "chiffre_affaires_periode_fcfa": str(ca_total),
+                "commandes_par_statut": by_status,
+                "produits_stock_bas": ProduitSerializer(low_stock_qs, many=True).data,
+                "livraisons_en_cours": liv_stats.get("livraisons_en_cours", 0),
+                "incidents_ouverts": liv_stats.get("incidents_ouverts", 0),
+                "dernieres_commandes": CommandeSerializer(recent_cmds, many=True).data,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
+class FournisseurDashboardView(APIView):
+    """B-18 : Tableau de bord synthétique pour le fournisseur."""
+
+    permission_classes = [require_roles("FOURNISSEUR")]
+
+    def get(self, request):
+        uid = request.user.id
+        orders = Commande.objects.filter(lignes__produit__fournisseur__id_utilisateur_ref=uid).distinct()
+        by_status = {
+            row["statut_commande"]: row["count"]
+            for row in orders.values("statut_commande").annotate(count=Count("id_commande"))
+        }
+        ca_fournisseur = (
+            LigneCommande.objects.filter(
+                produit__fournisseur__id_utilisateur_ref=uid,
+                commande__statut_commande__in=("CONFIRMEE", "EN_PREPARATION", "PRETE", "EN_LIVRAISON", "LIVREE"),
+            ).aggregate(total=Sum("sous_total"))["total"]
+            or Decimal("0")
+        )
+        low_stock = Produit.objects.select_related("menu").filter(
+            fournisseur__id_utilisateur_ref=uid,
+            stock_disponible__lte=F("stock_seuil_critique"),
+        ).exclude(statut_publication__in=("SUPPRIME", "RETIRE"))[:20]
+        recent = orders.prefetch_related("lignes__supplements", "historiques")[:10]
+        return Response(
+            {
+                "chiffre_affaires_fcfa": str(ca_fournisseur),
+                "commandes_par_statut": by_status,
+                "produits_stock_bas": ProduitSerializer(low_stock, many=True).data,
+                "dernieres_commandes": CommandeSerializer(recent, many=True, context={"hide_phone": True}).data,
+            },
+            status=status.HTTP_200_OK,
+        )
 
 
 class InternalVerifyPinView(APIView):
@@ -632,6 +1026,7 @@ class InternalCommandePaymentInfoView(APIView):
             {
                 "idCommande": str(cmd.id_commande),
                 "idClientRef": str(cmd.id_client_ref) if cmd.id_client_ref else None,
+                "telDestinataire": cmd.tel_visiteur,
                 "montantTotal": str(cmd.montant_total),
                 "statutCommande": cmd.statut_commande,
                 "expireReservationA": cmd.expire_reservation_a.isoformat(),

@@ -12,6 +12,7 @@ x-django-env: &django-env
   REDIS_CACHE_URL: redis://:${REDIS_CACHE_PASSWORD:-dev_cache_pass}@redis-cache:6379/0
   INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:-dev_internal_s2s_token}
   JWT_PUBLIC_KEY_FILE: /run/secrets_dev/jwt_public.pem
+  AUTH_INTERNAL_URL: http://auth:8000/internal
   BOUTIQUE_INTERNAL_URL: http://boutique:8000/internal
   LIVRAISON_INTERNAL_URL: http://livraison:8000/internal
   PAIEMENT_INTERNAL_URL: http://paiement:8000/internal

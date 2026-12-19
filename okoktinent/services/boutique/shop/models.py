@@ -87,6 +87,7 @@ class Produit(models.Model):
     stock_disponible = models.IntegerField(default=0)
     stock_reserve = models.IntegerField(default=0)
     stock_seuil_critique = models.IntegerField(default=5)
+    image_url = models.CharField(max_length=255, blank=True, default="")
     statut_publication = models.CharField(max_length=20, default="PUBLIE", db_index=True)
     version = models.IntegerField(default=1)
 
@@ -163,6 +164,8 @@ class Commande(models.Model):
     reference = models.CharField(max_length=32, unique=True)
     nom_visiteur = models.CharField(max_length=120, blank=True, default="")
     tel_visiteur = models.CharField(max_length=20, blank=True, default="")
+    adresse_livraison = models.CharField(max_length=255, blank=True, default="")
+    repere_livraison = models.CharField(max_length=255, blank=True, default="")
     mode_remise = models.CharField(max_length=24, default="LIVRAISON")  # LIVRAISON | RETRAIT
     canal_vente = models.CharField(max_length=20, default="EN_LIGNE")  # R-05: EN_LIGNE | VENTE_DIRECTE
     montant_produits = models.DecimalField(max_digits=12, decimal_places=0)
@@ -226,6 +229,7 @@ class Avis(models.Model):
     produit = models.ForeignKey(Produit, db_column="id_produit", on_delete=models.CASCADE, related_name="avis")
     commande = models.ForeignKey(Commande, db_column="id_commande", on_delete=models.CASCADE, related_name="avis")
     id_client_ref = models.UUIDField()
+    auteur_nom = models.CharField(max_length=80, blank=True, default="")
     note = models.SmallIntegerField()
     commentaire = models.TextField(blank=True, default="")
     statut_moderation = models.CharField(max_length=20, default="APPROUVE")

@@ -2,12 +2,15 @@ from django.urls import path
 
 from .views import (
     ChangePasswordView,
+    InternalUserDetailView,
     LoginView,
     LogoutView,
     RefreshView,
     RegisterView,
     ResendOtpView,
     StaffDetailView,
+    UserDetailView,
+    UsersListView,
     UsersMeView,
     UsersStaffView,
     UserStatutView,
@@ -22,8 +25,14 @@ urlpatterns = [
     path("auth/change-password", ChangePasswordView.as_view(), name="auth-change-password"),
     path("auth/refresh", RefreshView.as_view(), name="auth-refresh"),
     path("auth/logout", LogoutView.as_view(), name="auth-logout"),
+    path("users", UsersListView.as_view(), name="users-list"),
     path("users/me", UsersMeView.as_view(), name="users-me"),
     path("users/staff", UsersStaffView.as_view(), name="users-staff"),
     path("users/staff/<uuid:id_utilisateur>", StaffDetailView.as_view(), name="users-staff-detail"),
+    path("users/<uuid:id_utilisateur>", UserDetailView.as_view(), name="users-detail"),
     path("users/<uuid:id_utilisateur>/statut", UserStatutView.as_view(), name="users-statut"),
+]
+
+internal_urlpatterns = [
+    path("users/<uuid:id_utilisateur>", InternalUserDetailView.as_view(), name="internal-user-detail"),
 ]

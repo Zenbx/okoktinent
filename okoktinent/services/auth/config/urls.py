@@ -1,8 +1,11 @@
 from django.urls import include, path
 from okok_common.settings_helper import health_live, health_ready
 
+from accounts.urls import internal_urlpatterns
+
 urlpatterns = [
     path("health/live", health_live),
     path("health/ready", health_ready),
     path("api/v1/", include("accounts.urls")),
+    path("internal/", include(internal_urlpatterns)),
 ]

@@ -88,6 +88,10 @@ class Livraison(models.Model):
     statut_livraison = models.CharField(max_length=24, default="DISPONIBLE", db_index=True)
     nom_destinataire = models.CharField(max_length=120, blank=True, default="")
     tel_destinataire = models.CharField(max_length=20, blank=True, default="")
+    adresse_livraison = models.CharField(max_length=255, blank=True, default="")
+    repere_livraison = models.CharField(max_length=255, blank=True, default="")
+    nb_articles = models.IntegerField(default=0)
+    ordre_tournee = models.SmallIntegerField(default=0)
     reference_commande = models.CharField(max_length=32, blank=True, default="")
     id_client_ref = models.UUIDField(null=True, blank=True)
     preuve_remise = models.CharField(max_length=255, blank=True, default="")
@@ -121,6 +125,7 @@ class IncidentLivraison(models.Model):
     type_incident = models.CharField(max_length=30)
     description = models.TextField()
     decision_admin = models.CharField(max_length=24, blank=True, default="EN_ANALYSE")
+    commentaire_admin = models.TextField(blank=True, default="")
     repas_isole = models.BooleanField(default=False)
     date_signalement = models.DateTimeField(auto_now_add=True)
 

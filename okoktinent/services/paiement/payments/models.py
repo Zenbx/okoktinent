@@ -15,6 +15,7 @@ class Paiement(models.Model):
     devise = models.CharField(max_length=3, default="XAF")
     mode_paiement = models.CharField(max_length=24)  # MOBILE_MONEY | ESPECES_LIVRAISON
     operateur = models.CharField(max_length=24)  # MTN_MOMO | ORANGE_MONEY | SANDBOX | ESPECES
+    tel_payeur = models.CharField(max_length=20, blank=True, default="")
     statut_paiement = models.CharField(max_length=24, default="EN_ATTENTE", db_index=True)
     reference_operateur = models.CharField(max_length=100, blank=True, default="")
     id_evenement_operateur = models.CharField(max_length=100, unique=True, null=True, blank=True)

@@ -1,12 +1,12 @@
-"""REST & /internal/* views for Livraison microservice."""
+"""REST & /internal/* views for Livraison microservice (incl. B-08..B-11, B-14, B-17)."""
 from __future__ import annotations
 
-import json
 from datetime import date, time
 from decimal import Decimal
 
 from django.conf import settings
 from django.db import IntegrityError, models, transaction
+from django.utils import timezone
 from okok_common.events import call_internal_service, publish_domain_event
 from okok_common.exceptions import (
     ConflictProblem,
@@ -25,17 +25,22 @@ from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from .models import CreneauHoraire, IncidentLivraison, Livraison, Livreur, PositionGps, ZoneLivraison
+from .models import CreneauHoraire, IncidentLivraison, Livraison, Livreur, ZoneLivraison
 from .serializers import (
     CreneauSerializer,
     IncidentSerializer,
+    LivraisonAdminSerializer,
+    LivraisonDisponibleSerializer,
     LivraisonPublicSuiviSerializer,
     LivraisonSerializer,
+    LivreurMeSerializer,
     ZoneSerializer,
+    resolve_live_gps,
 )
 from .services import LivraisonService
 
 VALID_INCIDENT_TYPES = {"RETARD", "CLIENT_ABSENT", "COLIS_ENDOMMAGE", "NON_CONFORMITE_CHAINE_CHAUD", "AUTRE"}
+VALID_DECISION_ADMIN = {"EN_ANALYSE", "REMPLACEMENT", "REMBOURSEMENT", "AVOIR", "CLOTURE", "SANS_SUITE"}
 
 
 def _parse_time_strict(raw: object, field: str) -> time:
@@ -45,12 +50,27 @@ def _parse_time_strict(raw: object, field: str) -> time:
         raise UnprocessableProblem(f"Format d'heure invalide pour '{field}' (HH:MM attendu).") from exc
 
 
+def _is_admin(request) -> bool:
+    return bool(getattr(request.user, "is_authenticated", False) and getattr(request.user, "role", "").upper() == "ADMIN")
+
+
+def _build_public_suivi_payload(liv: Livraison) -> dict:
+    pos_data = resolve_live_gps(liv)
+    payload = LivraisonPublicSuiviSerializer(liv).data
+    payload["position"] = pos_data
+    payload["carteDisponible"] = pos_data is not None
+    return payload
+
+
 class CreneauxView(APIView):
     def get_permissions(self):
         return [require_roles("ADMIN")()] if self.request.method == "POST" else [AllowAny()]
 
     def get(self, request):
-        qs = CreneauHoraire.objects.filter(statut_creneau="ACTIF")
+        include_inactive = request.query_params.get("inclureInactifs", "").lower() == "true"
+        if include_inactive and not _is_admin(request):
+            raise ForbiddenProblem("Paramètre inclureInactifs réservé à l'administrateur.")
+        qs = CreneauHoraire.objects.all() if include_inactive else CreneauHoraire.objects.filter(statut_creneau="ACTIF")
         if raw_date := request.query_params.get("dateCible"):
             try:
                 target = date.fromisoformat(raw_date.strip())
@@ -122,7 +142,11 @@ class ZonesView(APIView):
         return [require_roles("ADMIN")()] if self.request.method == "POST" else [AllowAny()]
 
     def get(self, request):
-        return paginate_queryset_response(ZoneLivraison.objects.filter(active=True), request, ZoneSerializer)
+        include_inactive = request.query_params.get("inclureInactives", "").lower() == "true"
+        if include_inactive and not _is_admin(request):
+            raise ForbiddenProblem("Paramètre inclureInactives réservé à l'administrateur.")
+        qs = ZoneLivraison.objects.all() if include_inactive else ZoneLivraison.objects.filter(active=True)
+        return paginate_queryset_response(qs, request, ZoneSerializer)
 
     def post(self, request):
         nom = str(request.data.get("nomZone", "")).strip()
@@ -143,6 +167,65 @@ class ZonesView(APIView):
         return Response(ZoneSerializer(zone).data, status=status.HTTP_201_CREATED)
 
 
+class ZoneDetailView(APIView):
+    """B-17 : Édition d'une zone de livraison (ADMIN)."""
+
+    permission_classes = [require_roles("ADMIN")]
+
+    def patch(self, request, id_zone: str):
+        zone = ZoneLivraison.objects.filter(id_zone=id_zone).first()
+        if not zone:
+            raise NotFoundProblem("Zone de livraison introuvable.")
+        if "nomZone" in request.data:
+            new_nom = str(request.data["nomZone"]).strip()
+            if not new_nom:
+                raise UnprocessableProblem("nomZone ne peut pas être vide.")
+            if ZoneLivraison.objects.filter(nom_zone__iexact=new_nom).exclude(id_zone=zone.id_zone).exists():
+                raise ConflictProblem("Une autre zone porte déjà ce nom.")
+            zone.nom_zone = new_nom
+        if "tarifFcfa" in request.data:
+            zone.tarif_fcfa = require_int(request.data["tarifFcfa"], "tarifFcfa", min_val=1)
+        if "dureeMaxMin" in request.data:
+            zone.duree_max_min = require_int(request.data["dureeMaxMin"], "dureeMaxMin", min_val=1)
+        if "maxArrets" in request.data:
+            zone.max_arrets_autorises = require_int(request.data["maxArrets"], "maxArrets", min_val=1)
+        if "active" in request.data:
+            zone.active = parse_bool_strict(request.data["active"], "active")
+        zone.save()
+        return Response(ZoneSerializer(zone).data, status=status.HTTP_200_OK)
+
+
+class LivreurMeView(APIView):
+    """B-14 : Lecture et bascule de disponibilité du livreur connecté."""
+
+    permission_classes = [require_roles("LIVREUR")]
+
+    def get(self, request):
+        livreur = Livreur.objects.select_related("zone_principale").filter(id_utilisateur_ref=request.user.id).first()
+        if not livreur:
+            raise NotFoundProblem("Profil livreur introuvable.")
+        return Response(LivreurMeSerializer(livreur).data, status=status.HTTP_200_OK)
+
+    @transaction.atomic
+    def patch(self, request):
+        livreur = Livreur.objects.select_for_update().select_related("zone_principale").filter(id_utilisateur_ref=request.user.id).first()
+        if not livreur:
+            raise NotFoundProblem("Profil livreur introuvable.")
+        if "disponibilite" not in request.data:
+            raise UnprocessableProblem("Champ 'disponibilite' requis.")
+        dispo = parse_bool_strict(request.data["disponibilite"], "disponibilite")
+        if not dispo:
+            has_active = Livraison.objects.filter(
+                livreur=livreur,
+                statut_livraison__in=("ASSIGNEE", "EN_COURS", "INCIDENT"),
+            ).exists()
+            if has_active:
+                raise ConflictProblem("Impossible de passer indisponible tant qu'une course active est en cours.")
+        livreur.disponibilite = dispo
+        livreur.save(update_fields=["disponibilite"])
+        return Response(LivreurMeSerializer(livreur).data, status=status.HTTP_200_OK)
+
+
 class LivraisonsDisponiblesView(APIView):
     permission_classes = [require_roles("LIVREUR")]
 
@@ -150,8 +233,124 @@ class LivraisonsDisponiblesView(APIView):
         livreur = Livreur.objects.filter(id_utilisateur_ref=request.user.id).first()
         if not livreur or livreur.statut != "ACTIF" or not livreur.disponibilite:
             raise ForbiddenProblem("Livreur suspendu ou indisponible (UC-17 5g).")
-        qs = Livraison.objects.filter(statut_livraison="DISPONIBLE", livreur__isnull=True).order_by("date_livraison", "id_livraison")
+        qs = Livraison.objects.select_related("zone").filter(statut_livraison="DISPONIBLE", livreur__isnull=True).order_by("date_livraison", "id_livraison")
+        return paginate_queryset_response(qs, request, LivraisonDisponibleSerializer)
+
+
+class LivraisonActiveView(APIView):
+    """B-08 : Course active courante du livreur (ou {data: null} si aucune)."""
+
+    permission_classes = [require_roles("LIVREUR")]
+
+    def get(self, request):
+        liv = (
+            Livraison.objects.select_related("livreur", "zone", "creneau")
+            .filter(livreur__id_utilisateur_ref=request.user.id, statut_livraison__in=("ASSIGNEE", "EN_COURS", "INCIDENT"))
+            .first()
+        )
+        if not liv:
+            return Response({"data": None}, status=status.HTTP_200_OK)
+        return Response(LivraisonSerializer(liv).data, status=status.HTTP_200_OK)
+
+
+class LivraisonHistoriqueView(APIView):
+    """B-08 : Historique paginé des courses terminées/annulées du livreur."""
+
+    permission_classes = [require_roles("LIVREUR")]
+
+    def get(self, request):
+        qs = (
+            Livraison.objects.select_related("livreur", "zone", "creneau")
+            .filter(livreur__id_utilisateur_ref=request.user.id, statut_livraison__in=("LIVREE", "ANNULEE", "INCIDENT"))
+            .order_by("-date_livraison", "-heure_remise", "-id_livraison")
+        )
         return paginate_queryset_response(qs, request, LivraisonSerializer)
+
+
+class LivraisonTourneeView(APIView):
+    """B-08 : Tournée du livreur pour une date (et créneau optionnel)."""
+
+    permission_classes = [require_roles("LIVREUR")]
+
+    def get(self, request):
+        target_date = timezone.localdate()
+        if raw_d := request.query_params.get("date"):
+            try:
+                target_date = date.fromisoformat(raw_d.strip())
+            except ValueError as exc:
+                raise UnprocessableProblem("date invalide (YYYY-MM-DD attendu).") from exc
+        qs = Livraison.objects.select_related("livreur", "zone", "creneau").filter(
+            livreur__id_utilisateur_ref=request.user.id,
+            date_livraison=target_date,
+        )
+        if raw_cr := request.query_params.get("creneau"):
+            qs = qs.filter(creneau_id=require_uuid(raw_cr, "creneau"))
+        qs = qs.order_by("creneau__heure_debut", "ordre_tournee", "id_livraison")
+        return paginate_queryset_response(qs, request, LivraisonSerializer)
+
+
+class LivraisonsAdminListView(APIView):
+    """B-10 : Liste globale des livraisons pour ADMIN / SUPERVISEUR."""
+
+    permission_classes = [require_roles("ADMIN", "SUPERVISEUR")]
+
+    def get(self, request):
+        qs = Livraison.objects.select_related("livreur", "zone", "creneau").all()
+        if st := request.query_params.get("statut"):
+            qs = qs.filter(statut_livraison=st.strip().upper())
+        if z := request.query_params.get("zone"):
+            qs = qs.filter(zone_id=require_uuid(z, "zone"))
+        if raw_d := request.query_params.get("date"):
+            try:
+                qs = qs.filter(date_livraison=date.fromisoformat(raw_d.strip()))
+            except ValueError as exc:
+                raise UnprocessableProblem("date invalide (YYYY-MM-DD attendu).") from exc
+        return paginate_queryset_response(qs, request, LivraisonAdminSerializer)
+
+
+class LivraisonAdminDetailView(APIView):
+    """B-10 : Détail complet d'une livraison pour ADMIN / SUPERVISEUR."""
+
+    permission_classes = [require_roles("ADMIN", "SUPERVISEUR")]
+
+    def get(self, _request, id_livraison: str):
+        liv = Livraison.objects.select_related("livreur", "zone", "creneau").filter(id_livraison=id_livraison).first()
+        if not liv:
+            raise NotFoundProblem("Livraison introuvable.")
+        data = LivraisonAdminSerializer(liv).data
+        data["incidents"] = IncidentSerializer(liv.incidents.all(), many=True).data
+        return Response(data, status=status.HTTP_200_OK)
+
+
+class IncidentsListView(APIView):
+    """B-10 : Liste paginée des incidents pour ADMIN / SUPERVISEUR."""
+
+    permission_classes = [require_roles("ADMIN", "SUPERVISEUR")]
+
+    def get(self, request):
+        qs = IncidentLivraison.objects.select_related("livraison").all()
+        if st := request.query_params.get("statut"):
+            qs = qs.filter(decision_admin=st.strip().upper())
+        return paginate_queryset_response(qs, request, IncidentSerializer)
+
+
+class IncidentDetailView(APIView):
+    """B-10 : Enregistrement de la décision admin sur un incident."""
+
+    permission_classes = [require_roles("ADMIN", "SUPERVISEUR")]
+
+    def patch(self, request, id_incident: str):
+        inc = IncidentLivraison.objects.select_related("livraison").filter(id_incident=id_incident).first()
+        if not inc:
+            raise NotFoundProblem("Incident introuvable.")
+        dec = str(request.data.get("decisionAdmin", "")).upper()
+        if dec not in VALID_DECISION_ADMIN:
+            raise UnprocessableProblem(f"decisionAdmin invalide ({', '.join(sorted(VALID_DECISION_ADMIN))}).")
+        inc.decision_admin = dec
+        if "commentaireAdmin" in request.data:
+            inc.commentaire_admin = str(request.data["commentaireAdmin"])
+        inc.save(update_fields=["decision_admin", "commentaire_admin"])
+        return Response(IncidentSerializer(inc).data, status=status.HTTP_200_OK)
 
 
 class LivraisonAccepterView(APIView):
@@ -204,26 +403,23 @@ class LivraisonSuiviView(APIView):
         if not is_owner and not (ref and tel and ref == liv.reference_commande and tel == liv.tel_destinataire):
             raise ForbiddenProblem("Accès au suivi refusé.")
 
-        # UC-16 : masquer la carte GPS avant prise en charge, après livraison ou annulation
-        pos_data = None
-        if liv.statut_livraison in ("ASSIGNEE", "EN_COURS"):
-            rc = getattr(settings, "OKOK_REDIS_CACHE", None)
-            if rc is not None:
-                try:
-                    raw = rc.get(f"gps:livraison:{liv.id_livraison}")
-                    if raw:
-                        pos_data = json.loads(raw)
-                except Exception:
-                    pass
-            if pos_data is None:
-                last = PositionGps.objects.filter(livraison=liv).first()
-                if last:
-                    pos_data = {"lat": str(last.latitude), "lon": str(last.longitude)}
+        return Response(_build_public_suivi_payload(liv), status=status.HTTP_200_OK)
 
-        payload = LivraisonPublicSuiviSerializer(liv).data
-        payload["position"] = pos_data
-        payload["carteDisponible"] = pos_data is not None
-        return Response(payload, status=status.HTTP_200_OK)
+
+class LivraisonSuiviRefView(APIView):
+    """B-11 : Suivi public par référence de commande + téléphone (sans UUID dans l'URL)."""
+
+    permission_classes = [AllowAny]
+
+    def get(self, request):
+        ref = request.query_params.get("reference", "").strip()
+        tel = request.query_params.get("telephone", "").strip()
+        if not ref or not tel:
+            raise NotFoundProblem("Livraison introuvable.")
+        liv = Livraison.objects.filter(reference_commande__iexact=ref, tel_destinataire=tel).first()
+        if not liv:
+            raise NotFoundProblem("Livraison introuvable.")
+        return Response(_build_public_suivi_payload(liv), status=status.HTTP_200_OK)
 
 
 class LivraisonTerminerView(APIView):
@@ -395,9 +591,43 @@ class InternalLivraisonCreateView(APIView):
             frais_livraison=Decimal(str(request.data.get("fraisLivraison", zone.tarif_fcfa))),
             nom_destinataire=str(request.data.get("nomDestinataire", "Client")),
             tel_destinataire=str(request.data.get("telDestinataire", "")),
+            adresse_livraison=str(request.data.get("adresseLivraison", "")),
+            repere_livraison=str(request.data.get("repereLivraison", "")),
+            nb_articles=int(request.data.get("nbArticles", 0) or 0),
             statut_livraison="DISPONIBLE",
         )
         return Response(LivraisonSerializer(liv).data, status=status.HTTP_201_CREATED)
+
+
+class InternalLivraisonByCommandeView(APIView):
+    """B-11 / B-13 : Retourne le suivi public + id_utilisateur_livreur pour Boutique."""
+
+    authentication_classes = []
+    permission_classes = [IsInternalService]
+
+    def get(self, _request, id_commande: str):
+        liv = Livraison.objects.select_related("livreur").filter(id_commande_ref=id_commande).first()
+        if not liv:
+            raise NotFoundProblem("Aucune livraison créée pour cette commande.")
+        payload = _build_public_suivi_payload(liv)
+        payload["id_utilisateur_livreur"] = str(liv.livreur.id_utilisateur_ref) if liv.livreur else None
+        return Response(payload, status=status.HTTP_200_OK)
+
+
+class InternalLivraisonStatsView(APIView):
+    """B-18 : Agrégats livraisons en cours & incidents ouverts pour le tableau de bord Admin."""
+
+    authentication_classes = []
+    permission_classes = [IsInternalService]
+
+    def get(self, _request):
+        return Response(
+            {
+                "livraisons_en_cours": Livraison.objects.filter(statut_livraison__in=("DISPONIBLE", "ASSIGNEE", "EN_COURS")).count(),
+                "incidents_ouverts": IncidentLivraison.objects.filter(decision_admin="EN_ANALYSE").count(),
+            },
+            status=status.HTTP_200_OK,
+        )
 
 
 class InternalLivreurProvisionView(APIView):

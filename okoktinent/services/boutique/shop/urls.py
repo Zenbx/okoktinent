@@ -1,16 +1,23 @@
 from django.urls import path
 
 from .views import (
+    AdminDashboardView,
+    AvisListView,
     CommandeAnnulerView,
     CommandeDetailView,
+    CommandeLivraisonView,
+    CommandePaiementView,
     CommandePreparationView,
     CommandesView,
+    CommandeSuiviVisiteurView,
+    FournisseurDashboardView,
     InternalClientActiveOrdersView,
     InternalCommandePaymentInfoView,
     InternalCommandeStatusView,
     InternalFournisseurProvisionView,
     InternalPaymentConfirmedView,
     InternalVerifyPinView,
+    MenuDetailView,
     MenuOptionsView,
     MenusView,
     PanierLigneDetailView,
@@ -25,17 +32,24 @@ from .views import (
 urlpatterns = [
     path("menus", MenusView.as_view(), name="menus"),
     path("menus/options", MenuOptionsView.as_view(), name="menus-options"),
+    path("menus/<uuid:id_menu>", MenuDetailView.as_view(), name="menu-detail"),
     path("produits", ProduitsListCreateView.as_view(), name="produits"),
     path("produits/<uuid:id_produit>", ProduitDetailView.as_view(), name="produit-detail"),
     path("produits/<uuid:id_produit>/avis", ProduitAvisView.as_view(), name="produit-avis"),
+    path("avis", AvisListView.as_view(), name="avis-list"),
     path("promotions", PromotionsView.as_view(), name="promotions"),
     path("promotions/<uuid:id_offre>", PromotionDetailView.as_view(), name="promotion-detail"),
     path("panier/lignes", PanierLignesView.as_view(), name="panier-lignes"),
     path("panier/lignes/<uuid:id_ligne>", PanierLigneDetailView.as_view(), name="panier-ligne-detail"),
     path("commandes", CommandesView.as_view(), name="commandes"),
+    path("commandes/suivi", CommandeSuiviVisiteurView.as_view(), name="commandes-suivi-visiteur"),
     path("commandes/<uuid:id_commande>", CommandeDetailView.as_view(), name="commande-detail"),
     path("commandes/<uuid:id_commande>/annuler", CommandeAnnulerView.as_view(), name="commande-annuler"),
     path("commandes/<uuid:id_commande>/preparation", CommandePreparationView.as_view(), name="commande-prep"),
+    path("commandes/<uuid:id_commande>/livraison", CommandeLivraisonView.as_view(), name="commande-livraison"),
+    path("commandes/<uuid:id_commande>/paiement", CommandePaiementView.as_view(), name="commande-paiement"),
+    path("admin/tableau-de-bord", AdminDashboardView.as_view(), name="admin-dashboard"),
+    path("fournisseur/tableau-de-bord", FournisseurDashboardView.as_view(), name="fournisseur-dashboard"),
 ]
 
 internal_urlpatterns = [

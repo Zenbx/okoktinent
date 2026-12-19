@@ -1,6 +1,7 @@
 from django.urls import path
 
 from .views import (
+    InternalPaiementByCommandeView,
     InternalPaiementRefundView,
     PaiementDetailView,
     PaiementEncaisserEspecesView,
@@ -20,5 +21,6 @@ urlpatterns = [
 ]
 
 internal_urlpatterns = [
-    path("paiements/refund", InternalPaiementRefundView.as_view(), name="internal-paiement-refund"),
+    path("paiements/refund", InternalPaiementRefundView.as_view(), name="internal-paiements-refund"),
+    path("paiements/by-commande/<uuid:id_commande>", InternalPaiementByCommandeView.as_view(), name="internal-paiements-by-cmd"),
 ]

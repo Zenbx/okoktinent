@@ -10,7 +10,7 @@ from decimal import Decimal
 from typing import Any
 
 from django.conf import settings
-from django.db import IntegrityError, models, transaction
+from django.db import IntegrityError, transaction
 from django.db.models import F
 from django.utils import timezone
 from okok_common.events import call_internal_service, publish_domain_event
@@ -23,7 +23,6 @@ from okok_common.exceptions import (
 )
 
 from .models import (
-    Avis,
     Commande,
     EvenementOutbox,
     HistoriqueStatutCommande,
@@ -104,9 +103,11 @@ class BoutiqueService:
         mode_remise: str,
         id_creneau_ref: str,
         id_zone_ref: str | None,
-        nom_visiteur: str,
-        tel_visiteur: str,
-        frais_livraison_fcfa: int,
+        nom_destinataire: str = "",
+        tel_destinataire: str = "",
+        adresse_livraison: str = "",
+        repere_livraison: str = "",
+        frais_livraison_fcfa: int = 0,
         canal_vente: str = "EN_LIGNE",
         correlation_id: str = "",
     ) -> Commande:
@@ -127,6 +128,24 @@ class BoutiqueService:
         if mode == "LIVRAISON":
             zone_uuid = require_uuid(id_zone_ref, "idZone")
 
+        # B-07 : Préremplissage depuis Auth si client connecté et champs manquants
+        final_nom = nom_destinataire.strip()
+        final_tel = tel_destinataire.strip()
+        final_addr = adresse_livraison.strip()
+        if user_id and (not final_nom or not final_tel or not final_addr):
+            a_code, a_resp = call_internal_service(
+                f"{getattr(settings, 'AUTH_INTERNAL_URL', 'http://auth:8000/internal')}/users/{user_id}",
+                method="GET",
+                correlation_id=correlation_id,
+            )
+            if a_code == 200:
+                if not final_nom:
+                    final_nom = f"{a_resp.get('nom', '')} {a_resp.get('prenom', '')}".strip()
+                if not final_tel:
+                    final_tel = str(a_resp.get("telephone", "")).strip()
+                if not final_addr:
+                    final_addr = str(a_resp.get("adresse", "")).strip()
+
         panier_base = resolve_or_create_panier(user_id, jeton_visiteur)
         panier = Panier.objects.select_for_update().get(id_panier=panier_base.id_panier)
         lignes = list(
@@ -136,7 +155,7 @@ class BoutiqueService:
         if not lignes:
             raise UnprocessableProblem("Le panier est vide.")
 
-        if not user_id and (not nom_visiteur.strip() or not tel_visiteur.strip()):
+        if not user_id and (not final_nom or not final_tel):
             raise UnprocessableProblem("Nom et téléphone du destinataire requis pour une commande visiteur.")
 
         if getattr(settings, "ORDER_WINDOW_ENABLED", False):
@@ -148,7 +167,6 @@ class BoutiqueService:
             if dispo_code == 200 and not dispo_resp.get("disponible"):
                 raise UnprocessableProblem("Commandes fermées ou créneau indisponible (EF-11).")
 
-        # Resolve authoritative delivery fee from Livraison zone if available
         frais = Decimal("0")
         if mode == "LIVRAISON":
             z_code, z_resp = call_internal_service(
@@ -164,7 +182,6 @@ class BoutiqueService:
                 frais = Decimal(str(max(0, frais_livraison_fcfa)))
 
         now = timezone.now()
-        # Prefetch promos & supplements in bulk (zero N+1)
         active_offers = list(
             OffrePromotionnelle.objects.filter(statut="ACTIVE", date_debut__lte=now, date_fin__gte=now)
             .prefetch_related("cibles_produits", "cibles_menus")
@@ -177,7 +194,6 @@ class BoutiqueService:
                     supp_ids.add(str(s_entry["id_supplement"]))
         supps_map = {str(s.id_supplement): s for s in Supplement.objects.filter(id_supplement__in=supp_ids)} if supp_ids else {}
 
-        # Reserve local stocks atomically in deterministic product order
         reserved_items: list[tuple[Produit, int]] = []
         low_stock_alerts: list[tuple[Produit, int]] = []
         for lp in lignes:
@@ -196,7 +212,6 @@ class BoutiqueService:
             if new_avail <= lp.produit.stock_seuil_critique:
                 low_stock_alerts.append((lp.produit, new_avail))
 
-        # C-01 : Reserve slot synchronously in Livraison
         temp_order_id = uuid.uuid4()
         code_http, resp_liv = call_internal_service(
             f"{settings.LIVRAISON_INTERNAL_URL}/creneaux/{creneau_uuid}/reserve",
@@ -256,8 +271,10 @@ class BoutiqueService:
                 offre_promo=best_offre,
                 cle_idempotence=idemp_uuid,
                 reference=f"OKK-{secrets.token_hex(4).upper()}",
-                nom_visiteur=nom_visiteur,
-                tel_visiteur=tel_visiteur,
+                nom_visiteur=final_nom,
+                tel_visiteur=final_tel,
+                adresse_livraison=final_addr,
+                repere_livraison=repere_livraison.strip(),
                 mode_remise=mode,
                 canal_vente=canal,
                 montant_produits=montant_produits,
@@ -328,7 +345,7 @@ class BoutiqueService:
                 "code_evenement": "COMMANDE_CREEE",
                 "id_utilisateur_ref": str(user_id or ""),
                 "canal": "SMS",
-                "contact_destinataire": tel_visiteur or "client",
+                "contact_destinataire": final_tel or "client",
                 "langue": "fr",
                 "variables": {"reference": cmd.reference, "montant": str(montant_total)},
             },
@@ -440,7 +457,6 @@ class BoutiqueService:
 
     @staticmethod
     def expire_unpaid_orders() -> int:
-        """Expire unpaid orders whose 15-minute reservation TTL elapsed (C-01)."""
         now = timezone.now()
         expired_ids = list(
             Commande.objects.filter(statut_commande="EN_ATTENTE_PAIEMENT", expire_reservation_a__lt=now)

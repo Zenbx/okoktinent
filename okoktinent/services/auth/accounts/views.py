@@ -1,9 +1,10 @@
 """REST views covering all Auth endpoints (1-to-1 with sequences/activities + UC-01/06/08)."""
 from __future__ import annotations
 
+from django.db.models import Q
 from okok_common.exceptions import ForbiddenProblem, NotFoundProblem
 from okok_common.pagination import paginate_queryset_response
-from okok_common.permissions import require_roles
+from okok_common.permissions import IsInternalService, require_roles
 from rest_framework import status
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
@@ -233,3 +234,55 @@ class UserStatutView(APIView):
             ip=_client_ip(request),
         )
         return Response(ProfileOutSerializer(updated).data, status=status.HTTP_200_OK)
+
+
+class UsersListView(APIView):
+    """B-15 : Liste paginée et recherche des comptes (clients, staff, etc.) pour ADMIN."""
+
+    permission_classes = [require_roles("ADMIN")]
+
+    def get(self, request):
+        qs = CompteUtilisateur.objects.select_related("role").all()
+        if role := request.query_params.get("role"):
+            qs = qs.filter(role__code_role=role.strip().upper())
+        if statut := request.query_params.get("statut"):
+            qs = qs.filter(statut_compte=statut.strip().upper())
+        if q := request.query_params.get("q", "").strip():
+            qs = qs.filter(Q(nom__icontains=q) | Q(prenom__icontains=q) | Q(telephone__icontains=q))
+        return paginate_queryset_response(qs, request, ProfileOutSerializer)
+
+
+class UserDetailView(APIView):
+    """B-15 : Fiche utilisateur (sans mot de passe) pour ADMIN."""
+
+    permission_classes = [require_roles("ADMIN")]
+
+    def get(self, _request, id_utilisateur: str):
+        user = CompteUtilisateur.objects.select_related("role").filter(id_utilisateur=id_utilisateur).first()
+        if not user:
+            raise NotFoundProblem("Compte utilisateur introuvable.")
+        return Response(ProfileOutSerializer(user).data, status=status.HTTP_200_OK)
+
+
+class InternalUserDetailView(APIView):
+    """Route interne permettant à Boutique de préremplir nom/téléphone/adresse d'un client connecté."""
+
+    authentication_classes = []
+    permission_classes = [IsInternalService]
+
+    def get(self, _request, id_utilisateur: str):
+        user = CompteUtilisateur.objects.select_related("role").filter(id_utilisateur=id_utilisateur).first()
+        if not user:
+            raise NotFoundProblem("Compte utilisateur introuvable.")
+        return Response(
+            {
+                "id_utilisateur": str(user.id_utilisateur),
+                "role": user.role.code_role,
+                "nom": user.nom,
+                "prenom": user.prenom,
+                "telephone": user.telephone,
+                "adresse": user.adresse,
+                "statut_compte": user.statut_compte,
+            },
+            status=status.HTTP_200_OK,
+        )

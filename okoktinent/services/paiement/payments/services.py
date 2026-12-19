@@ -109,6 +109,7 @@ class PaiementService:
                 montant_fcfa=montant_fcfa,
                 mode_paiement=mode,
                 operateur=op,
+                tel_payeur=tel_payeur.strip(),
                 statut_paiement="EN_ATTENTE",
             )
         except IntegrityError as exc:
