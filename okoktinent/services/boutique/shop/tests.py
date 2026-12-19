@@ -182,3 +182,95 @@ class BoutiqueEndpointsTests(APITestCase):
         p = Produit.objects.get(id_produit=rp.data["id_produit"])
         self.assertEqual(p.stock_disponible, 4)
         self.assertEqual(p.stock_reserve, 0)
+
+    @patch.dict(os.environ, {"INTERNAL_SERVICE_TOKEN": "s2s-btq"})
+    @patch("shop.views.call_internal_service")
+    @patch("shop.services.call_internal_service")
+    def test_frontend_evolutions_b01_to_b07_b11_b13_b16_b18(self, mock_svc_int, mock_view_int):
+        mock_svc_int.return_value = (201, {"tarif_fcfa": 1000})
+        admin_id, fourn_id, client_id = str(uuid.uuid4()), str(uuid.uuid4()), str(uuid.uuid4())
+
+        # B-16 : Menu + Produit image_url + ?mine=true + GET /produits/{id} + PATCH/DELETE menu UC-12
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {_jwt(admin_id, 'ADMIN')}")
+        rm = self.client.post("/api/v1/menus", {"nom": "Menu B16", "categorie": "FEUILLES_CONDITIONNEES"}, format="json")
+        menu_id = rm.data["id_menu"]
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {_jwt(fourn_id, 'FOURNISSEUR')}")
+        rp = self.client.post("/api/v1/produits", {"idMenu": menu_id, "nom": "Okok B16", "prixFcfa": 2000, "poidsNetG": 300, "stockDisponible": 5, "imageUrl": "https://cdn.cm/okok.jpg", "statutPublication": "BROUILLON"}, format="json")
+        prod_id = rp.data["id_produit"]
+        self.assertEqual(rp.data["image_url"], "https://cdn.cm/okok.jpg")
+
+        # Public cannot see BROUILLON, owner sees ?mine=true & GET /produits/{id}
+        self.client.credentials()
+        self.assertEqual(self.client.get(f"/api/v1/produits/{prod_id}").status_code, 404)
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {_jwt(fourn_id, 'FOURNISSEUR')}")
+        self.assertEqual(len(self.client.get("/api/v1/produits?mine=true").data["data"]), 1)
+        self.assertEqual(self.client.get(f"/api/v1/produits/{prod_id}").status_code, 200)
+        self.assertEqual(self.client.patch(f"/api/v1/produits/{prod_id}", {"statutPublication": "PUBLIE"}, format="json").status_code, 200)
+
+        # Public reads published product B-01
+        self.client.credentials()
+        r_pub = self.client.get(f"/api/v1/produits/{prod_id}")
+        self.assertEqual(r_pub.status_code, 200)
+        self.assertIn("accompagnements", r_pub.data)
+
+        # UC-12 : Admin cannot delete menu with active product -> 409
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {_jwt(admin_id, 'ADMIN')}")
+        self.assertEqual(self.client.delete(f"/api/v1/menus/{menu_id}").status_code, 409)
+        self.assertEqual(self.client.patch(f"/api/v1/menus/{menu_id}", {"description": "Modifiée"}, format="json").status_code, 200)
+
+        # B-03 : Visitor adds to cart + PATCH quantite
+        self.client.credentials()
+        r_add = self.client.post("/api/v1/panier/lignes", {"idProduit": prod_id, "quantite": 3}, format="json")
+        visitor_tok = r_add.data["jeton_visiteur"]
+        line_id = r_add.data["lignes"][0]["id_ligne_panier"]
+        r_upd = self.client.patch(f"/api/v1/panier/lignes/{line_id}", {"quantite": 1}, HTTP_X_VISITOR_TOKEN=visitor_tok, format="json")
+        self.assertEqual(r_upd.status_code, 200)
+        self.assertEqual(r_upd.data["lignes"][0]["quantite"], 1)
+        self.assertEqual(self.client.patch(f"/api/v1/panier/lignes/{line_id}", {"quantite": 99}, HTTP_X_VISITOR_TOKEN=visitor_tok, format="json").status_code, 409)
+
+        # B-06 & B-07 : Visitor checkout with nomDestinataire/telDestinataire/adresseLivraison + visitor lookup
+        ro = self.client.post(
+            "/api/v1/commandes",
+            {
+                "modeRemise": "LIVRAISON",
+                "idCreneau": str(uuid.uuid4()),
+                "idZone": str(uuid.uuid4()),
+                "nomDestinataire": "Aïcha N.",
+                "telDestinataire": "+237690123456",
+                "adresseLivraison": "Mvan carrefour Abbia",
+                "repereLivraison": "Portail vert",
+            },
+            HTTP_X_VISITOR_TOKEN=visitor_tok,
+            HTTP_IDEMPOTENCY_KEY=str(uuid.uuid4()),
+            format="json",
+        )
+        self.assertEqual(ro.status_code, 201)
+        cmd_id = ro.data["id_commande"]
+        ref = ro.data["reference"]
+        self.assertEqual(ro.data["adresse_livraison"], "Mvan carrefour Abbia")
+        self.assertEqual(self.client.get(f"/api/v1/commandes/{cmd_id}").status_code, 404)
+        self.assertEqual(self.client.get(f"/api/v1/commandes/{cmd_id}?telephone=%2B237690123456").status_code, 200)
+        self.assertEqual(self.client.get(f"/api/v1/commandes/suivi?reference={ref}&telephone=%2B237690123456").status_code, 200)
+
+        # B-04 : Supplier lists & reads orders containing their products (phone masked)
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {_jwt(fourn_id, 'FOURNISSEUR')}")
+        r_flist = self.client.get("/api/v1/commandes")
+        self.assertEqual(r_flist.status_code, 200)
+        self.assertEqual(len(r_flist.data["data"]), 1)
+        self.assertEqual(r_flist.data["data"][0]["tel_destinataire"], "")
+
+        # B-11 & B-13 : Order -> Livraison & Paiement lookup + B-18 dashboards
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {_jwt(admin_id, 'ADMIN')}")
+        mock_view_int.return_value = (404, {"detail": "None"})
+        self.assertIsNone(self.client.get(f"/api/v1/commandes/{cmd_id}/livraison").data["id_livraison"])
+        mock_view_int.return_value = (200, {"id_paiement": str(uuid.uuid4()), "statut_paiement": "EN_ATTENTE"})
+        self.assertEqual(self.client.get(f"/api/v1/commandes/{cmd_id}/paiement").status_code, 200)
+        self.assertEqual(self.client.get("/api/v1/admin/tableau-de-bord").status_code, 200)
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {_jwt(fourn_id, 'FOURNISSEUR')}")
+        self.assertEqual(self.client.get("/api/v1/fournisseur/tableau-de-bord").status_code, 200)
+
+        # B-02 : Public product reviews + supplier/admin /avis list
+        self.client.credentials()
+        self.assertEqual(self.client.get(f"/api/v1/produits/{prod_id}/avis").data["summary"]["nombre_avis"], 0)
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {_jwt(fourn_id, 'FOURNISSEUR')}")
+        self.assertEqual(self.client.get("/api/v1/avis").status_code, 200)

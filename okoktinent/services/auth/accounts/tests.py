@@ -218,3 +218,13 @@ class AuthEndpointsTests(APITestCase):
             r_slogin2 = self.client.post("/api/v1/auth/login", {"telephone": "+237690000444", "motDePasse": "NewStaffPass123!"}, format="json")
             self.assertEqual(r_slogin2.status_code, 403)
             self.assertEqual(self.client.post(f"/api/v1/users/{staff_id}/statut", {"action": "REACTIVER"}, format="json").status_code, 200)
+
+            # B-15 : GET /users?role=CLIENT&q=... + GET /users/{id} + /internal/users/{id}
+            client_u = self._register_and_activate("+237690000555", nom="Fotsing")
+            self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {admin_tok}")
+            r_ulist = self.client.get("/api/v1/users?role=CLIENT&q=Fotsing")
+            self.assertEqual(r_ulist.status_code, 200)
+            self.assertEqual(len(r_ulist.data["data"]), 1)
+            r_udet = self.client.get(f"/api/v1/users/{client_u['id_utilisateur']}")
+            self.assertEqual(r_udet.status_code, 200)
+            self.assertNotIn("mot_de_passe_hache", r_udet.data)

@@ -134,3 +134,23 @@ class PaiementTests(APITestCase):
         self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {_jwt(str(uuid.uuid4()), 'ADMIN')}")
         self.assertEqual(self.client.post(f"/api/v1/paiements/{cash_pid}/rembourser", {"montantFcfa": 0}, format="json").status_code, 422)
         self.assertEqual(self.client.post(f"/api/v1/paiements/{cash_pid}/rembourser", {"montantFcfa": 1500, "motif": "Partiel"}, format="json").status_code, 200)
+
+        # B-12 & B-13 : Visitor payment polling by ?telephone + ADMIN list + internal by-commande
+        self.client.credentials()
+        cmd_vis = str(uuid.uuid4())
+        mock_internal.return_value = (200, {
+            "idCommande": cmd_vis,
+            "idClientRef": None,
+            "telDestinataire": "+237690777888",
+            "montantTotal": "2500",
+            "statutCommande": "EN_ATTENTE_PAIEMENT",
+            "expireReservationA": (timezone.now() + timedelta(minutes=10)).isoformat(),
+        })
+        r_vis = self.client.post("/api/v1/paiements", {"idCommande": cmd_vis, "montantFcfa": 2500, "operateur": "MTN_MOMO", "telPayeur": "+237690777888"}, HTTP_IDEMPOTENCY_KEY=str(uuid.uuid4()), format="json")
+        v_pid = r_vis.data["id_paiement"]
+        self.assertEqual(self.client.get(f"/api/v1/paiements/{v_pid}").status_code, 404)
+        self.assertEqual(self.client.get(f"/api/v1/paiements/{v_pid}?telephone=%2B237690777888").status_code, 200)
+        self.assertEqual(self.client.get(f"/internal/paiements/by-commande/{cmd_vis}", HTTP_X_INTERNAL_SERVICE_TOKEN="s2s-test").status_code, 200)
+
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {_jwt(str(uuid.uuid4()), 'ADMIN')}")
+        self.assertGreaterEqual(len(self.client.get("/api/v1/paiements?statut=EN_ATTENTE").data["data"]), 1)

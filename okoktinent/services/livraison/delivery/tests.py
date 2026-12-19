@@ -118,3 +118,36 @@ class LivraisonTests(APITestCase):
         mock_svc_int.return_value = (200, {"ok": True})
         self.assertEqual(self.client.post(f"/api/v1/livraisons/{liv2.id_livraison}/annuler", {"motifAnnulation": "Client absent"}, format="json").status_code, 200)
         self.assertEqual(self.client.post(f"/api/v1/livraisons/{liv2.id_livraison}/annuler", {"motifAnnulation": "Double"}, format="json").status_code, 409)
+
+        # 7. B-08..B-11, B-14, B-17 : Driver active/historique/tournee/me + Admin lists & zones/incidents
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {_jwt(livreur_user_id, 'LIVREUR')}")
+        r_active = self.client.get("/api/v1/livraisons/active")
+        self.assertEqual(r_active.status_code, 200)
+        self.assertEqual(r_active.data["id_livraison"], liv1_id)
+        # B-14 : Cannot disable availability while active delivery exists -> 409
+        self.assertEqual(self.client.patch("/api/v1/livreurs/me", {"disponibilite": False}, format="json").status_code, 409)
+        self.assertEqual(self.client.get("/api/v1/zones?inclureInactives=true").status_code, 403)
+        self.assertEqual(self.client.get("/api/v1/livreurs/me").status_code, 200)
+        self.assertEqual(len(self.client.get("/api/v1/livraisons/historique").data["data"]), 1)
+        self.assertEqual(len(self.client.get("/api/v1/livraisons/tournee").data["data"]), 1)
+
+        # B-11 : Public suivi by ?reference + ?telephone & internal by-commande
+        self.client.credentials()
+        self.assertEqual(self.client.get("/api/v1/livraisons/suivi?reference=OKK-LIVE1&telephone=%2B237690000111").status_code, 200)
+        self.assertEqual(
+            self.client.get(f"/internal/livraisons/by-commande/{cmd_ok_id}", HTTP_X_INTERNAL_SERVICE_TOKEN="test-s2s-secret").status_code,
+            200,
+        )
+
+        # B-10 & B-17 : Admin livraisons/incidents/decision + PATCH zone & inclureInactives
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {_jwt(admin_id, 'ADMIN')}")
+        self.assertEqual(len(self.client.get("/api/v1/livraisons").data["data"]), 2)
+        self.assertEqual(self.client.get(f"/api/v1/livraisons/{liv1_id}").status_code, 200)
+        incs = self.client.get("/api/v1/incidents?statut=EN_ANALYSE").data["data"]
+        self.assertEqual(len(incs), 1)
+        self.assertEqual(
+            self.client.patch(f"/api/v1/incidents/{incs[0]['id_incident']}", {"decisionAdmin": "REMBOURSEMENT", "commentaireAdmin": "Validé"}, format="json").status_code,
+            200,
+        )
+        self.assertEqual(self.client.patch(f"/api/v1/zones/{zone.id_zone}", {"tarifFcfa": 1200, "active": False}, format="json").status_code, 200)
+        self.assertEqual(len(self.client.get("/api/v1/zones?inclureInactives=true").data["data"]), 1)
