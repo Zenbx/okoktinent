@@ -1,0 +1,24 @@
+from django.urls import path
+
+from .views import (
+    InternalPaiementRefundView,
+    PaiementDetailView,
+    PaiementEncaisserEspecesView,
+    PaiementRembourserAdminView,
+    PaiementsView,
+    WebhookMoMoView,
+    WebhookOmView,
+)
+
+urlpatterns = [
+    path("paiements", PaiementsView.as_view(), name="paiements"),
+    path("paiements/<uuid:id_paiement>", PaiementDetailView.as_view(), name="paiement-detail"),
+    path("paiements/<uuid:id_paiement>/encaisser-especes", PaiementEncaisserEspecesView.as_view(), name="paiement-especes"),
+    path("paiements/<uuid:id_paiement>/rembourser", PaiementRembourserAdminView.as_view(), name="paiement-rembourser"),
+    path("webhooks/momo", WebhookMoMoView.as_view(), name="webhook-momo"),
+    path("webhooks/om", WebhookOmView.as_view(), name="webhook-om"),
+]
+
+internal_urlpatterns = [
+    path("paiements/refund", InternalPaiementRefundView.as_view(), name="internal-paiement-refund"),
+]

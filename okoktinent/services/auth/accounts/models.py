@@ -1,0 +1,105 @@
+"""MLD schema_auth models (strict alignment with auth_02_mld.puml)."""
+from __future__ import annotations
+
+import uuid
+from django.db import models
+
+
+class RoleActeur(models.Model):
+    id_role = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    code_role = models.CharField(max_length=32, unique=True)
+    libelle = models.CharField(max_length=100)
+    permissions_json = models.JSONField(default=dict)
+
+    class Meta:
+        db_table = "role_acteur"
+
+
+class CompteUtilisateur(models.Model):
+    class Statut(models.TextChoices):
+        NON_ACTIVE = "NON_ACTIVE", "Non activé"
+        ACTIF = "ACTIF", "Actif"
+        SUSPENDU = "SUSPENDU", "Suspendu"
+        SUPPRIME = "SUPPRIME", "Supprimé"
+
+    id_utilisateur = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    role = models.ForeignKey(
+        RoleActeur,
+        db_column="id_role",
+        on_delete=models.PROTECT,
+        related_name="comptes",
+    )
+    nom = models.CharField(max_length=100)
+    prenom = models.CharField(max_length=100, blank=True, default="")
+    telephone = models.CharField(max_length=20, unique=True)
+    email = models.EmailField(max_length=150, unique=True, null=True, blank=True)
+    mot_de_passe_hache = models.CharField(max_length=255)
+    statut_compte = models.CharField(max_length=20, choices=Statut.choices, default=Statut.NON_ACTIVE, db_index=True)
+    langue_preferee = models.CharField(max_length=2, default="fr")
+    doit_changer_mdp = models.BooleanField(default=False)
+    expiration_provisoire = models.DateTimeField(null=True, blank=True)
+    tentatives_echec_connexion = models.SmallIntegerField(default=0)
+    bloque_jusqua = models.DateTimeField(null=True, blank=True)
+    date_inscription = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = "compte_utilisateur"
+        ordering = ["-date_inscription"]
+
+
+class VerificationOtp(models.Model):
+    id_otp = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    utilisateur = models.ForeignKey(
+        CompteUtilisateur,
+        db_column="id_utilisateur",
+        on_delete=models.CASCADE,
+        related_name="otps",
+    )
+    telephone_cible = models.CharField(max_length=20, db_index=True)
+    code_hache = models.CharField(max_length=128)
+    motif = models.CharField(max_length=24)  # INSCRIPTION | CHANGEMENT_NUMERO
+    nombre_tentatives = models.SmallIntegerField(default=0)
+    date_expiration = models.DateTimeField()
+    est_consomme = models.BooleanField(default=False)
+    date_creation = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = "verification_otp"
+        ordering = ["-date_creation"]
+
+
+class JetonRafraichissement(models.Model):
+    id_jeton = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    utilisateur = models.ForeignKey(
+        CompteUtilisateur,
+        db_column="id_utilisateur",
+        on_delete=models.CASCADE,
+        related_name="refresh_tokens",
+    )
+    identifiant_jti = models.CharField(max_length=64, unique=True)
+    derniere_activite = models.DateTimeField(auto_now_add=True)
+    date_expiration = models.DateTimeField()
+    est_revoque = models.BooleanField(default=False)
+
+    class Meta:
+        db_table = "jeton_rafraichissement"
+
+
+class JournalActivite(models.Model):
+    id_journal = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    utilisateur = models.ForeignKey(
+        CompteUtilisateur,
+        db_column="id_utilisateur",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="journaux",
+    )
+    type_action = models.CharField(max_length=40, db_index=True)
+    adresse_ip = models.CharField(max_length=45, blank=True, default="")
+    details_json = models.JSONField(default=dict)
+    horodatage = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = "journal_activite"
+        ordering = ["-horodatage"]
