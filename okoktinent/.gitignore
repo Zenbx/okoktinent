@@ -1,0 +1,29 @@
+# Environnement & secrets
+.env
+.env.*
+!.env.example
+secrets/
+*.pem
+!shared/**/*.pem
+
+# Python / Django
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.coverage
+htmlcov/
+.mypy_cache/
+.ruff_cache/
+*.sqlite3
+staticfiles/
+media/
+
+# Node / Angular / Playwright
+frontend/node_modules/
+frontend/dist/
+frontend/.angular/
+frontend/playwright-report/
+frontend/test-results/
+npm-debug.log*

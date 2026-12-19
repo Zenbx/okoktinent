@@ -1,0 +1,258 @@
+# OkokTinent v4.0 — Stack Docker Compose Locale (hors EC2)
+# 5 microservices actifs + Postgres 16 (5 schémas + vues IA RO) + Redis 7 (Broker + Cache) + Nginx + Angular
+
+x-django-env: &django-env
+  DJANGO_ENV: ${DJANGO_ENV:-development}
+  DJANGO_DEBUG: ${DJANGO_DEBUG:-False}
+  DJANGO_ALLOWED_HOSTS: ${DJANGO_ALLOWED_HOSTS:-localhost,127.0.0.1,nginx,auth,boutique,paiement,livraison,notification}
+  POSTGRES_DB: ${POSTGRES_DB:-okoktinent}
+  POSTGRES_HOST: postgres
+  POSTGRES_PORT: 5432
+  REDIS_BROKER_URL: redis://:${REDIS_BROKER_PASSWORD:-dev_broker_pass}@redis-broker:6379/0
+  REDIS_CACHE_URL: redis://:${REDIS_CACHE_PASSWORD:-dev_cache_pass}@redis-cache:6379/0
+  INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:-dev_internal_s2s_token}
+  JWT_PUBLIC_KEY_FILE: /run/secrets_dev/jwt_public.pem
+
+services:
+  postgres:
+    image: postgres:16.4-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-okoktinent}
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-dev_pg_superpass}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./infra/postgres/init.sql:/docker-entrypoint-initdb.d/01_init.sql:ro
+    ports:
+      - "127.0.0.1:5432:5432"
+    networks:
+      - data_net
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-okoktinent}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  redis-broker:
+    image: redis:7.4-alpine
+    restart: unless-stopped
+    command: >
+      redis-server
+      --requirepass ${REDIS_BROKER_PASSWORD:-dev_broker_pass}
+      --appendonly yes
+      --maxmemory-policy noeviction
+    volumes:
+      - redis_broker_data:/data
+    networks:
+      - data_net
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli -a ${REDIS_BROKER_PASSWORD:-dev_broker_pass} ping | grep -q PONG"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  redis-cache:
+    image: redis:7.4-alpine
+    restart: unless-stopped
+    command: >
+      redis-server
+      --requirepass ${REDIS_CACHE_PASSWORD:-dev_cache_pass}
+      --maxmemory 128mb
+      --maxmemory-policy allkeys-lru
+    networks:
+      - data_net
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli -a ${REDIS_CACHE_PASSWORD:-dev_cache_pass} ping | grep -q PONG"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  auth:
+    build:
+      context: .
+      dockerfile: services/auth/Dockerfile
+    restart: unless-stopped
+    environment:
+      <<: *django-env
+      DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY_AUTH:-dev_secret_auth_key_change_in_prod_32chars}
+      POSTGRES_USER: svc_auth
+      POSTGRES_PASSWORD: ${SVC_AUTH_DB_PASS:-CHANGE_ME_AUTH_PASS}
+      DB_SCHEMA: schema_auth
+      JWT_PRIVATE_KEY_FILE: /run/secrets_dev/jwt_private.pem
+    volumes:
+      - ./infra/keys:/run/secrets_dev:ro
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis-broker: { condition: service_healthy }
+      redis-cache: { condition: service_healthy }
+    networks:
+      - backend_net
+      - data_net
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/live')\""]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+
+  boutique:
+    build:
+      context: .
+      dockerfile: services/boutique/Dockerfile
+    restart: unless-stopped
+    environment:
+      <<: *django-env
+      DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY_BOUTIQUE:-dev_secret_boutique_key_change_in_prod_32ch}
+      POSTGRES_USER: svc_boutique
+      POSTGRES_PASSWORD: ${SVC_BOUTIQUE_DB_PASS:-CHANGE_ME_BOUTIQUE_PASS}
+      DB_SCHEMA: schema_boutique
+      LIVRAISON_INTERNAL_URL: http://livraison:8000/internal
+      PAIEMENT_INTERNAL_URL: http://paiement:8000/internal
+    volumes:
+      - ./infra/keys:/run/secrets_dev:ro
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis-broker: { condition: service_healthy }
+      redis-cache: { condition: service_healthy }
+    networks:
+      - backend_net
+      - data_net
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/live')\""]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+
+  paiement:
+    build:
+      context: .
+      dockerfile: services/paiement/Dockerfile
+    restart: unless-stopped
+    environment:
+      <<: *django-env
+      DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY_PAIEMENT:-dev_secret_paiement_key_change_in_prod_32ch}
+      POSTGRES_USER: svc_paiement
+      POSTGRES_PASSWORD: ${SVC_PAIEMENT_DB_PASS:-CHANGE_ME_PAIEMENT_PASS}
+      DB_SCHEMA: schema_paiement
+      BOUTIQUE_INTERNAL_URL: http://boutique:8000/internal
+      PAYMENT_MODE: ${PAYMENT_MODE:-SANDBOX}
+      MOMO_WEBHOOK_SECRET: ${MOMO_WEBHOOK_SECRET:-dev_momo_hmac}
+      OM_WEBHOOK_SECRET: ${OM_WEBHOOK_SECRET:-dev_om_hmac}
+      SANDBOX_WEBHOOK_SECRET: ${SANDBOX_WEBHOOK_SECRET:-dev_sandbox_hmac}
+    volumes:
+      - ./infra/keys:/run/secrets_dev:ro
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis-broker: { condition: service_healthy }
+      redis-cache: { condition: service_healthy }
+    networks:
+      - backend_net
+      - data_net
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/live')\""]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+
+  livraison:
+    build:
+      context: .
+      dockerfile: services/livraison/Dockerfile
+    restart: unless-stopped
+    environment:
+      <<: *django-env
+      DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY_LIVRAISON:-dev_secret_livraison_key_change_in_prod_32ch}
+      POSTGRES_USER: svc_livraison
+      POSTGRES_PASSWORD: ${SVC_LIVRAISON_DB_PASS:-CHANGE_ME_LIVRAISON_PASS}
+      DB_SCHEMA: schema_livraison
+      BOUTIQUE_INTERNAL_URL: http://boutique:8000/internal
+      PAIEMENT_INTERNAL_URL: http://paiement:8000/internal
+    volumes:
+      - ./infra/keys:/run/secrets_dev:ro
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis-broker: { condition: service_healthy }
+      redis-cache: { condition: service_healthy }
+    networks:
+      - backend_net
+      - data_net
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/live')\""]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+
+  notification:
+    build:
+      context: .
+      dockerfile: services/notification/Dockerfile
+    restart: unless-stopped
+    environment:
+      <<: *django-env
+      DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY_NOTIFICATION:-dev_secret_notif_key_change_in_prod_32chars}
+      POSTGRES_USER: svc_notification
+      POSTGRES_PASSWORD: ${SVC_NOTIFICATION_DB_PASS:-CHANGE_ME_NOTIF_PASS}
+      DB_SCHEMA: schema_notification
+      SMS_PROVIDER: ${SMS_PROVIDER:-CONSOLE}
+    volumes:
+      - ./infra/keys:/run/secrets_dev:ro
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis-broker: { condition: service_healthy }
+      redis-cache: { condition: service_healthy }
+    networks:
+      - backend_net
+      - data_net
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/live')\""]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+
+  notif-worker:
+    build:
+      context: .
+      dockerfile: services/notification/Dockerfile
+    restart: unless-stopped
+    command: ["celery", "-A", "config", "worker", "--loglevel=info", "--concurrency=2"]
+    environment:
+      <<: *django-env
+      DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY_NOTIFICATION:-dev_secret_notif_key_change_in_prod_32chars}
+      POSTGRES_USER: svc_notification
+      POSTGRES_PASSWORD: ${SVC_NOTIFICATION_DB_PASS:-CHANGE_ME_NOTIF_PASS}
+      DB_SCHEMA: schema_notification
+      SMS_PROVIDER: ${SMS_PROVIDER:-CONSOLE}
+    depends_on:
+      notification: { condition: service_healthy }
+      redis-broker: { condition: service_healthy }
+    networks:
+      - backend_net
+      - data_net
+
+  nginx:
+    image: nginx:1.27-alpine
+    restart: unless-stopped
+    ports:
+      - "8080:80"
+    volumes:
+      - ./infra/nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+    depends_on:
+      - auth
+      - boutique
+      - paiement
+      - livraison
+      - notification
+    networks:
+      - edge_net
+      - backend_net
+
+networks:
+  edge_net:
+  backend_net:
+    internal: true
+  data_net:
+    internal: true
+
+volumes:
+  pgdata:
+  redis_broker_data:
