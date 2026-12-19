@@ -1,0 +1,38 @@
+@startuml auth_10_post_users_staff_seq
+!theme plain
+skinparam backgroundColor #FFFFFF
+skinparam defaultFontName SansSerif
+skinparam defaultFontSize 10
+skinparam shadowing false
+skinparam sequenceMessageAlign center
+
+title Séquence — POST /api/v1/users/staff (Créer livreur/fournisseur)
+
+actor "Admin" as A
+participant "Nginx" as N
+participant "gestionComptesProfils" as P
+participant "gestionRolesRBAC" as R
+database "schema_auth" as DB
+queue "Redis" as Q
+
+A -> N : creerCompteStaff(dto: CompteStaffDTO): ReponseHTTP
+N -> P : relayerCreationStaff(dto: CompteStaffDTO): ReponseHTTP
+P -> R : controlerRoleAdminFailClosed(bearerJwt: String): Boolean
+alt Rôle non autorisé
+  P --> A : retournerAccesRefuse(code: String): Reponse403
+else Admin autorisé
+  P -> P : validerDonneesStaff(dto: CompteStaffDTO): ResultatValidation
+  alt Format invalide
+    P --> A : retournerErreurValidation(details: ProblemDTO): Reponse422
+  else Valide
+    P -> DB : verifierUniciteContact(tel: String, email: String): Boolean
+    alt Doublon contact
+      P --> A : retournerConflitContact(code: String): Reponse409
+    else Disponible
+      P -> DB : creerCompteProvisoire72h(dto: CompteStaffDTO): CompteCreeDTO
+      P -> Q : publierIdentifiantsProvisoiresSms(tel: String): Boolean
+      P --> A : retournerCompteStaffCree(compte: CompteCreeDTO): Reponse201
+    end
+  end
+end
+@enduml

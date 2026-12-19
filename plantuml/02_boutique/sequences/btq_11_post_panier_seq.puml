@@ -1,0 +1,31 @@
+@startuml btq_11_post_panier_seq
+!theme plain
+skinparam backgroundColor #FFFFFF
+skinparam defaultFontName SansSerif
+skinparam defaultFontSize 10
+skinparam shadowing false
+skinparam sequenceMessageAlign center
+
+title Séquence — POST /api/v1/panier/lignes (Ajouter au panier)
+
+actor "Visiteur / Client" as A
+participant "Nginx" as N
+participant "gestionPanier" as P
+participant "gestionProduitsStocks" as S
+database "schema_boutique" as DB
+
+A -> N : ajouterLignePanier(dto: AjoutPanierDTO): ReponseHTTP
+N -> P : relayerAjoutPanier(dto: AjoutPanierDTO): ReponseHTTP
+P -> S : verifierDisponibiliteEtStock(idProduit: UUID, qte: Integer): ResultatStockDTO
+alt Produit indisponible ou stock insuffisant
+  P --> A : retournerConflitStock(code: String): Reponse409
+else Stock suffisant
+  P -> P : validerAccompagnementEtSupplements(dto: AjoutPanierDTO): Boolean
+  alt Option incompatible avec le menu
+    P --> A : retournerErreurValidation(details: ProblemDTO): Reponse422
+  else Compatible
+    P -> DB : creerOuIncrementerLignePanier(dto: AjoutPanierDTO): PanierDTO
+    P --> A : retournerPanierMisAJour(panier: PanierDTO): Reponse200
+  end
+end
+@enduml

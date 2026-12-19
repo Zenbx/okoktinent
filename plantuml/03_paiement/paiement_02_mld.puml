@@ -1,0 +1,65 @@
+@startuml paiement_02_mld
+!theme plain
+skinparam backgroundColor #FFFFFF
+skinparam defaultFontName SansSerif
+skinparam defaultFontSize 10
+skinparam shadowing false
+skinparam linetype ortho
+hide circle
+
+title Modèle Logique de Données (MLD · Crow's Foot) — schema_paiement
+
+entity "paiement" as pay {
+  * <b>id_paiement</b> : UUID <<PK>>
+  --
+  * ~id_commande_ref : UUID <<REF → schema_boutique>>
+  * reference_transaction : VARCHAR(40) <<UNIQUE>>
+  * cle_idempotence : UUID <<UNIQUE>>
+  * montant_fcfa : NUMERIC(12,0)
+  * devise : CHAR(3)
+  * mode_paiement : VARCHAR(24)
+  * operateur : VARCHAR(24)
+  * statut_paiement : VARCHAR(24)
+    reference_operateur : VARCHAR(100)
+    id_evenement_operateur : VARCHAR(100) <<UNIQUE, NULL>>
+    motif_echec : TEXT
+  * date_paiement : TIMESTAMPTZ
+}
+
+entity "ecriture_comptable" as ecr {
+  * <b>id_ecriture</b> : UUID <<PK>>
+  --
+  * #id_paiement : UUID <<FK → paiement>>
+  * reference_comptable : VARCHAR(40) <<UNIQUE>>
+  * type_ecriture : VARCHAR(20)
+  * montant_fcfa : NUMERIC(12,0)
+  * horodatage : TIMESTAMPTZ
+}
+
+entity "remboursement" as rmb {
+  * <b>id_remboursement</b> : UUID <<PK>>
+  --
+  * #id_paiement : UUID <<FK → paiement>>
+  * motif : TEXT
+  * montant_rembourse_fcfa : NUMERIC(12,0)
+  * statut_remboursement : VARCHAR(30)
+  * date_demande : TIMESTAMPTZ
+    date_traitement : TIMESTAMPTZ
+}
+
+entity "evenement_outbox" as outb {
+  * <b>id_evenement</b> : UUID <<PK>>
+  --
+  * type_evenement : VARCHAR(64)
+  * charge_json : JSONB
+  * statut_publication : VARCHAR(20)
+  * nb_tentatives : INTEGER
+    prochaine_tentative : TIMESTAMPTZ
+    publie_a : TIMESTAMPTZ
+  * date_creation : TIMESTAMPTZ
+}
+
+pay ||--|{ ecr : "id_paiement (1 → 1..n)"
+pay ||--o{ rmb : "id_paiement (1 → 0..n)"
+
+@enduml

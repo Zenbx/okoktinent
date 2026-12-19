@@ -1,0 +1,134 @@
+@startuml livraison_02_mld
+!theme plain
+skinparam backgroundColor #FFFFFF
+skinparam defaultFontName SansSerif
+skinparam defaultFontSize 9
+skinparam shadowing false
+skinparam linetype ortho
+hide circle
+
+title Modèle Logique de Données (MLD · Crow's Foot) — schema_livraison
+
+entity "zone_livraison" as zone {
+  * <b>id_zone</b> : UUID <<PK>>
+  --
+  * nom_zone : VARCHAR(100) <<UNIQUE>>
+  * tarif_fcfa : NUMERIC(12,0)
+  * duree_max_min : INTEGER
+  * max_arrets_autorises : INTEGER
+  * active : BOOLEAN
+}
+
+entity "creneau_horaire" as crn {
+  * <b>id_creneau</b> : UUID <<PK>>
+  --
+    jour_semaine : SMALLINT
+    date_specifique : DATE
+  * heure_debut : TIME
+  * heure_fin : TIME
+  * capacite_max : INTEGER
+  * reservations_actuelles : INTEGER
+  * statut_creneau : VARCHAR(20)
+}
+
+entity "livreur" as lvr {
+  * <b>id_livreur</b> : UUID <<PK>>
+  --
+  * ~id_utilisateur_ref : UUID <<REF → schema_auth, UNIQUE>>
+  * #id_zone_principale : UUID <<FK → zone_livraison>>
+  * nom : VARCHAR(100)
+  * prenom : VARCHAR(100)
+  * telephone : VARCHAR(20)
+  * vehicule : VARCHAR(50)
+  * plaque_immatriculation : VARCHAR(30)
+  * disponibilite : BOOLEAN
+  * statut : VARCHAR(20)
+}
+
+entity "tournee_livraison" as trn {
+  * <b>id_tournee</b> : UUID <<PK>>
+  --
+  * #id_livreur : UUID <<FK → livreur>>
+  * #id_zone : UUID <<FK → zone_livraison>>
+  * date_tournee : DATE
+  * statut_tournee : VARCHAR(20)
+}
+
+entity "livraison" as liv {
+  * <b>id_livraison</b> : UUID <<PK>>
+  --
+  * ~id_commande_ref : UUID <<REF → schema_boutique, UNIQUE>>
+    #id_livreur : UUID <<FK NULL → livreur>>
+  * #id_creneau : UUID <<FK → creneau_horaire>>
+  * #id_zone : UUID <<FK → zone_livraison>>
+    #id_tournee : UUID <<FK NULL → tournee_livraison>>
+  * date_livraison : DATE
+    heure_prise_en_charge : TIME
+    heure_remise : TIME
+  * frais_livraison : NUMERIC(12,0)
+  * statut_livraison : VARCHAR(20)
+  * nom_destinataire : VARCHAR(120)
+  * tel_destinataire : VARCHAR(20)
+    preuve_remise : VARCHAR(255)
+  * integrite_scelle : BOOLEAN
+    temp_depart_c : NUMERIC(4,1)
+    temp_arrivee_c : NUMERIC(4,1)
+  * code_remise_valide : BOOLEAN
+  * tentatives_pin : SMALLINT
+  * version : INTEGER
+}
+
+entity "position_gps" as pos {
+  * <b>id_position</b> : UUID <<PK>>
+  --
+  * #id_livraison : UUID <<FK → livraison>>
+  * latitude : NUMERIC(9,6)
+  * longitude : NUMERIC(9,6)
+  * horodatage : TIMESTAMPTZ
+}
+
+entity "incident_livraison" as inc {
+  * <b>id_incident</b> : UUID <<PK>>
+  --
+  * #id_livraison : UUID <<FK → livraison>>
+  * type_incident : VARCHAR(30)
+  * description : TEXT
+    decision_admin : VARCHAR(24)
+  * repas_isole : BOOLEAN
+  * date_signalement : TIMESTAMPTZ
+}
+
+entity "reservation_creneau" as res {
+  * <b>id_reservation</b> : UUID <<PK>>
+  --
+  * #id_creneau : UUID <<FK → creneau_horaire>>
+  * ~id_commande_ref : UUID <<REF → schema_boutique, UNIQUE>>
+  * statut_reservation : VARCHAR(20)
+  * expire_a : TIMESTAMPTZ
+  * date_creation : TIMESTAMPTZ
+}
+
+entity "evenement_outbox" as outb {
+  * <b>id_evenement</b> : UUID <<PK>>
+  --
+  * type_evenement : VARCHAR(64)
+  * charge_json : JSONB
+  * statut_publication : VARCHAR(20)
+  * nb_tentatives : INTEGER
+    prochaine_tentative : TIMESTAMPTZ
+    publie_a : TIMESTAMPTZ
+  * date_creation : TIMESTAMPTZ
+}
+
+zone ||--o{ lvr
+zone ||--o{ liv
+zone ||--o{ trn
+crn ||--o{ liv
+crn ||--o{ res
+lvr |o--o{ liv
+lvr ||--o{ trn
+trn |o--o{ liv
+liv ||--o{ pos
+liv ||--o{ inc
+
+@enduml

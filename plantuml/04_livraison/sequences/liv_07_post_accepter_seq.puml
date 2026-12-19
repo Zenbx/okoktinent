@@ -1,0 +1,32 @@
+@startuml liv_07_post_accepter_seq
+!theme plain
+skinparam backgroundColor #FFFFFF
+skinparam defaultFontName SansSerif
+skinparam defaultFontSize 10
+skinparam shadowing false
+skinparam sequenceMessageAlign center
+
+title Séquence — POST /api/v1/livraisons/{id}/accepter (ENF-03 exclusive)
+
+actor "Livreur" as A
+participant "Nginx" as N
+participant "attributionCourses" as P
+participant "gestionLivreurs" as LV
+database "schema_livraison" as DB
+queue "Redis" as Q
+
+A -> N : accepterCourse(idLivraison: UUID): ReponseHTTP
+N -> P : relayerAcceptationCourse(idLivraison: UUID): ReponseHTTP
+P -> LV : verifierAbsenceCourseActiveLivreur(idLivreur: UUID): Boolean
+alt Livreur a déjà une course active ou est suspendu
+  P --> A : retournerConflitOuRefus(code: String): Reponse409
+else Eligible
+  P -> DB : attribuerExclusivementCourse(idLivraison: UUID, idLivreur: UUID): ResultatAttributionDTO
+  alt Course déjà prise ou annulée entre-temps
+    P --> A : retournerCourseIndisponible(code: String): Reponse409
+  else Attribuée
+    P -> Q : publierEvenementCourseAcceptee(idLivraison: UUID, idLivreur: UUID): Boolean
+    P --> A : retournerCourseAssignee(livraison: LivraisonDTO): Reponse200
+  end
+end
+@enduml

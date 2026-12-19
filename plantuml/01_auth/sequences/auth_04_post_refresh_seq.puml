@@ -1,0 +1,34 @@
+@startuml auth_04_post_refresh_seq
+!theme plain
+skinparam backgroundColor #FFFFFF
+skinparam defaultFontName SansSerif
+skinparam defaultFontSize 10
+skinparam shadowing false
+skinparam sequenceMessageAlign center
+
+title Séquence — POST /api/v1/auth/refresh (Renouvellement de session)
+
+actor "Utilisateur" as A
+participant "Nginx" as N
+participant "authentificationJWT" as P
+database "schema_auth" as DB
+queue "Redis" as Q
+
+A -> N : renouvelerSession(refreshToken: String): ReponseHTTP
+N -> P : relayerRenouvellement(refreshToken: String): ReponseHTTP
+P -> P : verifierSignatureEtExpiration(refreshToken: String): ClaimsDTO
+alt Jeton invalide ou expiré
+  P --> A : retournerSessionExpiree(motif: String): Reponse401
+else Signature valide
+  P -> Q : verifierJtiNonRevoque(jti: String): Boolean
+  P -> DB : chargerSessionActive(jti: String): SessionDTO
+  alt Révoqué ou inactivité > 30 min
+    P -> DB : revoquerJetonRafraichissement(jti: String): Boolean
+    P --> A : retournerReauthentificationRequise(motif: String): Reponse401
+  else Session active
+    P -> P : emettreNouveauAccessToken(claims: ClaimsDTO): String
+    P -> DB : actualiserDerniereActivite(jti: String): Boolean
+    P --> A : retournerNouveauJeton(accessToken: String): Reponse200
+  end
+end
+@enduml

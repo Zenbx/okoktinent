@@ -1,0 +1,27 @@
+@startuml liv_08_post_position_seq
+!theme plain
+skinparam backgroundColor #FFFFFF
+skinparam defaultFontName SansSerif
+skinparam defaultFontSize 10
+skinparam shadowing false
+skinparam sequenceMessageAlign center
+
+title Séquence — POST /api/v1/livraisons/{id}/position (Position GPS 30 s)
+
+actor "Livreur" as A
+participant "Nginx" as N
+participant "suiviTempsReelGPS" as P
+database "schema_livraison" as DB
+queue "Redis" as Q
+
+A -> N : publierPositionGps(idLivraison: UUID, lat: Double, lon: Double): ReponseHTTP
+N -> P : relayerPositionGps(idLivraison: UUID, lat: Double, lon: Double): ReponseHTTP
+P -> DB : verifierLivraisonEnCoursPourLivreur(idLivraison: UUID, idLivreur: UUID): Boolean
+alt Course non assignée au livreur ou terminée
+  P --> A : retournerConflitStatut(code: String): Reponse409
+else En cours
+  P -> Q : mettreEnCachePositionGps(idLivraison: UUID, lat: Double, lon: Double, ttlSec: Integer): Boolean
+  P -> DB : historiserPositionGps(idLivraison: UUID, lat: Double, lon: Double): Boolean
+  P --> A : retournerPositionEnregistree(ok: Boolean): Reponse200
+end
+@enduml

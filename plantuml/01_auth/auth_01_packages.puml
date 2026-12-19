@@ -1,0 +1,71 @@
+@startuml auth_01_packages
+!theme plain
+skinparam backgroundColor #FFFFFF
+skinparam defaultFontName SansSerif
+skinparam defaultFontSize 10
+skinparam shadowing false
+skinparam packageStyle rectangle
+
+title Diagramme de Packages — Microservice Auth (et collaborations inter-modules)
+
+package "microservice.auth" {
+
+    package "inscriptionOTP" #E8F5E9 {
+        [ControleurInscription]
+        [ServiceVerificationOTP]
+    }
+
+    package "authentificationJWT" #E3F2FD {
+        [ControleurConnexion]
+        [FournisseurJetonRS256]
+        [GestionnaireRafraichissement]
+    }
+
+    package "gestionRolesRBAC" #FFF3E0 {
+        [RegistreRolesActeurs]
+        [VerificateurPermissions]
+        [MatriceDroitsAcces]
+    }
+
+    package "gestionComptesProfils" #F3E5F5 {
+        [ServiceProfilUtilisateur]
+        [ServiceAdministrationComptes]
+    }
+
+    package "auditSecurite" #FFEBEE {
+        [JournalActivites]
+        [ProducteurEvenementsRedis]
+    }
+}
+
+package "Collaborateurs externes" #F5F5F5 {
+    package "microservice.notification" #FFEBEE {
+        [consommationEvenements] as ExtNotif
+    }
+    package "Infrastructure (data_net)" #E8EAF6 {
+        [Redis :6379\n(liste noire JWT)] as ExtRedis
+    }
+}
+
+[ControleurInscription] --> [ServiceVerificationOTP]
+[ControleurInscription] --> [RegistreRolesActeurs]
+[ControleurInscription] --> [ProducteurEvenementsRedis]
+
+[ControleurConnexion] --> [FournisseurJetonRS256]
+[ControleurConnexion] --> [GestionnaireRafraichissement]
+[ControleurConnexion] --> [VerificateurPermissions]
+[ControleurConnexion] --> [JournalActivites]
+[GestionnaireRafraichissement] ..> ExtRedis : révoquer/vérifier JTI
+
+[VerificateurPermissions] --> [MatriceDroitsAcces]
+[VerificateurPermissions] --> [RegistreRolesActeurs]
+
+[ServiceProfilUtilisateur] --> [JournalActivites]
+[ServiceProfilUtilisateur] --> [ServiceVerificationOTP]
+[ServiceAdministrationComptes] --> [RegistreRolesActeurs]
+[ServiceAdministrationComptes] --> [ProducteurEvenementsRedis]
+[ServiceAdministrationComptes] --> [JournalActivites]
+
+[ProducteurEvenementsRedis] ..> ExtNotif : Redis RESP :6379\n(OTP, staff, statut)
+
+@enduml

@@ -1,0 +1,22 @@
+@startuml pay_02_get_paiement_id_act
+!theme plain
+skinparam backgroundColor #FFFFFF
+skinparam defaultFontName SansSerif
+skinparam defaultFontSize 10
+skinparam shadowing false
+
+title Activité — GET /api/v1/paiements/{id} (Consulter état paiement)
+
+start
+:Recevoir idPaiement;
+if (Paiement existant ?) then (non)
+  :Retourner 404 Not Found;
+  stop
+endif
+if (Propriétaire ou Admin ?) then (non)
+  :Retourner 403 Forbidden;
+  stop
+endif
+:Retourner 200 OK (statut et référence);
+stop
+@enduml

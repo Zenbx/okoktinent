@@ -1,0 +1,31 @@
+@startuml liv_11_post_incidents_seq
+!theme plain
+skinparam backgroundColor #FFFFFF
+skinparam defaultFontName SansSerif
+skinparam defaultFontSize 10
+skinparam shadowing false
+skinparam sequenceMessageAlign center
+
+title Séquence — POST /api/v1/livraisons/{id}/incidents (UC-27)
+
+actor "Livreur / Admin" as A
+participant "Nginx" as N
+participant "gestionIncidentsChaineChaud" as P
+participant "paiement::\ngestionRemboursements" as PAY
+database "schema_livraison" as DB
+queue "Redis" as Q
+
+A -> N : signalerIncident(idLivraison: UUID, dto: IncidentDTO): ReponseHTTP
+N -> P : relayerSignalementIncident(idLivraison: UUID, dto: IncidentDTO): ReponseHTTP
+P -> P : validerTypeEtDescription(dto: IncidentDTO): ResultatValidation
+alt Description manquante ou type inconnu
+  P --> A : retournerErreurValidation(details: ProblemDTO): Reponse422
+else Valide
+  P -> DB : enregistrerIncidentEtIsolement(idLivraison: UUID, dto: IncidentDTO): IncidentDTO
+  opt Remboursement requis (repas isolé)
+    P -> PAY : declencherRemboursementInterne(idCommande: UUID, motif: String): ReponseHTTP
+  end
+  P -> Q : publierAlerteIncidentAdmin(idLivraison: UUID): Boolean
+  P --> A : retournerIncidentEnregistre(incident: IncidentDTO): Reponse201
+end
+@enduml

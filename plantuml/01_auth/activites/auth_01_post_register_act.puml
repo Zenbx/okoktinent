@@ -1,0 +1,29 @@
+@startuml auth_01_post_register_act
+!theme plain
+skinparam backgroundColor #FFFFFF
+skinparam defaultFontName SansSerif
+skinparam defaultFontSize 10
+skinparam shadowing false
+
+title Activité — POST /api/v1/auth/register (Inscription + OTP)
+
+start
+:Recevoir demande d'inscription (nom, téléphone, email?, mot de passe);
+if (Format des champs valide ?) then (non)
+  :Retourner 422 Problem+JSON;
+  stop
+endif
+if (Téléphone ou email déjà utilisé ?) then (oui)
+  :Retourner 409 Conflict;
+  stop
+endif
+if (Cooldown OTP 60 s respecté ?) then (non)
+  :Retourner 429 Too Many Requests;
+  stop
+endif
+:Hacher le mot de passe (Argon2id);
+:Persister compte NON_ACTIVE + OTP haché;
+:Publier événement OTP vers Redis (Notification);
+:Retourner 201 Created;
+stop
+@enduml

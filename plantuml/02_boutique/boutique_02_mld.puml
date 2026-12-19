@@ -1,0 +1,222 @@
+@startuml boutique_02_mld
+!theme plain
+skinparam backgroundColor #FFFFFF
+skinparam defaultFontName SansSerif
+skinparam defaultFontSize 9
+skinparam shadowing false
+skinparam linetype ortho
+hide circle
+
+title Modèle Logique de Données (MLD · Crow's Foot) — schema_boutique
+
+entity "fournisseur" as frn {
+  * <b>id_fournisseur</b> : UUID <<PK>>
+  --
+  * ~id_utilisateur_ref : UUID <<REF → schema_auth, UNIQUE>>
+  * nom_etablissement : VARCHAR(120)
+  * telephone : VARCHAR(20)
+  * adresse : TEXT
+  * nom_responsable : VARCHAR(120)
+  * statut : VARCHAR(20)
+}
+
+entity "menu" as menu {
+  * <b>id_menu</b> : UUID <<PK>>
+  --
+  * nom : VARCHAR(120) <<UNIQUE>>
+  * categorie : VARCHAR(32)
+    description : TEXT
+    image_url : VARCHAR(255)
+  * statut : VARCHAR(20)
+}
+
+entity "accompagnement" as acc {
+  * <b>id_accompagnement</b> : UUID <<PK>>
+  --
+  * nom : VARCHAR(100) <<UNIQUE>>
+  * poids_net_g : INTEGER
+  * actif : BOOLEAN
+}
+
+entity "supplement" as sup {
+  * <b>id_supplement</b> : UUID <<PK>>
+  --
+  * nom : VARCHAR(100) <<UNIQUE>>
+  * unite : VARCHAR(30)
+  * prix_fcfa : NUMERIC(12,0)
+  * qte_max_par_plat : INTEGER
+}
+
+entity "menu_accompagnement" as ma {
+  * <b>#id_menu</b> : UUID <<PK, FK → menu>>
+  * <b>#id_accompagnement</b> : UUID <<PK, FK → accompagnement>>
+}
+
+entity "menu_supplement" as ms {
+  * <b>#id_menu</b> : UUID <<PK, FK → menu>>
+  * <b>#id_supplement</b> : UUID <<PK, FK → supplement>>
+}
+
+entity "produit" as prd {
+  * <b>id_produit</b> : UUID <<PK>>
+  --
+  * #id_menu : UUID <<FK → menu>>
+  * #id_fournisseur : UUID <<FK → fournisseur>>
+  * nom : VARCHAR(120)
+  * prix_fcfa : NUMERIC(12,0)
+  * poids_net_g : INTEGER
+  * unite_vente : VARCHAR(24)
+    composition : TEXT
+    allergenes : TEXT
+  * stock_disponible : INTEGER
+  * stock_reserve : INTEGER
+  * stock_seuil_critique : INTEGER
+  * statut_publication : VARCHAR(20)
+  * version : INTEGER
+}
+
+entity "offre_promotionnelle" as promo {
+  * <b>id_offre</b> : UUID <<PK>>
+  --
+  * nom : VARCHAR(120)
+  * type_reduction : VARCHAR(20)
+  * valeur : NUMERIC(12,2)
+  * date_debut : TIMESTAMPTZ
+  * date_fin : TIMESTAMPTZ
+  * statut : VARCHAR(20)
+}
+
+entity "offre_produit" as op {
+  * <b>#id_offre</b> : UUID <<PK, FK → offre_promotionnelle>>
+  * <b>#id_produit</b> : UUID <<PK, FK → produit>>
+}
+
+entity "offre_menu" as om {
+  * <b>#id_offre</b> : UUID <<PK, FK → offre_promotionnelle>>
+  * <b>#id_menu</b> : UUID <<PK, FK → menu>>
+}
+
+entity "avis" as avis {
+  * <b>id_avis</b> : UUID <<PK>>
+  --
+  * #id_produit : UUID <<FK → produit, UQ composite>>
+  * #id_commande : UUID <<FK → commande, UQ composite>>
+  * ~id_client_ref : UUID <<REF → schema_auth, UQ composite>>
+  * note : SMALLINT
+    commentaire : TEXT
+  * statut_moderation : VARCHAR(20)
+  * achat_verifie : BOOLEAN
+  * date_publication : TIMESTAMPTZ
+}
+
+entity "panier" as pan {
+  * <b>id_panier</b> : UUID <<PK>>
+  --
+    ~id_client_ref : UUID <<REF → schema_auth, NULL>>
+  * jeton_visiteur : UUID <<UNIQUE>>
+  * date_expiration : TIMESTAMPTZ
+}
+
+entity "ligne_panier" as lpan {
+  * <b>id_ligne_panier</b> : UUID <<PK>>
+  --
+  * #id_panier : UUID <<FK → panier>>
+  * #id_produit : UUID <<FK → produit>>
+    #id_accompagnement : UUID <<FK NULL → accompagnement>>
+  * quantite : INTEGER
+    supplements_json : JSONB
+}
+
+entity "commande" as cmd {
+  * <b>id_commande</b> : UUID <<PK>>
+  --
+    ~id_client_ref : UUID <<REF → schema_auth, NULL>>
+  * ~id_creneau_ref : UUID <<REF → schema_livraison>>
+    ~id_zone_ref : UUID <<REF → schema_livraison, NULL>>
+    #id_offre_promo : UUID <<FK NULL → offre_promotionnelle>>
+  * reference : VARCHAR(32) <<UNIQUE>>
+    nom_visiteur : VARCHAR(120)
+    tel_visiteur : VARCHAR(20)
+  * mode_remise : VARCHAR(24)
+  * canal_vente : VARCHAR(20)
+  * montant_produits : NUMERIC(12,0)
+  * frais_livraison : NUMERIC(12,0)
+  * montant_remise : NUMERIC(12,0)
+  * montant_total : NUMERIC(12,0)
+  * statut_commande : VARCHAR(24)
+  * code_remise_hache : VARCHAR(128)
+    expire_reservation_a : TIMESTAMPTZ
+  * date_commande : TIMESTAMPTZ
+}
+
+entity "ligne_commande" as lcmd {
+  * <b>id_ligne_commande</b> : UUID <<PK>>
+  --
+  * #id_commande : UUID <<FK → commande>>
+  * #id_produit : UUID <<FK → produit>>
+    #id_accompagnement : UUID <<FK NULL → accompagnement>>
+  * nom_produit_snapshot : VARCHAR(120)
+  * prix_unitaire_snapshot : NUMERIC(12,0)
+  * montant_remise_ligne : NUMERIC(12,0)
+    nom_accomp_snapshot : VARCHAR(100)
+  * quantite : INTEGER
+  * sous_total : NUMERIC(12,0)
+}
+
+entity "ligne_commande_supplement" as lsup {
+  * <b>id_ligne_supplement</b> : UUID <<PK>>
+  --
+  * #id_ligne_commande : UUID <<FK → ligne_commande>>
+  * #id_supplement : UUID <<FK → supplement>>
+  * nom_supp_snapshot : VARCHAR(100)
+  * quantite : INTEGER
+  * prix_unitaire_snapshot : NUMERIC(12,0)
+  * sous_total : NUMERIC(12,0)
+}
+
+entity "historique_statut_commande" as hcmd {
+  * <b>id_historique</b> : UUID <<PK>>
+  --
+  * #id_commande : UUID <<FK → commande>>
+  * ancien_statut : VARCHAR(24)
+  * nouveau_statut : VARCHAR(24)
+    ~auteur_ref : UUID <<REF → schema_auth, NULL>>
+  * horodatage : TIMESTAMPTZ
+}
+
+entity "evenement_outbox" as outb {
+  * <b>id_evenement</b> : UUID <<PK>>
+  --
+  * type_evenement : VARCHAR(64)
+  * charge_json : JSONB
+  * statut_publication : VARCHAR(20)
+  * nb_tentatives : INTEGER
+    prochaine_tentative : TIMESTAMPTZ
+    publie_a : TIMESTAMPTZ
+  * date_creation : TIMESTAMPTZ
+}
+
+frn ||--|{ prd
+menu ||--o{ prd
+menu ||--o{ ma
+acc ||--o{ ma
+menu ||--o{ ms
+sup ||--o{ ms
+promo ||--o{ op
+prd ||--o{ op
+promo ||--o{ om
+menu ||--o{ om
+prd ||--o{ avis
+cmd ||--o{ avis
+pan ||--o{ lpan
+prd ||--o{ lpan
+acc |o--o{ lpan
+promo |o--o{ cmd
+cmd ||--|{ lcmd
+prd ||--o{ lcmd
+acc |o--o{ lcmd
+lcmd ||--o{ lsup
+sup ||--o{ lsup
+cmd ||--|{ hcmd
+
+@enduml

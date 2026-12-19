@@ -1,0 +1,25 @@
+@startuml auth_10_post_users_staff_act
+!theme plain
+skinparam backgroundColor #FFFFFF
+skinparam defaultFontName SansSerif
+skinparam defaultFontSize 10
+skinparam shadowing false
+
+title Activité — POST /api/v1/users/staff (Créer livreur/fournisseur)
+
+start
+:Recevoir fiche livreur ou fournisseur;
+if (Rôle Admin valide (fail-closed) ?) then (non)
+  :Retourner 403 Forbidden;
+  stop
+endif
+if (Données valides et contact unique ?) then (non)
+  :Retourner 422 ou 409;
+  stop
+endif
+:Générer mot de passe provisoire (expiration 72 h);
+:Persister compte (doit_changer_mdp = vrai);
+:Publier événement SMS identifiants vers Redis;
+:Retourner 201 Created (action renvoi dispo si échec SMS);
+stop
+@enduml

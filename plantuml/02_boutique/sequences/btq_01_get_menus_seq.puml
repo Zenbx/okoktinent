@@ -1,0 +1,20 @@
+@startuml btq_01_get_menus_seq
+!theme plain
+skinparam backgroundColor #FFFFFF
+skinparam defaultFontName SansSerif
+skinparam defaultFontSize 10
+skinparam shadowing false
+skinparam sequenceMessageAlign center
+
+title Séquence — GET /api/v1/menus (Consulter les menus)
+
+actor "Visiteur / Client" as A
+participant "Nginx" as N
+participant "gestionMenus" as P
+database "schema_boutique" as DB
+
+A -> N : consulterMenus(cursor: String, limit: Integer): ReponseHTTP
+N -> P : relayerListeMenus(cursor: String, limit: Integer): ReponseHTTP
+P -> DB : chargerMenusActifsAvecOptions(cursor: String, limit: Integer): PageMenusDTO
+P --> A : retournerMenus(page: PageMenusDTO): Reponse200
+@enduml

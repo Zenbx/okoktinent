@@ -1,0 +1,20 @@
+@startuml liv_08_post_position_act
+!theme plain
+skinparam backgroundColor #FFFFFF
+skinparam defaultFontName SansSerif
+skinparam defaultFontSize 10
+skinparam shadowing false
+
+title Activité — POST /api/v1/livraisons/{id}/position (Position GPS 30 s)
+
+start
+:Recevoir latitude, longitude (toutes les ~30 s);
+if (Course assignée à ce livreur et active ?) then (non)
+  :Retourner 409 Conflict;
+  stop
+endif
+:Mettre en cache Redis (TTL 30 s);
+:Historiser point GPS en base;
+:Retourner 200 OK;
+stop
+@enduml

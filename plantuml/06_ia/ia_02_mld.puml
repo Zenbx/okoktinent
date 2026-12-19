@@ -1,0 +1,68 @@
+@startuml ia_02_mld
+!theme plain
+skinparam backgroundColor #FFFFFF
+skinparam defaultFontName SansSerif
+skinparam defaultFontSize 10
+skinparam shadowing false
+skinparam linetype ortho
+hide circle
+
+title Vues PostgreSQL en Lecture Seule Exposées au Module IA (rôle ia_readonly · Sans PII)
+
+entity "vue_ia_catalogue <<VIEW RO>>" as vcat {
+  * <b>~id_produit_ref</b> : UUID <<source: boutique.produit>>
+  --
+  * nom_produit : VARCHAR(120)
+  * categorie : VARCHAR(32)
+  * prix_fcfa : NUMERIC(12,0)
+    poids_net_g : INTEGER
+    allergenes : TEXT
+    disponible : BOOLEAN
+    accompagnements_json : JSONB
+}
+
+entity "vue_ia_ventes_anonymes <<VIEW RO>>" as vvnt {
+  * <b>~id_ligne_commande_ref</b> : UUID <<source: boutique.ligne_commande>>
+  --
+  * ~id_produit_ref : UUID <<source: boutique.produit>>
+    ~id_creneau_ref : UUID <<source: livraison.creneau_horaire>>
+    ~id_zone_ref : UUID <<source: livraison.zone_livraison>>
+  * quantite : INTEGER
+  * montant_ligne_fcfa : NUMERIC(12,0)
+  * statut_commande : VARCHAR(24)
+  * date_commande : TIMESTAMPTZ
+}
+
+entity "vue_ia_avis_produits <<VIEW RO>>" as vavis {
+  * <b>~id_avis_ref</b> : UUID <<source: boutique.avis>>
+  --
+  * ~id_produit_ref : UUID <<source: boutique.produit>>
+  * note : SMALLINT
+    commentaire_anonymise : TEXT
+  * date_publication : TIMESTAMPTZ
+}
+
+entity "vue_ia_creneaux_zones <<VIEW RO>>" as vcz {
+  * <b>~id_creneau_ref</b> : UUID <<source: livraison.creneau_horaire>>
+  --
+    ~id_zone_ref : UUID <<source: livraison.zone_livraison>>
+    nom_zone : VARCHAR(100)
+    jour_semaine : SMALLINT
+    heure_debut : TIME
+    heure_fin : TIME
+    capacite_max : INTEGER
+    reservations_actuelles : INTEGER
+}
+
+vcat ||--o{ vvnt : "  agrégats"
+vcat ||--o{ vavis : "  notes"
+vcz ||--o{ vvnt : "  créneau / zone"
+
+note bottom of vcat
+  Périmètre strict rôle SQL ia_readonly :
+  • Lecture seule (zéro écriture, zéro DDL)
+  • Aucun accès à schema_auth, schema_paiement, schema_notification
+  • Aucune PII (nom, téléphone, email, adresse, OTP, PIN exclus)
+end note
+
+@enduml

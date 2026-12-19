@@ -1,0 +1,24 @@
+@startuml btq_17_patch_commande_prep_act
+!theme plain
+skinparam backgroundColor #FFFFFF
+skinparam defaultFontName SansSerif
+skinparam defaultFontSize 10
+skinparam shadowing false
+
+title Activité — PATCH /api/v1/commandes/{id}/preparation (Préparation)
+
+start
+:Recevoir idCommande et nouveau statut (EN_PREPARATION | PRETE);
+if (Rôle Fournisseur ou Admin ?) then (non)
+  :Retourner 403 Forbidden;
+  stop
+endif
+if (Transition d'état permise ?) then (non)
+  :Retourner 409 Conflict;
+  stop
+endif
+:Enregistrer statut + historique + Outbox;
+:Notifier via Redis (client / livreurs si PRETE);
+:Retourner 200 OK;
+stop
+@enduml

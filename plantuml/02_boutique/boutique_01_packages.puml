@@ -1,0 +1,92 @@
+@startuml boutique_01_packages
+!theme plain
+skinparam backgroundColor #FFFFFF
+skinparam defaultFontName SansSerif
+skinparam defaultFontSize 10
+skinparam shadowing false
+skinparam packageStyle rectangle
+
+title Diagramme de Packages — Microservice Boutique (et collaborations inter-modules)
+
+package "microservice.boutique" {
+
+    package "gestionMenus" #E8F5E9 {
+        [ServiceMenus]
+        [ReferentielAccompagnementsSupplements]
+    }
+
+    package "gestionProduitsStocks" #E3F2FD {
+        [ServiceProduits]
+        [GestionnaireStocksSeuils]
+        [ServiceFournisseurs]
+    }
+
+    package "gestionPromotions" #FFF3E0 {
+        [ServiceOffresPromotionnelles]
+        [CalculateurRemises]
+    }
+
+    package "gestionAvis" #F3E5F5 {
+        [ServiceAvisClients]
+        [ModerateurAvis]
+    }
+
+    package "gestionPanier" #E0F7FA {
+        [ServicePanierVisiteurClient]
+        [ValidateurCompatibilitePanier]
+    }
+
+    package "gestionCommandes" #FFEBEE {
+        [OrchestrateurCommande]
+        [CalculateurTotalAutoritaire]
+        [GestionnaireStatutsPin]
+        [ProducteurEvenementsBoutique]
+    }
+}
+
+package "Collaborateurs externes" #F5F5F5 {
+    package "microservice.livraison" #F3E5F5 {
+        [gestionCreneauxHoraires] as ExtLivCren
+        [gestionIncidentsChaineChaud] as ExtLivInc
+    }
+    package "microservice.paiement" #FFF3E0 {
+        [gestionRemboursements] as ExtPayRemb
+        [webhooksSecurises] as ExtPayHook
+    }
+    package "microservice.notification" #FFEBEE {
+        [consommationEvenements] as ExtNotif
+    }
+    package "module.ia (RO)" #EDE7F6 {
+        [accesBaseLectureSeule] as ExtIA
+    }
+}
+
+[ServiceProduits] --> [ServiceMenus]
+[ServiceProduits] --> [ServiceFournisseurs]
+[ServiceProduits] --> [GestionnaireStocksSeuils]
+
+[ServiceOffresPromotionnelles] --> [ServiceProduits]
+[ServiceOffresPromotionnelles] --> [ServiceMenus]
+
+[ServiceAvisClients] --> [ServiceProduits]
+[ServiceAvisClients] --> [OrchestrateurCommande]
+
+[ServicePanierVisiteurClient] --> [ServiceProduits]
+[ServicePanierVisiteurClient] --> [ValidateurCompatibilitePanier]
+
+[OrchestrateurCommande] --> [ServicePanierVisiteurClient]
+[OrchestrateurCommande] --> [GestionnaireStocksSeuils]
+[OrchestrateurCommande] --> [CalculateurRemises]
+[OrchestrateurCommande] --> [CalculateurTotalAutoritaire]
+[OrchestrateurCommande] --> [GestionnaireStatutsPin]
+[OrchestrateurCommande] --> [ProducteurEvenementsBoutique]
+
+[OrchestrateurCommande] <--> ExtLivCren : HTTP /internal/creneaux/*
+ExtLivInc --> [GestionnaireStatutsPin] : HTTP /internal/commandes/{id}/\n(verify-pin, status)
+ExtPayHook --> [GestionnaireStatutsPin] : HTTP /internal/commandes/{id}/\npayment-confirmed
+[OrchestrateurCommande] --> ExtPayRemb : HTTP /internal/paiements/refund
+[ProducteurEvenementsBoutique] ..> ExtNotif : Redis RESP (Outbox)
+[GestionnaireStocksSeuils] ..> ExtNotif : Redis RESP (alerte stock)
+ExtIA ..> [ServiceProduits] : Vues PostgreSQL RO\n(sans PII, port :5432)
+
+@enduml

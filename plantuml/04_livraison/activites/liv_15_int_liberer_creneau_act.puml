@@ -1,0 +1,20 @@
+@startuml liv_15_int_liberer_creneau_act
+!theme plain
+skinparam backgroundColor #FFFFFF
+skinparam defaultFontName SansSerif
+skinparam defaultFontSize 10
+skinparam shadowing false
+
+title Activité — DELETE /internal/creneaux/reservations/{idCmd} (Interne)
+
+start
+:Recevoir idCommande (annulation ou expiration TTL 15 min);
+if (Jeton interne valide ?) then (non)
+  :Retourner 403 Forbidden;
+  stop
+endif
+:Marquer reservation_creneau libérée (idempotent si absente);
+:Décrémenter reservations_actuelles du créneau;
+:Retourner 200 OK;
+stop
+@enduml

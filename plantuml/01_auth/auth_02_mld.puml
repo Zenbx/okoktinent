@@ -1,0 +1,77 @@
+@startuml auth_02_mld
+!theme plain
+skinparam backgroundColor #FFFFFF
+skinparam defaultFontName SansSerif
+skinparam defaultFontSize 10
+skinparam shadowing false
+skinparam linetype ortho
+skinparam nodesep 45
+skinparam ranksep 45
+hide circle
+
+title Modèle Logique de Données (MLD · Crow's Foot) — schema_auth
+
+entity "role_acteur" as role {
+  * <b>id_role</b> : UUID <<PK>>
+  --
+  * code_role : VARCHAR(20) <<UNIQUE>>
+  * libelle : VARCHAR(80)
+  * permissions_json : JSONB
+}
+
+entity "compte_utilisateur" as usr {
+  * <b>id_utilisateur</b> : UUID <<PK>>
+  --
+  * #id_role : UUID <<FK → role_acteur>>
+  * nom : VARCHAR(100)
+    prenom : VARCHAR(100)
+  * telephone : VARCHAR(20) <<UNIQUE>>
+    email : VARCHAR(150) <<UNIQUE, NULL>>
+  * mot_de_passe_hache : VARCHAR(255)
+  * statut_compte : VARCHAR(20)
+  * langue_preferee : CHAR(2)
+  * doit_changer_mdp : BOOLEAN
+    expiration_provisoire : TIMESTAMPTZ
+  * tentatives_echec_connexion : INTEGER
+    bloque_jusqua : TIMESTAMPTZ
+  * date_inscription : TIMESTAMPTZ
+}
+
+entity "verification_otp" as otp {
+  * <b>id_otp</b> : UUID <<PK>>
+  --
+  * #id_utilisateur : UUID <<FK → compte_utilisateur>>
+  * telephone_cible : VARCHAR(20)
+  * code_hache : VARCHAR(255)
+  * motif : VARCHAR(24)
+  * nombre_tentatives : INTEGER
+  * date_expiration : TIMESTAMPTZ
+  * est_consomme : BOOLEAN
+}
+
+entity "jeton_rafraichissement" as tok {
+  * <b>id_jeton</b> : UUID <<PK>>
+  --
+  * #id_utilisateur : UUID <<FK → compte_utilisateur>>
+  * identifiant_jti : VARCHAR(64) <<UNIQUE>>
+  * derniere_activite : TIMESTAMPTZ
+  * date_expiration : TIMESTAMPTZ
+  * est_revoque : BOOLEAN
+}
+
+entity "journal_activite" as log {
+  * <b>id_journal</b> : UUID <<PK>>
+  --
+    #id_utilisateur : UUID <<FK NULL → compte_utilisateur>>
+  * type_action : VARCHAR(40)
+    adresse_ip : INET
+    details_json : JSONB
+  * horodatage : TIMESTAMPTZ
+}
+
+role ||--o{ usr : "attribue"
+usr ||--o{ otp : "reçoit"
+usr ||--o{ tok : "détient"
+usr |o--o{ log : "génère"
+
+@enduml

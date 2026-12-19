@@ -1,0 +1,52 @@
+@startuml notif_02_mld
+!theme plain
+skinparam backgroundColor #FFFFFF
+skinparam defaultFontName SansSerif
+skinparam defaultFontSize 10
+skinparam shadowing false
+skinparam linetype ortho
+hide circle
+
+title Modèle Logique de Données (MLD · Crow's Foot) — schema_notification
+
+entity "modele_notification" as mod {
+  * <b>id_modele</b> : UUID <<PK>>
+  --
+  * code_evenement : VARCHAR(64)
+  * langue : CHAR(2)
+  * canal : VARCHAR(20)
+    sujet : VARCHAR(150)
+  * corps_template : TEXT
+  * actif : BOOLEAN
+}
+
+entity "notification" as ntf {
+  * <b>id_notification</b> : UUID <<PK>>
+  --
+  * #id_modele : UUID <<FK → modele_notification>>
+    ~id_utilisateur_ref : UUID <<REF → schema_auth, NULL>>
+  * id_evenement_source : UUID <<UQ composite>>
+  * canal : VARCHAR(20) <<UQ composite>>
+  * contact_destinataire : VARCHAR(150) <<UQ composite>>
+  * langue_utilisee : CHAR(2)
+  * contenu_rendu : TEXT
+  * statut_envoi : VARCHAR(24)
+  * est_lue : BOOLEAN
+  * date_creation : TIMESTAMPTZ
+}
+
+entity "tentative_envoi" as tnt {
+  * <b>id_tentative</b> : UUID <<PK>>
+  --
+  * #id_notification : UUID <<FK → notification>>
+  * numero_tentative : INTEGER
+    code_reponse_passerelle : VARCHAR(20)
+    message_erreur : TEXT
+  * date_tentative : TIMESTAMPTZ
+    prochaine_tentative : TIMESTAMPTZ
+}
+
+mod ||--o{ ntf : "id_modele (1 → 0..n)"
+ntf ||--|{ tnt : "id_notification (1 → 1..n)"
+
+@enduml

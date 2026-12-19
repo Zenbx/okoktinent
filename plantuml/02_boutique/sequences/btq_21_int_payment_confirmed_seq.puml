@@ -1,0 +1,26 @@
+@startuml btq_21_int_payment_confirmed_seq
+!theme plain
+skinparam backgroundColor #FFFFFF
+skinparam defaultFontName SansSerif
+skinparam defaultFontSize 10
+skinparam shadowing false
+skinparam sequenceMessageAlign center
+
+title Séquence — POST /internal/commandes/{id}/payment-confirmed (Interne)
+
+participant "paiement::\nwebhooksSecurises" as PAY
+participant "boutique::\ngestionCommandes" as P
+database "schema_boutique" as DB
+queue "Redis" as Q
+
+PAY -> P : confirmerPaiementInterne(idCommande: UUID, refTx: String, jetonInterne: String): ReponseHTTP
+P -> P : authentifierAppelInterne(jetonInterne: String): Boolean
+alt Jeton interne invalide
+  P --> PAY : retournerRefusInterne(code: String): Reponse403
+else Valide
+  P -> DB : verifierIdempotenceConfirmation(idCommande: UUID, refTx: String): Boolean
+  P -> DB : confirmerCommandeEtGenererPin(idCommande: UUID): ResultatConfirmationDTO
+  P -> Q : publierEvenementCommandeConfirmeeAvecPin(idCommande: UUID): Boolean
+  P --> PAY : retournerConfirmationAcquittee(ok: Boolean): Reponse200
+end
+@enduml

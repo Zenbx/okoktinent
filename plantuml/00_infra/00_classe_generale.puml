@@ -1,0 +1,132 @@
+@startuml 00_classe_generale
+!theme plain
+skinparam backgroundColor #FFFFFF
+skinparam defaultFontName SansSerif
+skinparam defaultFontSize 9
+skinparam shadowing false
+skinparam linetype ortho
+
+title Rappel du Diagramme de Classes Métier Général — OkokTinent (Source : okok_analyse.pdf, Figure 1.2)
+
+class Livraison {
+    + idLivraison : Long
+    + dateLivraison : Date
+    + heurePriseEnCharge : Time
+    + heureRemise : Time
+    + fraisLivraison : Double
+    + statutLivraison : String
+    + nomDestinataire : String
+    + telephoneDestinataire : String
+    + preuveRemise : String
+    + integriteScelle : Boolean
+}
+
+class Livreur {
+    + idLivreur : Long
+    + nom : String
+    + prenom : String
+    + telephone : String
+    + email : String
+    + disponibilite : Boolean
+    + statut : String
+}
+
+class Commande {
+    + idCommande : Long
+    + reference : String
+    + dateCommande : DateTime
+    + montantTotal : Double
+    + fraisLivraison : Double
+    + modeRemise : String
+    + statutCommande : String
+    + adresseLivraison : String
+    + creneauLivraison : String
+    + motifAnnulation : String
+}
+
+class Paiement {
+    + idPaiement : Long
+    + referenceTransaction : String
+    + montant : Double
+    + datePaiement : DateTime
+    + modePaiement : String
+    + operateur : String
+    + statutPaiement : String
+    + motifEchec : String
+}
+
+class LigneCommande {
+    + idLigne : Long
+    + quantite : Integer
+    + prixUnitaire : Double
+    + sousTotal : Double
+}
+
+class Client {
+    + idClient : Long
+    + nom : String
+    + prenom : String
+    + telephone : String
+    + email : String
+    + motDePasse : String
+    + dateInscription : Date
+    + statutCompte : String
+}
+
+class Fournisseur {
+    + idFournisseur : Long
+    + nom : String
+    + telephone : String
+    + email : String
+    + adresse : String
+    + nomResponsable : String
+    + statut : String
+}
+
+class Avis {
+    + idAvis : Long
+    + note : Integer
+    + commentaire : String
+    + datePublication : DateTime
+    + statutModeration : String
+    + reponseEquipe : String
+    + achatVerifie : Boolean
+}
+
+class Produit {
+    + idProduit : Long
+    + nom : String
+    + description : String
+    + categorie : String
+    + prix : Double
+    + poidsNet : Double
+    + composition : String
+    + allergenes : String
+    + photo : String
+    + uniteVente : String
+    + disponibilite : Boolean
+    + statutPublication : String
+}
+
+class Menu {
+    + idMenu : Long
+    + nom : String
+    + description : String
+    + dateDebut : Date
+    + dateFin : Date
+    + statut : String
+    + image : String
+}
+
+Commande "1" -- "0..1" Livraison : possède >
+Livraison "0..*" -- "1" Livreur : est affectée à >
+Client "1" -- "0..*" Commande : passe >
+Commande "1" -- "0..*" Paiement : concerne >
+Commande "1" -- "1..*" LigneCommande : contient >
+LigneCommande "0..*" -- "1" Produit : porte sur >
+Fournisseur "1" -- "1..*" Produit : prépare >
+Client "1" -- "0..*" Avis : publie >
+Avis "0..*" -- "1" Produit : concerne >
+Produit "0..*" -- "0..*" Menu : présente >
+
+@enduml

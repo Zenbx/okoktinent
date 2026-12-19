@@ -1,0 +1,29 @@
+@startuml pay_02_get_paiement_id_seq
+!theme plain
+skinparam backgroundColor #FFFFFF
+skinparam defaultFontName SansSerif
+skinparam defaultFontSize 10
+skinparam shadowing false
+skinparam sequenceMessageAlign center
+
+title Séquence — GET /api/v1/paiements/{id} (Consulter état paiement)
+
+actor "Client / Admin" as A
+participant "Nginx" as N
+participant "orchestrationPaiement" as P
+database "schema_paiement" as DB
+
+A -> N : consulterPaiement(idPaiement: UUID): ReponseHTTP
+N -> P : relayerConsultation(idPaiement: UUID): ReponseHTTP
+P -> DB : chargerPaiement(idPaiement: UUID): PaiementDTO
+alt Introuvable
+  P --> A : retournerIntrouvable(idPaiement: UUID): Reponse404
+else Trouvé
+  P -> P : verifierDroitLecture(paiement: PaiementDTO, claims: ClaimsDTO): Boolean
+  alt Non autorisé
+    P --> A : retournerAccesRefuse(code: String): Reponse403
+  else Autorisé
+    P --> A : retournerEtatPaiement(paiement: PaiementDTO): Reponse200
+  end
+end
+@enduml

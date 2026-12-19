@@ -1,0 +1,39 @@
+@startuml auth_01_post_register_seq
+!theme plain
+skinparam backgroundColor #FFFFFF
+skinparam defaultFontName SansSerif
+skinparam defaultFontSize 10
+skinparam shadowing false
+skinparam sequenceMessageAlign center
+
+title Séquence — POST /api/v1/auth/register (Inscription + OTP)
+
+actor "Visiteur" as A
+participant "Nginx" as N
+participant "inscriptionOTP" as P
+participant "gestionRolesRBAC" as R
+database "schema_auth" as DB
+queue "Redis" as Q
+
+A -> N : soumettreInscription(dto: InscriptionDTO): ReponseHTTP
+N -> P : relayerInscription(dto: InscriptionDTO): ReponseHTTP
+P -> P : validerFormatChamps(dto: InscriptionDTO): ResultatValidation
+alt Champs invalides (téléphone, mot de passe)
+  P --> A : retournerErreurValidation(details: ProblemDTO): Reponse422
+else Champs valides
+  P -> DB : verifierUniciteTelephoneEmail(tel: String, email: String): Boolean
+  alt Contact déjà enregistré
+    P --> A : retournerConflitContact(code: String): Reponse409
+  else Disponible
+    P -> Q : verifierDelaiRenvoiOtp(tel: String): Boolean
+    alt Renvoi demandé avant 60 s
+      P --> A : retournerLimiteDebit(retryAfterSec: Integer): Reponse429
+    else Autorisé
+      P -> R : obtenirRoleClient(): RoleDTO
+      P -> DB : creerCompteNonActiveEtOtp(dto: InscriptionDTO, roleId: UUID): CompteCreeDTO
+      P -> Q : publierEvenementOtpSms(tel: String, codeOtp: String): Boolean
+      P --> A : retournerCompteCree(compte: CompteCreeDTO): Reponse201
+    end
+  end
+end
+@enduml

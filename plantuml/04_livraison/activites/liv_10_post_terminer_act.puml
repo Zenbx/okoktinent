@@ -1,0 +1,29 @@
+@startuml liv_10_post_terminer_act
+!theme plain
+skinparam backgroundColor #FFFFFF
+skinparam defaultFontName SansSerif
+skinparam defaultFontSize 10
+skinparam shadowing false
+
+title Activité — POST /api/v1/livraisons/{id}/terminer (PIN + chaîne chaud)
+
+start
+:Recevoir code PIN, état scellé, température arrivée;
+if (Tentatives PIN < 5 ?) then (non)
+  :Retourner 429 Too Many Requests;
+  stop
+endif
+:Vérifier PIN auprès de Boutique (/internal/verify-pin);
+if (PIN exact ?) then (non)
+  :Incrémenter tentatives_pin et retourner 422;
+  stop
+endif
+if (Scellé intact ET température >= 60 °C ?) then (non)
+  :Créer incident + isoler repas (UC-27);
+  :Retourner 422 Unprocessable;
+  stop
+endif
+:Clore livraison + notifier Boutique (LIVREE) + Redis;
+:Retourner 200 OK;
+stop
+@enduml

@@ -1,0 +1,19 @@
+@startuml liv_06_get_disponibles_act
+!theme plain
+skinparam backgroundColor #FFFFFF
+skinparam defaultFontName SansSerif
+skinparam defaultFontSize 10
+skinparam shadowing false
+
+title Activité — GET /api/v1/livraisons/disponibles (Courses disponibles)
+
+start
+:Recevoir pagination (cursor, limit);
+if (Livreur authentifié, actif et disponible ?) then (non)
+  :Retourner 403 Forbidden;
+  stop
+endif
+:Lire courses disponibles filtrées;
+:Retourner 200 OK;
+stop
+@enduml

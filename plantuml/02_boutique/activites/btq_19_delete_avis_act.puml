@@ -1,0 +1,23 @@
+@startuml btq_19_delete_avis_act
+!theme plain
+skinparam backgroundColor #FFFFFF
+skinparam defaultFontName SansSerif
+skinparam defaultFontSize 10
+skinparam shadowing false
+
+title Activité — DELETE /api/v1/produits/{id}/avis (Modérer / supprimer avis)
+
+start
+:Recevoir idProduit et idAvis;
+if (Rôle Admin valide ?) then (non)
+  :Retourner 403 Forbidden;
+  stop
+endif
+if (Avis présent ?) then (non)
+  :Retourner 404 Not Found;
+  stop
+endif
+:Retirer / modérer l'avis;
+:Retourner 200 OK;
+stop
+@enduml

@@ -1,0 +1,60 @@
+@startuml notif_01_packages
+!theme plain
+skinparam backgroundColor #FFFFFF
+skinparam defaultFontName SansSerif
+skinparam defaultFontSize 10
+skinparam shadowing false
+skinparam packageStyle rectangle
+
+title Diagramme de Packages — Microservice Notification (et collaborations inter-modules)
+
+package "microservice.notification" {
+
+    package "consommationEvenements" #E8F5E9 {
+        [ConsommateurRedis]
+        [FiltreDeduplication]
+    }
+
+    package "gestionModelesBilingues" #E3F2FD {
+        [RegistreModelesFREN]
+        [MoteurRenduMessage]
+    }
+
+    package "distributionCanaux" #FFF3E0 {
+        [RouteurCanalNotification]
+        [AdaptateurPasserelleSMS]
+        [ServiceNotificationsInApp]
+    }
+
+    package "gestionReprisesRetry" #FFEBEE {
+        [OrdonnanceurReprises]
+        [JournalEchecsEnvoi]
+    }
+}
+
+package "Producteurs externes (Redis RESP :6379)" #F5F5F5 {
+    [auth :: auditSecurite] as ExtAuth
+    [boutique :: gestionCommandes /\ngestionProduitsStocks] as ExtBtq
+    [paiement :: journalisationComptable] as ExtPay
+    [livraison :: gestionIncidentsChaineChaud] as ExtLiv
+}
+
+ExtAuth ..> [ConsommateurRedis] : OTP, identifiants, statut
+ExtBtq ..> [ConsommateurRedis] : commande, stock critique
+ExtPay ..> [ConsommateurRedis] : reçu, échec, remboursement
+ExtLiv ..> [ConsommateurRedis] : course, remise, incident
+
+[ConsommateurRedis] --> [FiltreDeduplication]
+[ConsommateurRedis] --> [MoteurRenduMessage]
+
+[MoteurRenduMessage] --> [RegistreModelesFREN]
+[MoteurRenduMessage] --> [RouteurCanalNotification]
+
+[RouteurCanalNotification] --> [AdaptateurPasserelleSMS]
+[RouteurCanalNotification] --> [ServiceNotificationsInApp]
+[RouteurCanalNotification] --> [OrdonnanceurReprises]
+
+[OrdonnanceurReprises] --> [JournalEchecsEnvoi]
+[OrdonnanceurReprises] --> [AdaptateurPasserelleSMS]
+
+@enduml

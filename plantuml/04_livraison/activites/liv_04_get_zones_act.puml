@@ -1,0 +1,15 @@
+@startuml liv_04_get_zones_act
+!theme plain
+skinparam backgroundColor #FFFFFF
+skinparam defaultFontName SansSerif
+skinparam defaultFontSize 10
+skinparam shadowing false
+
+title Activité — GET /api/v1/zones (Consulter zones & tarifs)
+
+start
+:Recevoir requête GET /zones;
+:Lire zones actives, tarifs mototaxi, durées max;
+:Retourner 200 OK;
+stop
+@enduml

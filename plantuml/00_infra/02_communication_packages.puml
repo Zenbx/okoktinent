@@ -1,0 +1,68 @@
+@startuml 02_communication_packages
+!theme plain
+skinparam backgroundColor #FFFFFF
+skinparam defaultFontName SansSerif
+skinparam defaultFontSize 10
+skinparam shadowing false
+skinparam packageStyle rectangle
+skinparam linetype polyline
+skinparam nodesep 20
+skinparam ranksep 35
+
+title Cartographie Globale des Communications entre Packages Inter-Modules — OkokTinent v4.0
+
+package "microservice.auth" #E8F5E9 {
+    [auditSecurite\n(ProducteurEvenementsRedis)] as P_AuthAudit
+}
+
+package "microservice.boutique" #E3F2FD {
+    [gestionProduitsStocks\n(GestionnaireStocksSeuils)] as P_BtqStock
+    [gestionCommandes\n(OrchestrateurCommande /\nGestionnaireStatutsPin /\nProducteurEvenementsBoutique)] as P_BtqCmd
+}
+
+package "microservice.paiement" #FFF3E0 {
+    [webhooksSecurises\n(RecepteurWebhooks)] as P_PayHook
+    [journalisationComptable\n(ProducteurEvenementsPaiement)] as P_PayJrnl
+    [gestionRemboursements\n(ServiceRemboursements)] as P_PayRemb
+}
+
+package "microservice.livraison" #F3E5F5 {
+    [gestionCreneauxHoraires\n(ServiceCreneauxHoraires)] as P_LivCren
+    [gestionIncidentsChaineChaud\n(ServiceRemiseControleChaud /\nServiceIncidentsLivraison /\nProducteurEvenementsLivraison)] as P_LivInc
+}
+
+package "microservice.notification" #FFEBEE {
+    [consommationEvenements\n(ConsommateurRedis)] as P_NotifCons
+}
+
+package "vues_postgresql_ro (data_net)" #E8EAF6 {
+    [vue_ia_catalogue &\nvue_ia_ventes_anonymes &\nvue_ia_avis_produits] as V_Btq
+    [vue_ia_creneaux_zones] as V_Liv
+}
+
+package "module.ia [Équipe dédiée — Lecture seule]" #EDE7F6 {
+    [accesBaseLectureSeule\n(LecteurVuesAnonymisees)] as P_IA
+}
+
+' Flux HTTP /internal/*
+P_BtqCmd <--> P_LivCren : HTTP /internal/creneaux/*\n(dispo, reserve, DELETE)
+P_LivInc --> P_BtqCmd : HTTP /internal/commandes/{id}/\n(verify-pin, status)
+P_PayHook --> P_BtqCmd : HTTP /internal/commandes/{id}/\npayment-confirmed (via Outbox)
+P_BtqCmd --> P_PayRemb : HTTP /internal/paiements/refund
+P_LivInc --> P_PayRemb : HTTP /internal/paiements/refund
+
+' Flux Redis asynchrones
+P_AuthAudit ..> P_NotifCons : Redis RESP\n(OTP, staff, statut)
+P_BtqStock ..> P_NotifCons : Redis RESP\n(alerte stock critique)
+P_BtqCmd ..> P_NotifCons : Redis RESP (Outbox)\n(commande, annulation)
+P_PayJrnl ..> P_NotifCons : Redis RESP (Outbox)\n(paiement, remboursement)
+P_LivInc ..> P_NotifCons : Redis RESP (Outbox)\n(course, incident, remise)
+
+' Flux lecture seule IA via vues SQL
+P_BtqStock ..> V_Btq : expose vue sans PII
+P_BtqCmd ..> V_Btq : expose vue agrégée
+P_LivCren ..> V_Liv : expose vue sans PII
+P_IA --> V_Btq : PostgreSQL :5432\n(ia_readonly · RO)
+P_IA --> V_Liv : PostgreSQL :5432\n(ia_readonly · RO)
+
+@enduml

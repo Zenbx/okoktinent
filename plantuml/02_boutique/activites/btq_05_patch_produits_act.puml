@@ -1,0 +1,30 @@
+@startuml btq_05_patch_produits_act
+!theme plain
+skinparam backgroundColor #FFFFFF
+skinparam defaultFontName SansSerif
+skinparam defaultFontSize 10
+skinparam shadowing false
+
+title Activité — PATCH /api/v1/produits/{id} (Mettre à jour produit / stock)
+
+start
+:Recevoir idProduit et champs modifiés;
+if (Produit existant ?) then (non)
+  :Retourner 404 Not Found;
+  stop
+endif
+if (Fournisseur propriétaire du produit ?) then (non)
+  :Retourner 403 Forbidden;
+  stop
+endif
+if (Contrôle de version optimiste OK ?) then (non)
+  :Retourner 409 Conflict;
+  stop
+endif
+:Enregistrer modifications;
+if (Stock <= seuil critique ?) then (oui)
+  :Publier alerte stock bas vers Redis;
+endif
+:Retourner 200 OK;
+stop
+@enduml

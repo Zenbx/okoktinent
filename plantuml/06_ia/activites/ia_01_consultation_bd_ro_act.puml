@@ -1,0 +1,23 @@
+@startuml ia_01_consultation_bd_ro_act
+!theme plain
+skinparam backgroundColor #FFFFFF
+skinparam defaultFontName SansSerif
+skinparam defaultFontSize 10
+skinparam shadowing false
+
+title Activité — Accès lecture seule PostgreSQL (rôle ia_readonly · Sans PII)
+
+start
+:Ouvrir connexion PostgreSQL :5432 avec le rôle ia_readonly;
+if (Requête cible une vue RO autorisée ?) then (non)
+  :Refuser immédiatement (aucun droit sur auth/paiement/notif ni en écriture);
+  stop
+endif
+:Lire catalogue, ventes agrégées, avis et créneaux/zones sans PII;
+:Traiter les données côté équipe IA (indépendant de OkokTinent);
+note right
+  Aucun retour ni appel REST vers
+  OkokTinent dans la version actuelle.
+end note
+stop
+@enduml

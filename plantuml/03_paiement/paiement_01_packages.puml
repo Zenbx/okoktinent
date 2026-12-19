@@ -1,0 +1,77 @@
+@startuml paiement_01_packages
+!theme plain
+skinparam backgroundColor #FFFFFF
+skinparam defaultFontName SansSerif
+skinparam defaultFontSize 10
+skinparam shadowing false
+skinparam packageStyle rectangle
+
+title Diagramme de Packages — Microservice Paiement (et collaborations inter-modules)
+
+package "microservice.paiement" {
+
+    package "orchestrationPaiement" #E8F5E9 {
+        [ControleurPaiement]
+        [GestionnaireIdempotence]
+    }
+
+    package "adaptateursOperateurs" #E3F2FD {
+        [InterfaceAdaptateurPaiement]
+        [AdaptateurMtnMoMo]
+        [AdaptateurOrangeMoney]
+        [AdaptateurSandbox]
+        [AdaptateurEspecesLivraison]
+    }
+
+    package "webhooksSecurises" #FFF3E0 {
+        [RecepteurWebhooks]
+        [VerificateurSignatureHMAC]
+    }
+
+    package "gestionRemboursements" #FFEBEE {
+        [ServiceRemboursements]
+        [FileTraitementManuel]
+    }
+
+    package "journalisationComptable" #F3E5F5 {
+        [GrandLivreTransactions]
+        [ProducteurEvenementsPaiement]
+    }
+}
+
+package "Collaborateurs externes" #F5F5F5 {
+    package "microservice.boutique" #E3F2FD {
+        [gestionCommandes] as ExtBtqCmd
+    }
+    package "microservice.livraison" #F3E5F5 {
+        [gestionIncidentsChaineChaud] as ExtLivInc
+    }
+    package "microservice.notification" #FFEBEE {
+        [consommationEvenements] as ExtNotif
+    }
+}
+
+[ControleurPaiement] --> [GestionnaireIdempotence]
+[ControleurPaiement] --> [InterfaceAdaptateurPaiement]
+[ControleurPaiement] --> [GrandLivreTransactions]
+
+[InterfaceAdaptateurPaiement] <|-- [AdaptateurMtnMoMo]
+[InterfaceAdaptateurPaiement] <|-- [AdaptateurOrangeMoney]
+[InterfaceAdaptateurPaiement] <|-- [AdaptateurSandbox]
+[InterfaceAdaptateurPaiement] <|-- [AdaptateurEspecesLivraison]
+
+[RecepteurWebhooks] --> [VerificateurSignatureHMAC]
+[RecepteurWebhooks] --> [GrandLivreTransactions]
+[RecepteurWebhooks] --> [ProducteurEvenementsPaiement]
+
+[ServiceRemboursements] --> [InterfaceAdaptateurPaiement]
+[ServiceRemboursements] --> [FileTraitementManuel]
+[ServiceRemboursements] --> [GrandLivreTransactions]
+[ServiceRemboursements] --> [ProducteurEvenementsPaiement]
+
+[RecepteurWebhooks] --> ExtBtqCmd : HTTP /internal/commandes/{id}/\npayment-confirmed (Outbox)
+ExtBtqCmd --> [ServiceRemboursements] : HTTP /internal/paiements/refund
+ExtLivInc --> [ServiceRemboursements] : HTTP /internal/paiements/refund
+[ProducteurEvenementsPaiement] ..> ExtNotif : Redis RESP (Outbox)
+
+@enduml

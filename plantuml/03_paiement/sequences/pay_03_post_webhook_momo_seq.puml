@@ -1,0 +1,39 @@
+@startuml pay_03_post_webhook_momo_seq
+!theme plain
+skinparam backgroundColor #FFFFFF
+skinparam defaultFontName SansSerif
+skinparam defaultFontSize 10
+skinparam shadowing false
+skinparam sequenceMessageAlign center
+
+title Séquence — POST /api/v1/webhooks/momo (Webhook MTN MoMo)
+
+participant "MTN MoMo" as OP
+participant "Nginx" as N
+participant "webhooksSecurises" as W
+participant "journalisationComptable" as J
+database "schema_paiement" as DB
+participant "boutique::\ngestionCommandes" as B
+queue "Redis" as Q
+
+OP -> N : envoyerNotificationMoMo(charge: WebhookDTO, sig: String, ts: String): ReponseHTTP
+N -> W : relayerWebhookMoMo(charge: WebhookDTO, sig: String, ts: String): ReponseHTTP
+W -> W : verifierSignatureHmacEtHorodatage(charge: WebhookDTO, sig: String, ts: String): Boolean
+alt Signature invalide ou horodatage > 5 min
+  W --> OP : retournerNonAutorise(code: String): Reponse401
+else Signature valide
+  W -> DB : verifierUniciteEvenementOperateur(idEvt: String): Boolean
+  alt Rejeu détecté
+    W --> OP : retournerConflitRejeu(idEvt: String): Reponse409
+  else Nouveau webhook
+    W -> J : enregistrerResultatEtEcritureComptable(charge: WebhookDTO): PaiementDTO
+    J -> DB : enregistrerOutboxConfirmation(idCommande: UUID, refTx: String): Boolean
+    W -> B : confirmerPaiementInterne(idCommande: UUID, refTx: String): ReponseHTTP
+    alt Boutique indisponible temporairement
+      W -> Q : planifierRepriseOutbox(idCommande: UUID): Boolean
+    end
+    W -> Q : publierEvenementRecuPaiement(idCommande: UUID): Boolean
+    W --> OP : retournerAcquittement(ok: Boolean): Reponse200
+  end
+end
+@enduml

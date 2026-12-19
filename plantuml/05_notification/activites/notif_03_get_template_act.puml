@@ -1,0 +1,19 @@
+@startuml notif_03_get_template_act
+!theme plain
+skinparam backgroundColor #FFFFFF
+skinparam defaultFontName SansSerif
+skinparam defaultFontSize 10
+skinparam shadowing false
+
+title Activité — GET /api/v1/notifications/templates/{code} (Admin)
+
+start
+:Recevoir code événement;
+if (Rôle Admin valide ?) then (non)
+  :Retourner 403 Forbidden;
+  stop
+endif
+:Lire versions FR et EN du modèle;
+:Retourner 200 OK;
+stop
+@enduml

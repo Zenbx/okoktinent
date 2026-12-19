@@ -1,0 +1,27 @@
+@startuml auth_11_post_users_statut_act
+!theme plain
+skinparam backgroundColor #FFFFFF
+skinparam defaultFontName SansSerif
+skinparam defaultFontSize 10
+skinparam shadowing false
+
+title Activité — POST /api/v1/users/{id}/statut (Suspendre / réactiver)
+
+start
+:Recevoir idUser et action (SUSPENDRE | REACTIVER);
+if (Rôle Admin valide ?) then (non)
+  :Retourner 403 Forbidden;
+  stop
+endif
+if (Compte existant ?) then (non)
+  :Retourner 404 Not Found;
+  stop
+endif
+:Appliquer nouveau statut + journaliser;
+if (Action == SUSPENDRE ?) then (oui)
+  :Révoquer sessions actives dans Redis;
+endif
+:Publier notification changement de statut;
+:Retourner 200 OK;
+stop
+@enduml

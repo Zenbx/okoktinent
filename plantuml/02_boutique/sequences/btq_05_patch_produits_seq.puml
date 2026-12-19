@@ -1,0 +1,38 @@
+@startuml btq_05_patch_produits_seq
+!theme plain
+skinparam backgroundColor #FFFFFF
+skinparam defaultFontName SansSerif
+skinparam defaultFontSize 10
+skinparam shadowing false
+skinparam sequenceMessageAlign center
+
+title Séquence — PATCH /api/v1/produits/{id} (Mettre à jour produit / stock)
+
+actor "Fournisseur" as A
+participant "Nginx" as N
+participant "gestionProduitsStocks" as P
+database "schema_boutique" as DB
+queue "Redis" as Q
+
+A -> N : modifierProduit(idProduit: UUID, dto: ModifProduitDTO): ReponseHTTP
+N -> P : relayerModificationProduit(idProduit: UUID, dto: ModifProduitDTO): ReponseHTTP
+P -> DB : chargerProduit(idProduit: UUID): ProduitDTO
+alt Produit introuvable
+  P --> A : retournerIntrouvable(idProduit: UUID): Reponse404
+else Trouvé
+  P -> P : verifierProprieteFournisseur(produit: ProduitDTO, idFournisseur: UUID): Boolean
+  alt Produit d'un autre fournisseur
+    P --> A : retournerAccesRefuse(code: String): Reponse403
+  else Propriétaire
+    P -> DB : appliquerMiseAJourOptimiste(idProduit: UUID, dto: ModifProduitDTO): ProduitDTO
+    alt Version concurrente obsolète
+      P --> A : retournerConflitVersion(code: String): Reponse409
+    else Mis à jour
+      opt Stock <= seuil critique
+        P -> Q : publierAlerteStockBas(idProduit: UUID): Boolean
+      end
+      P --> A : retournerProduitMisAJour(produit: ProduitDTO): Reponse200
+    end
+  end
+end
+@enduml

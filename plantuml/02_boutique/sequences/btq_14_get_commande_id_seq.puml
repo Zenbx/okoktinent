@@ -1,0 +1,29 @@
+@startuml btq_14_get_commande_id_seq
+!theme plain
+skinparam backgroundColor #FFFFFF
+skinparam defaultFontName SansSerif
+skinparam defaultFontSize 10
+skinparam shadowing false
+skinparam sequenceMessageAlign center
+
+title Séquence — GET /api/v1/commandes/{id} (Détail d'une commande)
+
+actor "Client / Admin" as A
+participant "Nginx" as N
+participant "gestionCommandes" as P
+database "schema_boutique" as DB
+
+A -> N : consulterCommande(idCommande: UUID): ReponseHTTP
+N -> P : relayerDetailCommande(idCommande: UUID): ReponseHTTP
+P -> DB : chargerCommandeEtHistorique(idCommande: UUID): CommandeDetailDTO
+alt Commande inexistante
+  P --> A : retournerIntrouvable(idCommande: UUID): Reponse404
+else Trouvée
+  P -> P : verifierDroitLectureCommande(cmd: CommandeDetailDTO, acteur: ClaimsDTO): Boolean
+  alt Non propriétaire et non Admin
+    P --> A : retournerAccesRefuse(code: String): Reponse403
+  else Autorisé
+    P --> A : retournerDetailCommande(cmd: CommandeDetailDTO): Reponse200
+  end
+end
+@enduml

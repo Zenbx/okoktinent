@@ -1,0 +1,30 @@
+@startuml btq_19_delete_avis_seq
+!theme plain
+skinparam backgroundColor #FFFFFF
+skinparam defaultFontName SansSerif
+skinparam defaultFontSize 10
+skinparam shadowing false
+skinparam sequenceMessageAlign center
+
+title Séquence — DELETE /api/v1/produits/{id}/avis (Modérer / supprimer avis)
+
+actor "Admin" as A
+participant "Nginx" as N
+participant "gestionAvis" as P
+database "schema_boutique" as DB
+
+A -> N : supprimerAvis(idProduit: UUID, idAvis: UUID): ReponseHTTP
+N -> P : relayerSuppressionAvis(idProduit: UUID, idAvis: UUID): ReponseHTTP
+P -> P : controlerRoleAdmin(bearerJwt: String): Boolean
+alt Non autorisé
+  P --> A : retournerAccesRefuse(code: String): Reponse403
+else Admin
+  P -> DB : chargerAvis(idAvis: UUID): AvisDTO
+  alt Avis déjà supprimé ou absent
+    P --> A : retournerIntrouvable(idAvis: UUID): Reponse404
+  else Trouvé
+    P -> DB : retirerAvis(idAvis: UUID): Boolean
+    P --> A : retournerSuppressionConfirmee(ok: Boolean): Reponse200
+  end
+end
+@enduml

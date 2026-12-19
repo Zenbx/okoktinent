@@ -1,0 +1,23 @@
+@startuml btq_20_int_verify_pin_act
+!theme plain
+skinparam backgroundColor #FFFFFF
+skinparam defaultFontName SansSerif
+skinparam defaultFontSize 10
+skinparam shadowing false
+
+title Activité — POST /internal/commandes/{id}/verify-pin (Interne)
+
+start
+:Recevoir appel interne (bloqué par Nginx);
+if (Jeton inter-services valide ?) then (non)
+  :Retourner 403 Forbidden;
+  stop
+endif
+:Comparer empreinte du code PIN saisi;
+if (Code PIN exact ?) then (non)
+  :Retourner 422 Unprocessable;
+  stop
+endif
+:Retourner 200 OK (PIN validé);
+stop
+@enduml

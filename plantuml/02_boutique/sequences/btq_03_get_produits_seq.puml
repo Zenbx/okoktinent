@@ -1,0 +1,20 @@
+@startuml btq_03_get_produits_seq
+!theme plain
+skinparam backgroundColor #FFFFFF
+skinparam defaultFontName SansSerif
+skinparam defaultFontSize 10
+skinparam shadowing false
+skinparam sequenceMessageAlign center
+
+title Séquence — GET /api/v1/produits (Consulter catalogue produits)
+
+actor "Visiteur / Client" as A
+participant "Nginx" as N
+participant "gestionProduitsStocks" as P
+database "schema_boutique" as DB
+
+A -> N : consulterCatalogue(filtres: FiltreProduitDTO): ReponseHTTP
+N -> P : relayerRechercheProduits(filtres: FiltreProduitDTO): ReponseHTTP
+P -> DB : chargerProduitsAvecPromos(filtres: FiltreProduitDTO): PageProduitsDTO
+P --> A : retournerProduits(page: PageProduitsDTO): Reponse200
+@enduml

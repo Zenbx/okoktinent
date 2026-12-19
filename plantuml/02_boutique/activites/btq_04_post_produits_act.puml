@@ -1,0 +1,28 @@
+@startuml btq_04_post_produits_act
+!theme plain
+skinparam backgroundColor #FFFFFF
+skinparam defaultFontName SansSerif
+skinparam defaultFontSize 10
+skinparam shadowing false
+
+title Activité — POST /api/v1/produits (Créer produit — Fournisseur)
+
+start
+:Recevoir fiche produit (menu, prix, poids, stock);
+if (Rôle Fournisseur autorisé ?) then (non)
+  :Retourner 403 Forbidden;
+  stop
+endif
+if (Valeurs numériques valides ?) then (non)
+  :Retourner 422 Problem+JSON;
+  stop
+endif
+if (Menu parent existant et actif ?) then (non)
+  :Retourner 404 Not Found;
+  stop
+endif
+:Déterminer statut (INDISPONIBLE si stock == 0);
+:Persister produit;
+:Retourner 201 Created;
+stop
+@enduml

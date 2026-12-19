@@ -1,0 +1,25 @@
+@startuml notif_03_get_template_seq
+!theme plain
+skinparam backgroundColor #FFFFFF
+skinparam defaultFontName SansSerif
+skinparam defaultFontSize 10
+skinparam shadowing false
+skinparam sequenceMessageAlign center
+
+title Séquence — GET /api/v1/notifications/templates/{code} (Admin)
+
+actor "Admin" as A
+participant "Nginx" as N
+participant "gestionModelesBilingues" as P
+database "schema_notification" as DB
+
+A -> N : consulterModeleNotification(code: String): ReponseHTTP
+N -> P : relayerConsultationModele(code: String): ReponseHTTP
+P -> P : controlerRoleAdmin(bearerJwt: String): Boolean
+alt Non autorisé
+  P --> A : retournerAccesRefuse(code: String): Reponse403
+else Admin
+  P -> DB : chargerModelesFrEn(code: String): ListeModelesDTO
+  P --> A : retournerModeles(modeles: ListeModelesDTO): Reponse200
+end
+@enduml

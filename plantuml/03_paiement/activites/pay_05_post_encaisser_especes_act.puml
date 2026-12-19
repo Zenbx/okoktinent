@@ -1,0 +1,23 @@
+@startuml pay_05_post_encaisser_especes_act
+!theme plain
+skinparam backgroundColor #FFFFFF
+skinparam defaultFontName SansSerif
+skinparam defaultFontSize 10
+skinparam shadowing false
+
+title Activité — POST /api/v1/paiements/{id}/encaisser-especes
+
+start
+:Recevoir confirmation d'encaissement espèces;
+if (Rôle Livreur ou Admin ?) then (non)
+  :Retourner 403 Forbidden;
+  stop
+endif
+if (Mode espèces et statut EN_ATTENTE ?) then (non)
+  :Retourner 409 Conflict;
+  stop
+endif
+:Marquer PAYE + écriture comptable + publier Redis;
+:Retourner 200 OK;
+stop
+@enduml

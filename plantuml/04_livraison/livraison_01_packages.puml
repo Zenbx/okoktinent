@@ -1,0 +1,81 @@
+@startuml livraison_01_packages
+!theme plain
+skinparam backgroundColor #FFFFFF
+skinparam defaultFontName SansSerif
+skinparam defaultFontSize 10
+skinparam shadowing false
+skinparam packageStyle rectangle
+
+title Diagramme de Packages — Microservice Livraison (et collaborations inter-modules)
+
+package "microservice.livraison" {
+
+    package "gestionZonesTarifs" #E8F5E9 {
+        [ServiceZonesLivraison]
+        [CalculateurFraisZone]
+    }
+
+    package "gestionCreneauxHoraires" #FFF3E0 {
+        [ServiceCreneauxHoraires]
+        [ValidateurChevauchementCapacite]
+    }
+
+    package "gestionLivreurs" #F3E5F5 {
+        [ServiceProfilsLivreurs]
+        [GestionnaireDisponibilite]
+    }
+
+    package "attributionCourses" #E3F2FD {
+        [OrchestrateurLivraisons]
+        [VerrouExclusifAttribution]
+        [PlanificateurTournees]
+    }
+
+    package "suiviTempsReelGPS" #E0F7FA {
+        [ServicePositionsGPS]
+        [AdaptateurCartographie]
+    }
+
+    package "gestionIncidentsChaineChaud" #FFEBEE {
+        [ServiceRemiseControleChaud]
+        [ServiceIncidentsLivraison]
+        [ProducteurEvenementsLivraison]
+    }
+}
+
+package "Collaborateurs externes" #F5F5F5 {
+    package "microservice.boutique" #E3F2FD {
+        [gestionCommandes] as ExtBtqCmd
+    }
+    package "microservice.paiement" #FFF3E0 {
+        [gestionRemboursements] as ExtPayRemb
+    }
+    package "microservice.notification" #FFEBEE {
+        [consommationEvenements] as ExtNotif
+    }
+    package "module.ia (RO)" #EDE7F6 {
+        [accesBaseLectureSeule] as ExtIA
+    }
+}
+
+[ServiceZonesLivraison] --> [CalculateurFraisZone]
+[ServiceCreneauxHoraires] --> [ValidateurChevauchementCapacite]
+
+[OrchestrateurLivraisons] --> [VerrouExclusifAttribution]
+[OrchestrateurLivraisons] --> [ServiceCreneauxHoraires]
+[OrchestrateurLivraisons] --> [ServiceZonesLivraison]
+[OrchestrateurLivraisons] --> [GestionnaireDisponibilite]
+[OrchestrateurLivraisons] --> [PlanificateurTournees]
+
+[ServicePositionsGPS] --> [AdaptateurCartographie]
+[ServiceRemiseControleChaud] --> [ServiceIncidentsLivraison]
+[ServiceRemiseControleChaud] --> [ProducteurEvenementsLivraison]
+[ServiceIncidentsLivraison] --> [ProducteurEvenementsLivraison]
+
+ExtBtqCmd <--> [ServiceCreneauxHoraires] : HTTP /internal/creneaux/*
+[ServiceRemiseControleChaud] --> ExtBtqCmd : HTTP /internal/commandes/{id}/\n(verify-pin, status)
+[ServiceIncidentsLivraison] --> ExtPayRemb : HTTP /internal/paiements/refund
+[ProducteurEvenementsLivraison] ..> ExtNotif : Redis RESP (Outbox)
+ExtIA ..> [ServiceCreneauxHoraires] : Vue PostgreSQL RO\n(sans PII, port :5432)
+
+@enduml

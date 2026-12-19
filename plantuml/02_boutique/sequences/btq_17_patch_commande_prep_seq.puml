@@ -1,0 +1,32 @@
+@startuml btq_17_patch_commande_prep_seq
+!theme plain
+skinparam backgroundColor #FFFFFF
+skinparam defaultFontName SansSerif
+skinparam defaultFontSize 10
+skinparam shadowing false
+skinparam sequenceMessageAlign center
+
+title Séquence — PATCH /api/v1/commandes/{id}/preparation (Préparation)
+
+actor "Fournisseur / Admin" as A
+participant "Nginx" as N
+participant "gestionCommandes" as P
+database "schema_boutique" as DB
+queue "Redis" as Q
+
+A -> N : majStatutPreparation(idCommande: UUID, statut: String): ReponseHTTP
+N -> P : relayerTransitionPreparation(idCommande: UUID, statut: String): ReponseHTTP
+P -> P : verifierRoleFournisseurOuAdmin(bearerJwt: String): Boolean
+alt Non autorisé
+  P --> A : retournerAccesRefuse(code: String): Reponse403
+else Autorisé
+  P -> DB : verifierTransitionAutorisee(idCommande: UUID, statut: String): Boolean
+  alt Transition invalide
+    P --> A : retournerConflitTransition(code: String): Reponse409
+  else Valide
+    P -> DB : enregistrerStatutEtHistorique(idCommande: UUID, statut: String): CommandeDTO
+    P -> Q : publierEvenementCommandePrete(idCommande: UUID, statut: String): Boolean
+    P --> A : retournerCommandeMiseAJour(cmd: CommandeDTO): Reponse200
+  end
+end
+@enduml

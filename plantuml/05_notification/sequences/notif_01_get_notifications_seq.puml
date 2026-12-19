@@ -1,0 +1,25 @@
+@startuml notif_01_get_notifications_seq
+!theme plain
+skinparam backgroundColor #FFFFFF
+skinparam defaultFontName SansSerif
+skinparam defaultFontSize 10
+skinparam shadowing false
+skinparam sequenceMessageAlign center
+
+title Séquence — GET /api/v1/notifications (Boîte in-app)
+
+actor "Utilisateur authentifié" as A
+participant "Nginx" as N
+participant "distributionCanaux" as P
+database "schema_notification" as DB
+
+A -> N : consulterNotifications(nonLues: Boolean, cursor: String, limit: Integer): ReponseHTTP
+N -> P : relayerListeNotifications(nonLues: Boolean, cursor: String, limit: Integer): ReponseHTTP
+P -> P : verifierAuthentification(bearerJwt: String): UUID
+alt Non authentifié
+  P --> A : retournerNonAuthentifie(motif: String): Reponse401
+else Valide
+  P -> DB : chargerNotificationsUtilisateur(idUser: UUID, nonLues: Boolean, cursor: String, limit: Integer): PageNotifsDTO
+  P --> A : retournerNotifications(page: PageNotifsDTO): Reponse200
+end
+@enduml

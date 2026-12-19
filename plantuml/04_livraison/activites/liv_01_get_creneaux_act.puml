@@ -1,0 +1,15 @@
+@startuml liv_01_get_creneaux_act
+!theme plain
+skinparam backgroundColor #FFFFFF
+skinparam defaultFontName SansSerif
+skinparam defaultFontSize 10
+skinparam shadowing false
+
+title Activité — GET /api/v1/creneaux (Consulter créneaux horaires)
+
+start
+:Recevoir date cible optionnelle;
+:Lire créneaux actifs et places restantes;
+:Retourner 200 OK;
+stop
+@enduml

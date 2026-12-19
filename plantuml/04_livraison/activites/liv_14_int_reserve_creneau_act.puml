@@ -1,0 +1,28 @@
+@startuml liv_14_int_reserve_creneau_act
+!theme plain
+skinparam backgroundColor #FFFFFF
+skinparam defaultFontName SansSerif
+skinparam defaultFontSize 10
+skinparam shadowing false
+
+title Activité — POST /internal/creneaux/{id}/reserve (Interne TTL 15 m)
+
+start
+:Recevoir idCreneau, idCommande, ttlMin (15 min);
+if (Jeton interne valide ?) then (non)
+  :Retourner 403 Forbidden;
+  stop
+endif
+if (Réservation déjà créée pour cette commande ?) then (oui)
+  :Retourner 200 OK (idempotent);
+  stop
+endif
+if (Place libre sur le créneau ?) then (non)
+  :Retourner 409 Conflict;
+  stop
+endif
+:Créer ligne reservation_creneau (expire_a = now + 15 min);
+:Incrémenter reservations_actuelles;
+:Retourner 201 Created;
+stop
+@enduml

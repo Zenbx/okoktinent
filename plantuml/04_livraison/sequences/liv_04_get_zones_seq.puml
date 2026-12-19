@@ -1,0 +1,20 @@
+@startuml liv_04_get_zones_seq
+!theme plain
+skinparam backgroundColor #FFFFFF
+skinparam defaultFontName SansSerif
+skinparam defaultFontSize 10
+skinparam shadowing false
+skinparam sequenceMessageAlign center
+
+title Séquence — GET /api/v1/zones (Consulter zones & tarifs)
+
+actor "Public / Admin" as A
+participant "Nginx" as N
+participant "gestionZonesTarifs" as P
+database "schema_livraison" as DB
+
+A -> N : consulterZones(): ReponseHTTP
+N -> P : relayerListeZones(): ReponseHTTP
+P -> DB : chargerZonesActives(): ListeZonesDTO
+P --> A : retournerZones(zones: ListeZonesDTO): Reponse200
+@enduml

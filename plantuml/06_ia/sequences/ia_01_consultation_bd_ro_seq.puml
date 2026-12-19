@@ -1,0 +1,27 @@
+@startuml ia_01_consultation_bd_ro_seq
+!theme plain
+skinparam backgroundColor #FFFFFF
+skinparam defaultFontName SansSerif
+skinparam defaultFontSize 10
+skinparam shadowing false
+skinparam sequenceMessageAlign center
+
+title Séquence — Accès lecture seule PostgreSQL (rôle ia_readonly · Sans PII)
+
+participant "module.ia::\naccesBaseLectureSeule" as IA
+database "PostgreSQL 16\n(Vues RO sans PII)" as V
+database "schema_auth / paiement / notif\n(ACCÈS INTERDIT)" as DENY
+
+IA -> V : ouvrirConnexionLectureSeule(role: String, port: Integer): SessionBD
+alt Tentative d'accès hors périmètre (PII / écriture)
+  IA -> DENY : tenterLectureOuEcritureNonAutorisee(): ErreurPermission
+  DENY --> IA : refuserAccesStrict(code: String): PermissionRefusee
+else Périmètre conforme (vues RO sans PII)
+  IA -> V : lireCatalogueAnonymise(): ListeProduitsIADTO
+  V --> IA : retournerCatalogueSansPii(produits: ListeProduitsIADTO): ListeProduitsIADTO
+  IA -> V : lireVentesAgregeesAnonymes(): ListeVentesIADTO
+  V --> IA : retournerVentesSansPii(ventes: ListeVentesIADTO): ListeVentesIADTO
+  IA -> V : lireAvisEtCreneauxZones(): DatasetAnalyseDTO
+  V --> IA : retournerDonneesAnalyse(dataset: DatasetAnalyseDTO): DatasetAnalyseDTO
+end
+@enduml

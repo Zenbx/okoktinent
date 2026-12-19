@@ -1,0 +1,20 @@
+@startuml btq_07_get_promotions_seq
+!theme plain
+skinparam backgroundColor #FFFFFF
+skinparam defaultFontName SansSerif
+skinparam defaultFontSize 10
+skinparam shadowing false
+skinparam sequenceMessageAlign center
+
+title Séquence — GET /api/v1/promotions (Consulter promotions)
+
+actor "Public / Admin" as A
+participant "Nginx" as N
+participant "gestionPromotions" as P
+database "schema_boutique" as DB
+
+A -> N : listerPromotions(statut: String, cursor: String, limit: Integer): ReponseHTTP
+N -> P : relayerListePromotions(statut: String, cursor: String, limit: Integer): ReponseHTTP
+P -> DB : chargerOffresPromotionnelles(statut: String, cursor: String, limit: Integer): PagePromotionsDTO
+P --> A : retournerPromotions(page: PagePromotionsDTO): Reponse200
+@enduml

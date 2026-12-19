@@ -1,0 +1,30 @@
+@startuml btq_02_post_menus_seq
+!theme plain
+skinparam backgroundColor #FFFFFF
+skinparam defaultFontName SansSerif
+skinparam defaultFontSize 10
+skinparam shadowing false
+skinparam sequenceMessageAlign center
+
+title Séquence — POST /api/v1/menus (Créer un menu — Admin)
+
+actor "Admin" as A
+participant "Nginx" as N
+participant "gestionMenus" as P
+database "schema_boutique" as DB
+
+A -> N : creerMenu(dto: MenuDTO): ReponseHTTP
+N -> P : relayerCreationMenu(dto: MenuDTO): ReponseHTTP
+P -> P : verifierRoleAdminEtValider(dto: MenuDTO): ResultatValidation
+alt Rôle refusé ou données invalides
+  P --> A : retournerErreur(code: String): Reponse403
+else Valide
+  P -> DB : verifierUniciteNomMenu(nom: String): Boolean
+  alt Nom déjà existant
+    P --> A : retournerConflitMenu(nom: String): Reponse409
+  else Libre
+    P -> DB : persisterMenuEtAssociations(dto: MenuDTO): MenuDTO
+    P --> A : retournerMenuCree(menu: MenuDTO): Reponse201
+  end
+end
+@enduml

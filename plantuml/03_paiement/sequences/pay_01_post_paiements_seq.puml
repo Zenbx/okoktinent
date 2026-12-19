@@ -1,0 +1,38 @@
+@startuml pay_01_post_paiements_seq
+!theme plain
+skinparam backgroundColor #FFFFFF
+skinparam defaultFontName SansSerif
+skinparam defaultFontSize 10
+skinparam shadowing false
+skinparam sequenceMessageAlign center
+
+title Séquence — POST /api/v1/paiements (Initier paiement)
+
+actor "Visiteur / Client" as A
+participant "Nginx" as N
+participant "orchestrationPaiement" as P
+participant "adaptateursOperateurs" as AD
+database "schema_paiement" as DB
+participant "Opérateur MoMo/OM" as OP
+
+A -> N : initierPaiement(idempKey: UUID, dto: PaiementDTO): ReponseHTTP
+N -> P : relayerInitiationPaiement(idempKey: UUID, dto: PaiementDTO): ReponseHTTP
+P -> P : validerIdempotenceEtChamps(idempKey: UUID, dto: PaiementDTO): ResultatValidation
+alt Clé d'idempotence manquante ou montant invalide
+  P --> A : retournerErreurValidation(details: ProblemDTO): Reponse422
+else Valide
+  P -> DB : rechercherParCleIdempotence(idempKey: UUID): PaiementDTO
+  alt Doublon déjà initié
+    P --> A : retournerConflitDoublon(existant: PaiementDTO): Reponse409
+  else Nouveau paiement
+    P -> DB : enregistrerPaiementEnAttente(dto: PaiementDTO): PaiementDTO
+    alt Mode == ESPECES_LIVRAISON
+      P --> A : retournerPaiementEspecesPlanifie(paiement: PaiementDTO): Reponse201
+    else Mode == MOMO / OM / SANDBOX
+      P -> AD : lancerDemandeEncaissement(paiement: PaiementDTO): ReponseOperateurDTO
+      AD -> OP : appelerApiOperateur(req: EncaissementDTO): ReponseOperateurDTO
+      P --> A : retournerAttenteConfirmation(paiement: PaiementDTO): Reponse202
+    end
+  end
+end
+@enduml

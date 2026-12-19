@@ -1,0 +1,25 @@
+@startuml liv_03_patch_creneaux_seq
+!theme plain
+skinparam backgroundColor #FFFFFF
+skinparam defaultFontName SansSerif
+skinparam defaultFontSize 10
+skinparam shadowing false
+skinparam sequenceMessageAlign center
+
+title Séquence — PATCH /api/v1/creneaux/{id} (Modifier / désactiver créneau)
+
+actor "Admin" as A
+participant "Nginx" as N
+participant "gestionCreneauxHoraires" as P
+database "schema_livraison" as DB
+
+A -> N : modifierCreneau(idCreneau: UUID, dto: ModifCreneauDTO): ReponseHTTP
+N -> P : relayerModificationCreneau(idCreneau: UUID, dto: ModifCreneauDTO): ReponseHTTP
+P -> DB : verifierAbsenceChevauchementEtCapacite(idCreneau: UUID, dto: ModifCreneauDTO): Boolean
+alt Conflit de chevauchement ou capacité < réservations
+  P --> A : retournerConflitCreneau(code: String): Reponse409
+else Cohérent
+  P -> DB : enregistrerModificationCreneau(idCreneau: UUID, dto: ModifCreneauDTO): CreneauDTO
+  P --> A : retournerCreneauMisAJour(creneau: CreneauDTO): Reponse200
+end
+@enduml

@@ -1,0 +1,15 @@
+@startuml btq_01_get_menus_act
+!theme plain
+skinparam backgroundColor #FFFFFF
+skinparam defaultFontName SansSerif
+skinparam defaultFontSize 10
+skinparam shadowing false
+
+title Activité — GET /api/v1/menus (Consulter les menus)
+
+start
+:Recevoir paramètres de pagination (cursor, limit);
+:Lire menus actifs, accompagnements et suppléments;
+:Retourner 200 OK;
+stop
+@enduml

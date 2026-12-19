@@ -1,0 +1,31 @@
+@startuml liv_12_post_annuler_seq
+!theme plain
+skinparam backgroundColor #FFFFFF
+skinparam defaultFontName SansSerif
+skinparam defaultFontSize 10
+skinparam shadowing false
+skinparam sequenceMessageAlign center
+
+title Séquence — POST /api/v1/livraisons/{id}/annuler (Annuler course)
+
+actor "Admin / Livreur" as A
+participant "Nginx" as N
+participant "gestionIncidentsChaineChaud" as P
+database "schema_livraison" as DB
+queue "Redis" as Q
+
+A -> N : annulerCourse(idLivraison: UUID, motif: String): ReponseHTTP
+N -> P : relayerAnnulationCourse(idLivraison: UUID, motif: String): ReponseHTTP
+alt Motif vide
+  P --> A : retournerMotifObligatoire(details: ProblemDTO): Reponse422
+else Valide
+  P -> DB : verifierCourseAnnulable(idLivraison: UUID): Boolean
+  alt Déjà livrée
+    P --> A : retournerConflitStatut(code: String): Reponse409
+  else Annulable
+    P -> DB : annulerEtLibererLivreur(idLivraison: UUID, motif: String): LivraisonDTO
+    P -> Q : publierEvenementCourseAnnulee(idLivraison: UUID): Boolean
+    P --> A : retournerCourseAnnulee(livraison: LivraisonDTO): Reponse200
+  end
+end
+@enduml

@@ -1,0 +1,26 @@
+@startuml liv_06_get_disponibles_seq
+!theme plain
+skinparam backgroundColor #FFFFFF
+skinparam defaultFontName SansSerif
+skinparam defaultFontSize 10
+skinparam shadowing false
+skinparam sequenceMessageAlign center
+
+title Séquence — GET /api/v1/livraisons/disponibles (Courses disponibles)
+
+actor "Livreur" as A
+participant "Nginx" as N
+participant "attributionCourses" as P
+participant "gestionLivreurs" as LV
+database "schema_livraison" as DB
+
+A -> N : listerCoursesDisponibles(cursor: String, limit: Integer): ReponseHTTP
+N -> P : relayerCoursesDisponibles(cursor: String, limit: Integer): ReponseHTTP
+P -> LV : verifierLivreurActifEtDisponible(idUser: UUID): Boolean
+alt Livreur suspendu ou indisponible
+  P --> A : retournerAccesRefuse(code: String): Reponse403
+else Eligible
+  P -> DB : chargerLivraisonsEnAttentePaginees(cursor: String, limit: Integer): PageLivraisonsDTO
+  P --> A : retournerCoursesDisponibles(page: PageLivraisonsDTO): Reponse200
+end
+@enduml

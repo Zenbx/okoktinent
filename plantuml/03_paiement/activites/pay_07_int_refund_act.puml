@@ -1,0 +1,29 @@
+@startuml pay_07_int_refund_act
+!theme plain
+skinparam backgroundColor #FFFFFF
+skinparam defaultFontName SansSerif
+skinparam defaultFontSize 10
+skinparam shadowing false
+
+title Activité — POST /internal/paiements/refund (Interne)
+
+start
+:Recevoir appel interne (Boutique annulation ou Livraison incident);
+if (Jeton interne valide ?) then (non)
+  :Retourner 403 Forbidden;
+  stop
+endif
+if (Paiement PAYE trouvé et non remboursé ?) then (non)
+  :Retourner 409 Conflict;
+  stop
+endif
+:Exécuter remboursement via adaptateur;
+if (Succès ?) then (oui)
+  :Clore remboursement + écriture comptable + Redis;
+  :Retourner 200 OK;
+else (non)
+  :Classer A_TRAITER_MANUELLEMENT;
+  :Retourner 202 Accepted;
+endif
+stop
+@enduml

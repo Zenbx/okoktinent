@@ -1,0 +1,25 @@
+@startuml btq_08_post_promotions_seq
+!theme plain
+skinparam backgroundColor #FFFFFF
+skinparam defaultFontName SansSerif
+skinparam defaultFontSize 10
+skinparam shadowing false
+skinparam sequenceMessageAlign center
+
+title Séquence — POST /api/v1/promotions (Créer promotion — EF-12)
+
+actor "Admin" as A
+participant "Nginx" as N
+participant "gestionPromotions" as P
+database "schema_boutique" as DB
+
+A -> N : creerPromotion(dto: PromotionDTO): ReponseHTTP
+N -> P : relayerCreationPromotion(dto: PromotionDTO): ReponseHTTP
+P -> P : verifierRoleAdminEtReglesMetier(dto: PromotionDTO): ResultatValidation
+alt Dates incohérentes, valeur invalide ou cible mixte
+  P --> A : retournerErreurValidation(details: ProblemDTO): Reponse422
+else Valide
+  P -> DB : persisterOffreEtCibles(dto: PromotionDTO): PromotionDTO
+  P --> A : retournerPromotionCreee(promo: PromotionDTO): Reponse201
+end
+@enduml

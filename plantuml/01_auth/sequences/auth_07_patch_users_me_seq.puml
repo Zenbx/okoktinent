@@ -1,0 +1,38 @@
+@startuml auth_07_patch_users_me_seq
+!theme plain
+skinparam backgroundColor #FFFFFF
+skinparam defaultFontName SansSerif
+skinparam defaultFontSize 10
+skinparam shadowing false
+skinparam sequenceMessageAlign center
+
+title Séquence — PATCH /api/v1/users/me (Modifier mon profil / re-vérif OTP)
+
+actor "Utilisateur" as A
+participant "Nginx" as N
+participant "gestionComptesProfils" as P
+participant "inscriptionOTP" as OTP
+database "schema_auth" as DB
+queue "Redis" as Q
+
+A -> N : modifierProfil(dto: ModifProfilDTO): ReponseHTTP
+N -> P : relayerModificationProfil(dto: ModifProfilDTO): ReponseHTTP
+P -> P : validerChampsProfil(dto: ModifProfilDTO): ResultatValidation
+alt Données invalides
+  P --> A : retournerErreurValidation(details: ProblemDTO): Reponse422
+else Données valides
+  alt Numéro de téléphone modifié
+    P -> DB : verifierDisponibiliteTelephone(tel: String): Boolean
+    alt Déjà utilisé par un autre compte
+      P --> A : retournerConflitNumero(code: String): Reponse409
+    else Disponible
+      P -> OTP : genererOtpChangementNumero(idUser: UUID, nouveauTel: String): OtpDTO
+      P -> Q : publierEvenementOtpSms(nouveauTel: String, codeOtp: String): Boolean
+      P --> A : retournerVerificationOtpRequise(statut: String): Reponse202
+    end
+  else Autres champs (nom, langue)
+    P -> DB : enregistrerModificationsProfil(idUser: UUID, dto: ModifProfilDTO): ProfilDTO
+    P --> A : retournerProfilMisAJour(profil: ProfilDTO): Reponse200
+  end
+end
+@enduml

@@ -1,0 +1,19 @@
+@startuml btq_13_get_commandes_act
+!theme plain
+skinparam backgroundColor #FFFFFF
+skinparam defaultFontName SansSerif
+skinparam defaultFontSize 10
+skinparam shadowing false
+
+title Activité — GET /api/v1/commandes (Historique des commandes)
+
+start
+:Recevoir filtres (statut, cursor, limit);
+if (Utilisateur authentifié ?) then (non)
+  :Retourner 401 Unauthorized;
+  stop
+endif
+:Filtrer par client (si rôle Client) ou global (si Admin);
+:Retourner 200 OK paginé;
+stop
+@enduml

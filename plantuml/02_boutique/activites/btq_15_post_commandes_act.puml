@@ -1,0 +1,32 @@
+@startuml btq_15_post_commandes_act
+!theme plain
+skinparam backgroundColor #FFFFFF
+skinparam defaultFontName SansSerif
+skinparam defaultFontSize 10
+skinparam shadowing false
+
+title Activité — POST /api/v1/commandes (Passer commande + TTL 15 min)
+
+start
+:Recevoir Idempotency-Key, mode remise, créneau, zone;
+if (Panier non vide et champs valides ?) then (non)
+  :Retourner 422 Problem+JSON;
+  stop
+endif
+:Recalculer prix, promotions et total côté serveur;
+if (Prix modifié ou stock insuffisant ?) then (oui)
+  :Retourner 409 Conflict;
+  stop
+endif
+:Réserver stock localement;
+:Appeler Livraison /internal/creneaux/{id}/reserve (TTL 15 min);
+if (Créneau réservé ?) then (non)
+  :Compenser : libérer stock réservé localement;
+  :Retourner 409 Conflict (créneau complet);
+  stop
+endif
+:Persister commande, snapshots, historique et Outbox;
+:Publier événement vers Redis (Notification);
+:Retourner 201 Created;
+stop
+@enduml

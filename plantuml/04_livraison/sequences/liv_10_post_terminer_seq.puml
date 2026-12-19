@@ -1,0 +1,41 @@
+@startuml liv_10_post_terminer_seq
+!theme plain
+skinparam backgroundColor #FFFFFF
+skinparam defaultFontName SansSerif
+skinparam defaultFontSize 10
+skinparam shadowing false
+skinparam sequenceMessageAlign center
+
+title Séquence — POST /api/v1/livraisons/{id}/terminer (PIN + chaîne chaud)
+
+actor "Livreur" as A
+participant "Nginx" as N
+participant "gestionIncidentsChaineChaud" as P
+participant "boutique::\ngestionCommandes" as B
+database "schema_livraison" as DB
+queue "Redis" as Q
+
+A -> N : cloturerLivraison(idLivraison: UUID, dto: RemiseDTO): ReponseHTTP
+N -> P : relayerClotureLivraison(idLivraison: UUID, dto: RemiseDTO): ReponseHTTP
+P -> DB : verifierTentativesPinRestantes(idLivraison: UUID): Integer
+alt 5 essais PIN déjà atteints
+  P --> A : retournerBlocageEssaisPin(retryAfterSec: Integer): Reponse429
+else Autorisé
+  P -> B : verifierCodePinInterne(idCommande: UUID, codePin: String): ReponseHTTP
+  alt PIN erroné
+    P -> DB : incrementerTentativesPin(idLivraison: UUID): Integer
+    P --> A : retournerPinInvalide(essaisRestants: Integer): Reponse422
+  else PIN valide
+    P -> P : controlerScelleEtTemperatureChaude(scelle: Boolean, tempC: Double): Boolean
+    alt Scellé rompu ou température < 60 C
+      P -> DB : creerIncidentNonConformiteEtIsolerRepas(idLivraison: UUID): IncidentDTO
+      P --> A : retournerNonConformiteChaud(incident: IncidentDTO): Reponse422
+    else Conforme
+      P -> DB : marquerLivreeEtOutbox(idLivraison: UUID, dto: RemiseDTO): LivraisonDTO
+      P -> B : notifierStatutLivraisonInterne(idCommande: UUID, statut: String): ReponseHTTP
+      P -> Q : publierEvenementLivraisonTerminee(idLivraison: UUID): Boolean
+      P --> A : retournerRemiseConfirmee(livraison: LivraisonDTO): Reponse200
+    end
+  end
+end
+@enduml

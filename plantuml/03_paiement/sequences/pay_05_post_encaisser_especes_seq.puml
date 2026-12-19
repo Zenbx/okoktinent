@@ -1,0 +1,28 @@
+@startuml pay_05_post_encaisser_especes_seq
+!theme plain
+skinparam backgroundColor #FFFFFF
+skinparam defaultFontName SansSerif
+skinparam defaultFontSize 10
+skinparam shadowing false
+skinparam sequenceMessageAlign center
+
+title Séquence — POST /api/v1/paiements/{id}/encaisser-especes
+
+actor "Livreur / Admin" as A
+participant "Nginx" as N
+participant "orchestrationPaiement" as P
+participant "journalisationComptable" as J
+database "schema_paiement" as DB
+queue "Redis" as Q
+
+A -> N : confirmerEncaissementEspeces(idPaiement: UUID): ReponseHTTP
+N -> P : relayerEncaissementEspeces(idPaiement: UUID): ReponseHTTP
+P -> DB : chargerPaiement(idPaiement: UUID): PaiementDTO
+alt Mode != ESPECES ou déjà encaissé
+  P --> A : retournerConflitEtat(statut: String): Reponse409
+else Eligible
+  P -> J : marquerPayeEtEcrireGrandLivre(idPaiement: UUID): PaiementDTO
+  P -> Q : publierEvenementEncaissement(idPaiement: UUID): Boolean
+  P --> A : retournerEncaissementConfirme(paiement: PaiementDTO): Reponse200
+end
+@enduml
