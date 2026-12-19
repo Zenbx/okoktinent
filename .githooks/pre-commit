@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Pre-commit hook Okoktinent : blocage de secrets + verification syntaxique Python
+
+STAGED_FILES=$(git diff --cached --name-only --diff-filter=ACM)
+if [ -z "$STAGED_FILES" ]; then
+  exit 0
+fi
+
+# 1. Interdiction de commiter des fichiers sensibles
+for file in $STAGED_FILES; do
+  case "$file" in
+    *.env|*.env.*|.env*|*/.env*|*.pem|*.key|*.p12|*/secrets/*|secrets/*)
+      if [ "$file" != ".env.example" ] && [ "$file" != "okoktinent/.env.example" ]; then
+        echo "[PRE-COMMIT BLOQUE] Fichier sensible detecte : $file" >&2
+        echo "Retirez-le avec : git reset HEAD $file" >&2
+        exit 1
+      fi
+      ;;
+  esac
+done
+
+# 2. Scan basique de secrets / cles privees dans le diff stage (hors script pre-commit lui-meme)
+if git diff --cached -U0 -- . ':(exclude).githooks/pre-commit' | grep -E "^\+.*(PRIVATE KEY|AWS_SECRET_ACCESS_KEY|ghp_[A-Za-z0-9]{20,}|sk-[A-Za-z0-9]{20,})" >/dev/null 2>&1; then
+  echo "[PRE-COMMIT BLOQUE] Motif de cle privee ou token detecte dans le diff !" >&2
+  exit 1
+fi
+
+# 3. Verification syntaxique Python sur les fichiers .py stages
+PY_FILES=$(echo "$STAGED_FILES" | grep -E '\.py$' || true)
+if [ -n "$PY_FILES" ]; then
+  echo "$PY_FILES" | xargs python3 -m py_compile
+fi
+
+exit 0

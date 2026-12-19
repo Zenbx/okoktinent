@@ -1,0 +1,26 @@
+# Code Owners — Attribution automatique des reviewers par squad sur les PR vers master
+# Remplacez @mayega-git par les handles GitHub réels de chaque squad une fois ajoutés au dépôt.
+
+# Par défaut : mainteneur principal
+*                               @mayega-git
+
+# Microservices Backend (Squads dédiées)
+/okoktinent/services/auth/          @mayega-git
+/okoktinent/services/boutique/      @mayega-git
+/okoktinent/services/paiement/      @mayega-git
+/okoktinent/services/livraison/     @mayega-git
+/okoktinent/services/notification/  @mayega-git
+
+# Noyau partagé & Infrastructure (validation mainteneur / lead infra requise)
+/okoktinent/shared/                 @mayega-git
+/okoktinent/infra/                  @mayega-git
+/okoktinent/docker-compose.yml      @mayega-git
+
+# Documentation d'architecture & PlantUML
+/dossier_architecture_infra.tex     @mayega-git
+/cahier_developpement.md            @mayega-git
+/plantuml/                          @mayega-git
+/diagrams/                          @mayega-git
+
+# Configuration GitHub & CI
+/.github/                           @mayega-git

@@ -1,0 +1,11 @@
+# <type>(<scope>): <description courte a l'imperatif, max 72 car.>
+#
+# Types  : feat | fix | docs | style | refactor | test | chore | perf | ci | revert
+# Scopes : auth | boutique | paiement | livraison | notification | shared | infra | frontend | ia | docs | plantuml | git
+#
+# Exemple :
+# feat(boutique): ajouter filtre horaires sur catalogue produits
+#
+# Pourquoi ce changement ? (optionnel)
+#
+# Ref: Closes #<numero-issue>

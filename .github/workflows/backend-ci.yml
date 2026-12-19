@@ -1,0 +1,68 @@
+name: Okoktinent Backend CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+    branches: [master]
+
+jobs:
+  infra-and-security-guard:
+    name: Garde secrets, Docker Compose et cohérence PlantUML
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Vérifier absence de secrets trackés (.env, clés privées)
+        run: |
+          if git ls-files | grep -E '(^|/)\.env($|\.)|\.pem$|\.key$|\.p12$' | grep -vE '(\.env\.example$)'; then
+            echo "ERREUR: Des fichiers sensibles sont suivis par Git !"
+            exit 1
+          fi
+
+      - name: Valider docker-compose.yml
+        working-directory: okoktinent
+        run: |
+          cp .env.example .env
+          docker compose config --quiet
+          rm -f .env
+
+      - name: Vérifier cohérence plantuml/*.puml vs diagrams/*.png
+        run: |
+          puml_count=$(find plantuml -maxdepth 1 -name '*.puml' | wc -l)
+          png_count=$(find diagrams -maxdepth 1 -name '*.png' | wc -l)
+          echo "PUML=$puml_count PNG=$png_count"
+          test "$puml_count" -eq "$png_count"
+
+  backend-service-tests:
+    name: Django Tests (${{ matrix.service }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        service: [auth, boutique, paiement, livraison, notification]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Installer dépendances du microservice ${{ matrix.service }}
+        working-directory: okoktinent
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r services/${{ matrix.service }}/requirements.txt
+
+      - name: Vérification syntaxique Python (shared + ${{ matrix.service }})
+        working-directory: okoktinent
+        run: |
+          find shared services/${{ matrix.service }} -name '*.py' -print0 | xargs -0 python -m py_compile
+
+      - name: Exécuter tests unitaires (${{ matrix.service }})
+        working-directory: okoktinent
+        env:
+          PYTHONPATH: shared:services/${{ matrix.service }}
+          USE_SQLITE_FOR_TESTS: "1"
+        run: |
+          python services/${{ matrix.service }}/manage.py test --noinput
