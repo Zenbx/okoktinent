@@ -1,3 +1,4 @@
+import string
 from rest_framework import serializers
 
 from .models import ModeleNotification, Notification
@@ -33,3 +34,12 @@ class ModeleUpdateSerializer(serializers.Serializer):
     sujet = serializers.CharField(max_length=150, required=False, default="", allow_blank=True)
     corpsTemplate = serializers.CharField()
     actif = serializers.BooleanField(default=True)
+
+    def validate_corpsTemplate(self, value: str) -> str:
+        if not value.strip():
+            raise serializers.ValidationError("Le corps du template ne peut pas être vide.")
+        try:
+            list(string.Formatter().parse(value))
+        except ValueError as exc:
+            raise serializers.ValidationError("Syntaxe des variables {placeholder} invalide.") from exc
+        return value

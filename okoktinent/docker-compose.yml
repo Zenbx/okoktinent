@@ -12,6 +12,9 @@ x-django-env: &django-env
   REDIS_CACHE_URL: redis://:${REDIS_CACHE_PASSWORD:-dev_cache_pass}@redis-cache:6379/0
   INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:-dev_internal_s2s_token}
   JWT_PUBLIC_KEY_FILE: /run/secrets_dev/jwt_public.pem
+  BOUTIQUE_INTERNAL_URL: http://boutique:8000/internal
+  LIVRAISON_INTERNAL_URL: http://livraison:8000/internal
+  PAIEMENT_INTERNAL_URL: http://paiement:8000/internal
 
 services:
   postgres:
@@ -214,7 +217,7 @@ services:
       context: .
       dockerfile: services/notification/Dockerfile
     restart: unless-stopped
-    command: ["celery", "-A", "config", "worker", "--loglevel=info", "--concurrency=2"]
+    command: ["celery", "-A", "config", "worker", "--beat", "--loglevel=info", "--concurrency=2"]
     environment:
       <<: *django-env
       DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY_NOTIFICATION:-dev_secret_notif_key_change_in_prod_32chars}
@@ -237,11 +240,11 @@ services:
     volumes:
       - ./infra/nginx/nginx.conf:/etc/nginx/nginx.conf:ro
     depends_on:
-      - auth
-      - boutique
-      - paiement
-      - livraison
-      - notification
+      auth: { condition: service_healthy }
+      boutique: { condition: service_healthy }
+      paiement: { condition: service_healthy }
+      livraison: { condition: service_healthy }
+      notification: { condition: service_healthy }
     networks:
       - edge_net
       - backend_net

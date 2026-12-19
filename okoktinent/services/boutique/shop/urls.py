@@ -5,9 +5,13 @@ from .views import (
     CommandeDetailView,
     CommandePreparationView,
     CommandesView,
+    InternalClientActiveOrdersView,
+    InternalCommandePaymentInfoView,
     InternalCommandeStatusView,
+    InternalFournisseurProvisionView,
     InternalPaymentConfirmedView,
     InternalVerifyPinView,
+    MenuOptionsView,
     MenusView,
     PanierLigneDetailView,
     PanierLignesView,
@@ -20,6 +24,7 @@ from .views import (
 
 urlpatterns = [
     path("menus", MenusView.as_view(), name="menus"),
+    path("menus/options", MenuOptionsView.as_view(), name="menus-options"),
     path("produits", ProduitsListCreateView.as_view(), name="produits"),
     path("produits/<uuid:id_produit>", ProduitDetailView.as_view(), name="produit-detail"),
     path("produits/<uuid:id_produit>/avis", ProduitAvisView.as_view(), name="produit-avis"),
@@ -37,4 +42,7 @@ internal_urlpatterns = [
     path("commandes/<uuid:id_commande>/verify-pin", InternalVerifyPinView.as_view(), name="internal-verify-pin"),
     path("commandes/<uuid:id_commande>/payment-confirmed", InternalPaymentConfirmedView.as_view(), name="internal-payment-confirmed"),
     path("commandes/<uuid:id_commande>/status", InternalCommandeStatusView.as_view(), name="internal-commande-status"),
+    path("commandes/<uuid:id_commande>/payment-info", InternalCommandePaymentInfoView.as_view(), name="internal-commande-payment-info"),
+    path("clients/<uuid:id_client>/active-orders", InternalClientActiveOrdersView.as_view(), name="internal-client-active-orders"),
+    path("fournisseurs", InternalFournisseurProvisionView.as_view(), name="internal-fournisseur-provision"),
 ]

@@ -6,6 +6,9 @@ from .views import (
     InternalCreneauDispoView,
     InternalCreneauReleaseView,
     InternalCreneauReserveView,
+    InternalLivraisonCreateView,
+    InternalLivreurProvisionView,
+    InternalZoneDetailView,
     LivraisonAccepterView,
     LivraisonAnnulerView,
     LivraisonIncidentsView,
@@ -33,4 +36,7 @@ internal_urlpatterns = [
     path("creneaux/<uuid:id_creneau>/disponibilite", InternalCreneauDispoView.as_view(), name="internal-creneau-dispo"),
     path("creneaux/<uuid:id_creneau>/reserve", InternalCreneauReserveView.as_view(), name="internal-creneau-reserve"),
     path("creneaux/reservations/<uuid:id_commande>", InternalCreneauReleaseView.as_view(), name="internal-creneau-release"),
+    path("zones/<uuid:id_zone>", InternalZoneDetailView.as_view(), name="internal-zone-detail"),
+    path("livraisons", InternalLivraisonCreateView.as_view(), name="internal-livraison-create"),
+    path("livreurs", InternalLivreurProvisionView.as_view(), name="internal-livreur-provision"),
 ]

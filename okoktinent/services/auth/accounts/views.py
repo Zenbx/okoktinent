@@ -1,7 +1,7 @@
-"""REST views covering all 11 Auth endpoints (1-to-1 with sequences/activities)."""
+"""REST views covering all Auth endpoints (1-to-1 with sequences/activities + UC-01/06/08)."""
 from __future__ import annotations
 
-from okok_common.exceptions import NotFoundProblem
+from okok_common.exceptions import ForbiddenProblem, NotFoundProblem
 from okok_common.pagination import paginate_queryset_response
 from okok_common.permissions import require_roles
 from rest_framework import status
@@ -11,6 +11,7 @@ from rest_framework.views import APIView
 
 from .models import CompteUtilisateur
 from .serializers import (
+    ChangePasswordSerializer,
     DeleteAccountSerializer,
     LoginSerializer,
     LogoutSerializer,
@@ -18,7 +19,9 @@ from .serializers import (
     ProfilePatchSerializer,
     RefreshSerializer,
     RegisterSerializer,
+    ResendOtpSerializer,
     StaffCreateSerializer,
+    StaffUpdateSerializer,
     StatutChangeSerializer,
     VerifyOtpSerializer,
 )
@@ -41,11 +44,22 @@ class RegisterView(APIView):
             prenom=d.get("prenom", ""),
             telephone=d["telephone"],
             email=d.get("email"),
+            adresse=d.get("adresse", ""),
             mot_de_passe=d["motDePasse"],
             langue=d.get("languePreferee", "fr"),
             ip=_client_ip(request),
         )
         return Response(ProfileOutSerializer(user).data, status=status.HTTP_201_CREATED)
+
+
+class ResendOtpView(APIView):
+    permission_classes = [AllowAny]
+
+    def post(self, request):
+        ser = ResendOtpSerializer(data=request.data)
+        ser.is_valid(raise_exception=True)
+        AuthService.resend_otp(telephone=ser.validated_data["telephone"], ip=_client_ip(request))
+        return Response({"ok": True, "message": "Nouveau code OTP envoyé."}, status=status.HTTP_200_OK)
 
 
 class VerifyOtpView(APIView):
@@ -70,13 +84,36 @@ class LoginView(APIView):
         return Response(data, status=status.HTTP_200_OK)
 
 
+class ChangePasswordView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        user = CompteUtilisateur.objects.select_related("role").filter(id_utilisateur=request.user.id).first()
+        if not user:
+            raise NotFoundProblem("Compte introuvable.")
+        ser = ChangePasswordSerializer(data=request.data)
+        ser.is_valid(raise_exception=True)
+        d = ser.validated_data
+        updated = AuthService.change_password(
+            user=user,
+            ancien_mdp=d["ancienMotDePasse"],
+            nouveau_mdp=d["nouveauMotDePasse"],
+            access_jti=request.user.jti,
+            ip=_client_ip(request),
+        )
+        return Response(ProfileOutSerializer(updated).data, status=status.HTTP_200_OK)
+
+
 class RefreshView(APIView):
     permission_classes = [AllowAny]
 
     def post(self, request):
         ser = RefreshSerializer(data=request.data)
         ser.is_valid(raise_exception=True)
-        data = AuthService.refresh_session(refresh_token=ser.validated_data["refreshToken"])
+        data = AuthService.refresh_session(
+            refresh_token=ser.validated_data["refreshToken"],
+            ip=_client_ip(request),
+        )
         return Response(data, status=status.HTTP_200_OK)
 
 
@@ -102,6 +139,8 @@ class UsersMeView(APIView):
         user = CompteUtilisateur.objects.select_related("role").filter(id_utilisateur=user_id).first()
         if not user:
             raise NotFoundProblem("Compte introuvable.")
+        if user.statut_compte != CompteUtilisateur.Statut.ACTIF:
+            raise ForbiddenProblem(f"Compte {user.statut_compte}. Accès refusé.")
         return user
 
     def get(self, request):
@@ -121,6 +160,8 @@ class UsersMeView(APIView):
         return Response(ProfileOutSerializer(updated).data, status=status.HTTP_200_OK)
 
     def delete(self, request):
+        if request.user.role.upper() != "CLIENT":
+            raise ForbiddenProblem("Seul un compte CLIENT peut demander sa suppression.")
         user = self._get_user(request.user.id)
         ser = DeleteAccountSerializer(data=request.data)
         ser.is_valid(raise_exception=True)
@@ -129,8 +170,8 @@ class UsersMeView(APIView):
             mot_de_passe=ser.validated_data["motDePasse"],
             motif=ser.validated_data.get("motif", ""),
             access_jti=request.user.jti,
-            has_active_orders=bool(request.data.get("hasActiveOrders", False)),
             ip=_client_ip(request),
+            correlation_id=getattr(request, "correlation_id", ""),
         )
         return Response({"ok": True}, status=status.HTTP_200_OK)
 
@@ -149,18 +190,35 @@ class UsersStaffView(APIView):
         ser = StaffCreateSerializer(data=request.data)
         ser.is_valid(raise_exception=True)
         d = ser.validated_data
-        user, temp_pwd = AuthService.create_staff(
+        user, _ = AuthService.create_staff(
             role_code=d["role"],
             nom=d["nom"],
             prenom=d.get("prenom", ""),
             telephone=d["telephone"],
             email=d.get("email"),
+            adresse=d.get("adresse", ""),
+            infos_metier=d.get("infosMetier", {}),
             ip=_client_ip(request),
+            correlation_id=getattr(request, "correlation_id", ""),
         )
         payload = ProfileOutSerializer(user).data
         payload["smsEnvoye"] = True
         payload["expirationProvisoireHeures"] = 72
         return Response(payload, status=status.HTTP_201_CREATED)
+
+
+class StaffDetailView(APIView):
+    permission_classes = [require_roles("ADMIN")]
+
+    def patch(self, request, id_utilisateur: str):
+        ser = StaffUpdateSerializer(data=request.data)
+        ser.is_valid(raise_exception=True)
+        updated = AuthService.update_staff(
+            id_utilisateur=str(id_utilisateur),
+            data=dict(ser.validated_data),
+            ip=_client_ip(request),
+        )
+        return Response(ProfileOutSerializer(updated).data, status=status.HTTP_200_OK)
 
 
 class UserStatutView(APIView):
@@ -169,9 +227,9 @@ class UserStatutView(APIView):
     def post(self, request, id_utilisateur: str):
         ser = StatutChangeSerializer(data=request.data)
         ser.is_valid(raise_exception=True)
-        user = AuthService.change_account_status(
-            id_utilisateur=id_utilisateur,
+        updated = AuthService.change_account_status(
+            id_utilisateur=str(id_utilisateur),
             action=ser.validated_data["action"],
             ip=_client_ip(request),
         )
-        return Response(ProfileOutSerializer(user).data, status=status.HTTP_200_OK)
+        return Response(ProfileOutSerializer(updated).data, status=status.HTTP_200_OK)

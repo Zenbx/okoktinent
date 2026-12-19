@@ -1,7 +1,7 @@
-# ==============================================================================
-# OkokTinent v4.0 — Vues PostgreSQL en lecture seule sans PII pour ia_readonly
-# À exécuter après les migrations initiales de Boutique et Livraison.
-# ==============================================================================
+-- ==============================================================================
+-- OkokTinent v4.1 — Vues PostgreSQL en lecture seule sans PII pour ia_readonly
+-- À exécuter après les migrations initiales de Boutique et Livraison.
+-- ==============================================================================
 
 CREATE OR REPLACE VIEW schema_ia_ro.vue_ia_catalogue AS
 SELECT
@@ -12,9 +12,21 @@ SELECT
     p.poids_net_g,
     p.allergenes,
     (p.stock_disponible > 0 AND p.statut_publication = 'PUBLIE') AS disponible,
-    p.statut_publication
+    p.statut_publication,
+    COALESCE(STRING_AGG(DISTINCT a.nom, ', ' ORDER BY a.nom), '') AS accompagnements
 FROM schema_boutique.produit p
-JOIN schema_boutique.menu m ON m.id_menu = p.id_menu;
+JOIN schema_boutique.menu m ON m.id_menu = p.id_menu
+LEFT JOIN schema_boutique.menu_accompagnement ma ON ma.id_menu = m.id_menu
+LEFT JOIN schema_boutique.accompagnement a ON a.id_accompagnement = ma.id_accompagnement AND a.actif = TRUE
+GROUP BY
+    p.id_produit,
+    p.nom,
+    m.categorie,
+    p.prix_fcfa,
+    p.poids_net_g,
+    p.allergenes,
+    p.stock_disponible,
+    p.statut_publication;
 
 CREATE OR REPLACE VIEW schema_ia_ro.vue_ia_ventes_anonymes AS
 SELECT

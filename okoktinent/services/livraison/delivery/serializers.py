@@ -36,15 +36,36 @@ class LivraisonSerializer(serializers.ModelSerializer):
         fields = [
             "id_livraison",
             "id_commande_ref",
+            "reference_commande",
             "livreur",
             "creneau",
             "zone",
+            "date_livraison",
+            "heure_prise_en_charge",
+            "heure_remise",
             "statut_livraison",
             "frais_livraison",
             "integrite_scelle",
             "temp_arrivee_c",
             "code_remise_valide",
             "tentatives_pin",
+        ]
+
+
+class LivraisonPublicSuiviSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Livraison
+        fields = [
+            "id_livraison",
+            "id_commande_ref",
+            "reference_commande",
+            "creneau",
+            "zone",
+            "date_livraison",
+            "heure_prise_en_charge",
+            "heure_remise",
+            "statut_livraison",
+            "frais_livraison",
         ]
 
 

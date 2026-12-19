@@ -1,7 +1,7 @@
 """REST views for the 4 Notification endpoints."""
 from __future__ import annotations
 
-from okok_common.exceptions import ForbiddenProblem, NotFoundProblem
+from okok_common.exceptions import ForbiddenProblem, NotFoundProblem, UnprocessableProblem
 from okok_common.pagination import paginate_queryset_response
 from okok_common.permissions import require_roles
 from rest_framework import status
@@ -17,7 +17,11 @@ class NotificationListView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
-        qs = Notification.objects.select_related("modele").filter(id_utilisateur_ref=request.user.id)
+        # Sécurité : ne pas exposer les SMS OTP/PIN dans la boîte IN_APP
+        qs = Notification.objects.select_related("modele").filter(
+            id_utilisateur_ref=request.user.id,
+            canal=Notification.Canal.IN_APP,
+        )
         if request.query_params.get("nonLues", "").lower() == "true":
             qs = qs.filter(est_lue=False)
         return paginate_queryset_response(qs, request, NotificationSerializer)
@@ -40,16 +44,24 @@ class NotificationReadView(APIView):
 class TemplateDetailView(APIView):
     permission_classes = [require_roles("ADMIN")]
 
+    def _validate_code(self, code: str) -> str:
+        clean = code.strip().upper()
+        if not clean or len(clean) > 50:
+            raise UnprocessableProblem("Code d'événement invalide (1 à 50 caractères).")
+        return clean
+
     def get(self, request, code: str):
-        qs = ModeleNotification.objects.filter(code_evenement=code)
+        clean_code = self._validate_code(code)
+        qs = ModeleNotification.objects.filter(code_evenement=clean_code)
         return Response(ModeleSerializer(qs, many=True).data, status=status.HTTP_200_OK)
 
     def put(self, request, code: str):
+        clean_code = self._validate_code(code)
         ser = ModeleUpdateSerializer(data=request.data)
         ser.is_valid(raise_exception=True)
         d = ser.validated_data
         tpl, _ = ModeleNotification.objects.update_or_create(
-            code_evenement=code,
+            code_evenement=clean_code,
             langue=d["langue"],
             canal=d["canal"],
             defaults={

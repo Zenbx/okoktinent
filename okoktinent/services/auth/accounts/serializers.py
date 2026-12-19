@@ -14,8 +14,28 @@ class RegisterSerializer(serializers.Serializer):
     prenom = serializers.CharField(max_length=100, required=False, default="", allow_blank=True)
     telephone = serializers.CharField(max_length=20)
     email = serializers.EmailField(required=False, allow_null=True, allow_blank=True)
+    adresse = serializers.CharField(max_length=255, required=False, default="", allow_blank=True)
     motDePasse = serializers.CharField(min_length=8, max_length=128)
+    confirmationMotDePasse = serializers.CharField(min_length=8, max_length=128, required=False, allow_blank=False)
+    acceptePolitique = serializers.BooleanField(required=False, default=True)
     languePreferee = serializers.ChoiceField(choices=["fr", "en"], default="fr")
+
+    def validate_telephone(self, value: str) -> str:
+        if not PHONE_REGEX.match(value):
+            raise serializers.ValidationError("Format de numéro de téléphone invalide.")
+        return value
+
+    def validate(self, attrs: dict) -> dict:
+        confirm = attrs.get("confirmationMotDePasse")
+        if confirm is not None and confirm != attrs["motDePasse"]:
+            raise serializers.ValidationError({"confirmationMotDePasse": "Les mots de passe ne correspondent pas."})
+        if attrs.get("acceptePolitique") is False:
+            raise serializers.ValidationError({"acceptePolitique": "L'acceptation de la politique de confidentialité est obligatoire."})
+        return attrs
+
+
+class ResendOtpSerializer(serializers.Serializer):
+    telephone = serializers.CharField(max_length=20)
 
     def validate_telephone(self, value: str) -> str:
         if not PHONE_REGEX.match(value):
@@ -31,6 +51,20 @@ class VerifyOtpSerializer(serializers.Serializer):
 class LoginSerializer(serializers.Serializer):
     telephone = serializers.CharField(max_length=20)
     motDePasse = serializers.CharField(max_length=128)
+
+
+class ChangePasswordSerializer(serializers.Serializer):
+    ancienMotDePasse = serializers.CharField(max_length=128)
+    nouveauMotDePasse = serializers.CharField(min_length=8, max_length=128)
+    confirmationMotDePasse = serializers.CharField(min_length=8, max_length=128, required=False)
+
+    def validate(self, attrs: dict) -> dict:
+        confirm = attrs.get("confirmationMotDePasse")
+        if confirm is not None and confirm != attrs["nouveauMotDePasse"]:
+            raise serializers.ValidationError({"confirmationMotDePasse": "Les mots de passe ne correspondent pas."})
+        if attrs["nouveauMotDePasse"] == attrs["ancienMotDePasse"]:
+            raise serializers.ValidationError({"nouveauMotDePasse": "Le nouveau mot de passe doit être différent de l'ancien."})
+        return attrs
 
 
 class RefreshSerializer(serializers.Serializer):
@@ -53,6 +87,7 @@ class ProfileOutSerializer(serializers.ModelSerializer):
             "prenom",
             "telephone",
             "email",
+            "adresse",
             "statut_compte",
             "langue_preferee",
             "doit_changer_mdp",
@@ -63,6 +98,7 @@ class ProfileOutSerializer(serializers.ModelSerializer):
 class ProfilePatchSerializer(serializers.Serializer):
     nom = serializers.CharField(max_length=100, required=False)
     prenom = serializers.CharField(max_length=100, required=False, allow_blank=True)
+    adresse = serializers.CharField(max_length=255, required=False, allow_blank=True)
     telephone = serializers.CharField(max_length=20, required=False)
     languePreferee = serializers.ChoiceField(choices=["fr", "en"], required=False, source="langue_preferee")
 
@@ -83,6 +119,21 @@ class StaffCreateSerializer(serializers.Serializer):
     prenom = serializers.CharField(max_length=100, required=False, default="", allow_blank=True)
     telephone = serializers.CharField(max_length=20)
     email = serializers.EmailField(required=False, allow_null=True, allow_blank=True)
+    adresse = serializers.CharField(max_length=255, required=False, default="", allow_blank=True)
+    infosMetier = serializers.DictField(required=False, default=dict)
+
+    def validate_telephone(self, value: str) -> str:
+        if not PHONE_REGEX.match(value):
+            raise serializers.ValidationError("Format de numéro de téléphone invalide.")
+        return value
+
+
+class StaffUpdateSerializer(serializers.Serializer):
+    nom = serializers.CharField(max_length=100, required=False)
+    prenom = serializers.CharField(max_length=100, required=False, allow_blank=True)
+    telephone = serializers.CharField(max_length=20, required=False)
+    email = serializers.EmailField(required=False, allow_null=True, allow_blank=True)
+    adresse = serializers.CharField(max_length=255, required=False, allow_blank=True)
 
     def validate_telephone(self, value: str) -> str:
         if not PHONE_REGEX.match(value):

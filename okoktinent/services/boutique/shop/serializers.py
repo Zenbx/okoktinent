@@ -4,7 +4,9 @@ from .models import (
     Accompagnement,
     Avis,
     Commande,
+    HistoriqueStatutCommande,
     LigneCommande,
+    LigneCommandeSupplement,
     LignePanier,
     Menu,
     OffrePromotionnelle,
@@ -26,9 +28,20 @@ class SupplementSerializer(serializers.ModelSerializer):
 
 
 class MenuSerializer(serializers.ModelSerializer):
+    accompagnements = serializers.SerializerMethodField()
+    supplements = serializers.SerializerMethodField()
+
     class Meta:
         model = Menu
-        fields = ["id_menu", "nom", "categorie", "description", "image_url", "statut"]
+        fields = ["id_menu", "nom", "categorie", "description", "image_url", "statut", "accompagnements", "supplements"]
+
+    def get_accompagnements(self, obj: Menu) -> list[dict]:
+        rows = [ma.accompagnement for ma in obj.accompagnements.select_related("accompagnement").all() if ma.accompagnement.actif]
+        return AccompagnementSerializer(rows, many=True).data
+
+    def get_supplements(self, obj: Menu) -> list[dict]:
+        rows = [ms.supplement for ms in obj.supplements.select_related("supplement").all()]
+        return SupplementSerializer(rows, many=True).data
 
 
 class ProduitSerializer(serializers.ModelSerializer):
@@ -67,13 +80,31 @@ class PromotionSerializer(serializers.ModelSerializer):
 class LignePanierSerializer(serializers.ModelSerializer):
     nom_produit = serializers.CharField(source="produit.nom", read_only=True)
     prix_fcfa = serializers.DecimalField(source="produit.prix_fcfa", max_digits=12, decimal_places=0, read_only=True)
+    nom_accompagnement = serializers.CharField(source="accompagnement.nom", read_only=True, default="")
 
     class Meta:
         model = LignePanier
-        fields = ["id_ligne_panier", "produit", "nom_produit", "prix_fcfa", "accompagnement", "quantite", "supplements_json"]
+        fields = [
+            "id_ligne_panier",
+            "produit",
+            "nom_produit",
+            "prix_fcfa",
+            "accompagnement",
+            "nom_accompagnement",
+            "quantite",
+            "supplements_json",
+        ]
+
+
+class LigneCommandeSupplementSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = LigneCommandeSupplement
+        fields = ["id_ligne_supplement", "supplement", "nom_supp_snapshot", "quantite", "prix_unitaire_snapshot", "sous_total"]
 
 
 class LigneCommandeSerializer(serializers.ModelSerializer):
+    supplements = LigneCommandeSupplementSerializer(many=True, read_only=True)
+
     class Meta:
         model = LigneCommande
         fields = [
@@ -85,11 +116,19 @@ class LigneCommandeSerializer(serializers.ModelSerializer):
             "nom_accomp_snapshot",
             "quantite",
             "sous_total",
+            "supplements",
         ]
+
+
+class HistoriqueStatutSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = HistoriqueStatutCommande
+        fields = ["id_historique", "ancien_statut", "nouveau_statut", "auteur_ref", "horodatage"]
 
 
 class CommandeSerializer(serializers.ModelSerializer):
     lignes = LigneCommandeSerializer(many=True, read_only=True)
+    historiques = HistoriqueStatutSerializer(many=True, read_only=True)
 
     class Meta:
         model = Commande
@@ -108,6 +147,7 @@ class CommandeSerializer(serializers.ModelSerializer):
             "expire_reservation_a",
             "date_commande",
             "lignes",
+            "historiques",
         ]
 
 

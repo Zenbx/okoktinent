@@ -19,6 +19,9 @@ _CACHED_PUBLIC_KEY: str | None = None
 
 def load_jwt_public_key() -> str:
     global _CACHED_PUBLIC_KEY
+    setting_val = getattr(settings, "JWT_PUBLIC_KEY", "")
+    if setting_val:
+        return setting_val
     if _CACHED_PUBLIC_KEY:
         return _CACHED_PUBLIC_KEY
     env_pem = os.environ.get("JWT_PUBLIC_KEY_PEM", "").strip()
@@ -30,21 +33,42 @@ def load_jwt_public_key() -> str:
         with open(key_file, "r", encoding="utf-8") as fh:
             _CACHED_PUBLIC_KEY = fh.read()
             return _CACHED_PUBLIC_KEY
-    setting_val = getattr(settings, "JWT_PUBLIC_KEY", "")
-    if setting_val:
-        return setting_val
     raise UnauthorizedProblem("Clé publique JWT non configurée.")
 
 
-def is_jti_revoked(jti: str, *, fail_closed: bool) -> bool:
-    """Check Redis revocation list applying ADR-003 (fail-closed on sensitive writes)."""
+def _redis_unavailable_allowed() -> bool:
+    return (
+        os.environ.get("USE_SQLITE_FOR_TESTS", "0") == "1"
+        or os.environ.get("DJANGO_ENV", "") == "test"
+    )
+
+
+def is_jti_revoked(
+    jti: str,
+    *,
+    fail_closed: bool,
+    user_id: str = "",
+    iat: int | float | None = None,
+) -> bool:
+    """Check Redis revocation list and user-level cutoff applying ADR-003."""
     if not jti:
         return False
     redis_client = getattr(settings, "OKOK_REDIS_CACHE", None)
     if redis_client is None:
+        if fail_closed and not _redis_unavailable_allowed():
+            raise ServiceUnavailableProblem(
+                "Service d'autorisation temporairement indisponible (Redis non initialisé)."
+            )
         return False
     try:
-        return bool(redis_client.exists(f"jwt:revoked:{jti}"))
+        if redis_client.exists(f"jwt:revoked:{jti}"):
+            return True
+        if user_id:
+            revoked_after = redis_client.get(f"jwt:user_revoked_after:{user_id}")
+            if revoked_after is not None:
+                if iat is None or float(iat) <= float(revoked_after):
+                    return True
+        return False
     except Exception as exc:
         logger.warning("Redis blacklist unavailable fail_closed=%s err=%s", fail_closed, exc)
         if fail_closed:
@@ -92,18 +116,23 @@ class RS256JWTAuthentication(BaseAuthentication):
                 pub_key,
                 algorithms=["RS256"],
                 issuer=getattr(settings, "JWT_ISSUER", "okoktinent-auth"),
-                options={"require": ["exp", "sub", "role", "jti"]},
+                options={"require": ["exp", "sub", "role", "jti", "token_type"]},
             )
         except jwt.ExpiredSignatureError as exc:
             raise UnauthorizedProblem("Jeton d'accès expiré.") from exc
         except jwt.InvalidTokenError as exc:
             raise UnauthorizedProblem("Jeton d'accès invalide.") from exc
 
-        if claims.get("token_type", "access") != "access":
+        if claims.get("token_type") != "access":
             raise UnauthorizedProblem("Type de jeton incorrect.")
 
         fail_closed = request.method.upper() in self.SENSITIVE_METHODS or "/paiements" in request.path
-        if is_jti_revoked(str(claims["jti"]), fail_closed=fail_closed):
+        if is_jti_revoked(
+            str(claims["jti"]),
+            fail_closed=fail_closed,
+            user_id=str(claims["sub"]),
+            iat=claims.get("iat"),
+        ):
             raise UnauthorizedProblem("Session révoquée.")
 
         principal = AuthenticatedPrincipal(

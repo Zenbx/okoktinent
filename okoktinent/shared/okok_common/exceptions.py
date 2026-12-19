@@ -1,9 +1,12 @@
-"""RFC 7807 Problem Details exceptions and global DRF handler."""
+"""RFC 7807 Problem Details exceptions, global DRF handler, and safe input parsers."""
 from __future__ import annotations
 
 import logging
+import uuid
+from decimal import Decimal, InvalidOperation
 from typing import Any
 
+from django.core.exceptions import ValidationError as DjangoValidationError
 from rest_framework import status
 from rest_framework.exceptions import (
     AuthenticationFailed,
@@ -96,6 +99,62 @@ class ServiceUnavailableProblem(AppProblemError):
     title = "Service Unavailable"
 
 
+def require_uuid(value: Any, field: str = "id") -> str:
+    """Validate UUID input and raise 422 Problem Details on malformed value."""
+    if value is None or str(value).strip() == "":
+        raise UnprocessableProblem(f"Le champ '{field}' est requis (UUID attendu).")
+    try:
+        return str(uuid.UUID(str(value).strip()))
+    except (ValueError, TypeError, AttributeError) as exc:
+        raise UnprocessableProblem(f"Le champ '{field}' doit être un UUID valide.") from exc
+
+
+def require_decimal(value: Any, field: str, *, allow_zero: bool = True) -> Decimal:
+    """Parse finite Decimal safely, raising 422 Problem Details on NaN/invalid input."""
+    if value is None or isinstance(value, bool) or str(value).strip() == "":
+        raise UnprocessableProblem(f"Le champ '{field}' est requis (nombre attendu).")
+    try:
+        dec = Decimal(str(value).strip())
+    except (InvalidOperation, ValueError, TypeError) as exc:
+        raise UnprocessableProblem(f"Le champ '{field}' doit être un nombre valide.") from exc
+    if not dec.is_finite():
+        raise UnprocessableProblem(f"Le champ '{field}' doit être un nombre fini.")
+    if dec < 0 or (not allow_zero and dec <= 0):
+        msg = "strictement positif" if not allow_zero else "positif ou nul"
+        raise UnprocessableProblem(f"Le champ '{field}' doit être {msg}.")
+    return dec
+
+
+def require_int(value: Any, field: str, *, min_val: int | None = None, max_val: int | None = None) -> int:
+    """Parse integer safely with optional bounds."""
+    if value is None or isinstance(value, bool):
+        raise UnprocessableProblem(f"Le champ '{field}' doit être un entier.")
+    try:
+        parsed = int(value)
+    except (ValueError, TypeError) as exc:
+        raise UnprocessableProblem(f"Le champ '{field}' doit être un entier valide.") from exc
+    if min_val is not None and parsed < min_val:
+        raise UnprocessableProblem(f"Le champ '{field}' doit être >= {min_val}.")
+    if max_val is not None and parsed > max_val:
+        raise UnprocessableProblem(f"Le champ '{field}' doit être <= {max_val}.")
+    return parsed
+
+
+def parse_bool_strict(value: Any, field: str) -> bool:
+    """Parse boolean strictly without treating non-empty strings like 'false' as True."""
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)) and value in (0, 1):
+        return bool(value)
+    if isinstance(value, str):
+        norm = value.strip().lower()
+        if norm in ("true", "1", "yes", "oui"):
+            return True
+        if norm in ("false", "0", "no", "non"):
+            return False
+    raise UnprocessableProblem(f"Le champ '{field}' doit être un booléen valide.")
+
+
 def _flatten_drf_errors(detail: Any, prefix: str = "") -> list[dict[str, str]]:
     items: list[dict[str, str]] = []
     if isinstance(detail, dict):
@@ -126,7 +185,7 @@ def _flatten_drf_errors(detail: Any, prefix: str = "") -> list[dict[str, str]]:
 
 
 def rfc7807_exception_handler(exc: Exception, context: dict[str, Any]) -> Response:
-    """Format domain and DRF exceptions into RFC 7807 application/problem+json."""
+    """Format domain, Django validation, and DRF exceptions into RFC 7807 application/problem+json."""
     request = context.get("request")
     instance = getattr(request, "path", "/")
     correlation_id = getattr(request, "correlation_id", "")
@@ -152,9 +211,25 @@ def rfc7807_exception_handler(exc: Exception, context: dict[str, Any]) -> Respon
             headers=headers,
         )
 
+    if isinstance(exc, DjangoValidationError):
+        return Response(
+            {
+                "type": "https://okoktinent.cm/errors/validation-error",
+                "title": "Unprocessable Entity",
+                "status": status.HTTP_422_UNPROCESSABLE_ENTITY,
+                "detail": "Paramètre ou format invalide.",
+                "errors": _flatten_drf_errors(getattr(exc, "message_dict", exc.messages)),
+                "instance": instance,
+                "correlation_id": correlation_id,
+            },
+            status=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            content_type="application/problem+json",
+        )
+
     response = exception_handler(exc, context)
     if response is not None:
         code = response.status_code
+        headers: dict[str, str] = {}
         if isinstance(exc, ValidationError):
             code = status.HTTP_422_UNPROCESSABLE_ENTITY
             err_type = "https://okoktinent.cm/errors/validation-error"
@@ -182,6 +257,8 @@ def rfc7807_exception_handler(exc: Exception, context: dict[str, Any]) -> Respon
             title = "Too Many Requests"
             detail = "Limite de débit atteinte."
             errors = None
+            if getattr(exc, "wait", None) is not None:
+                headers["Retry-After"] = str(int(exc.wait))
         else:
             err_type = f"https://okoktinent.cm/errors/http-{code}"
             title = response.status_text or "HTTP Error"
@@ -198,19 +275,20 @@ def rfc7807_exception_handler(exc: Exception, context: dict[str, Any]) -> Respon
         }
         if errors:
             payload["errors"] = errors
-        response.data = payload
-        response.status_code = code
-        response["Content-Type"] = "application/problem+json"
-        return response
+        return Response(
+            payload,
+            status=code,
+            content_type="application/problem+json",
+            headers=headers,
+        )
 
-    # Unhandled server error — never leak tracebacks or SQL internals
-    logger.exception("Unhandled server exception correlation_id=%s path=%s", correlation_id, instance)
+    logger.exception("Unhandled exception cid=%s", correlation_id, exc_info=exc)
     return Response(
         {
             "type": "https://okoktinent.cm/errors/internal-error",
             "title": "Internal Server Error",
             "status": status.HTTP_500_INTERNAL_SERVER_ERROR,
-            "detail": "Une erreur interne est survenue.",
+            "detail": "Erreur interne inattendue.",
             "instance": instance,
             "correlation_id": correlation_id,
         },

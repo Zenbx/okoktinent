@@ -1,4 +1,4 @@
-"""Business services for Auth microservice (JWT RS256, OTP, RBAC, Lockout, Audit)."""
+"""Business services for Auth microservice (JWT RS256, OTP, RBAC, Lockout, Audit, RGPD)."""
 from __future__ import annotations
 
 import hashlib
@@ -12,9 +12,10 @@ from typing import Any
 import jwt
 from django.conf import settings
 from django.contrib.auth.hashers import check_password, make_password
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.utils import timezone
-from okok_common.events import publish_domain_event
+from okok_common.auth import is_jti_revoked, load_jwt_public_key
+from okok_common.events import call_internal_service, publish_domain_event
 from okok_common.exceptions import (
     ConflictProblem,
     ForbiddenProblem,
@@ -42,6 +43,8 @@ DEFAULT_ROLES = [
 
 
 def ensure_default_roles() -> None:
+    if RoleActeur.objects.count() >= len(DEFAULT_ROLES):
+        return
     for code, libelle, perms in DEFAULT_ROLES:
         RoleActeur.objects.get_or_create(
             code_role=code,
@@ -55,6 +58,9 @@ def _hash_otp(code: str) -> str:
 
 
 def _load_private_key() -> str:
+    val = getattr(settings, "JWT_PRIVATE_KEY", "")
+    if val:
+        return val
     env_pem = os.environ.get("JWT_PRIVATE_KEY_PEM", "").strip()
     if env_pem:
         return env_pem.replace("\\n", "\n")
@@ -62,16 +68,7 @@ def _load_private_key() -> str:
     if path and os.path.exists(path):
         with open(path, "r", encoding="utf-8") as fh:
             return fh.read()
-    val = getattr(settings, "JWT_PRIVATE_KEY", "")
-    if val:
-        return val
     raise RuntimeError("Clé privée JWT RS256 absente.")
-
-
-def _load_public_key() -> str:
-    from okok_common.auth import load_jwt_public_key
-
-    return load_jwt_public_key()
 
 
 def _log_audit(user: CompteUtilisateur | None, action: str, ip: str, details: dict[str, Any] | None = None) -> None:
@@ -85,53 +82,82 @@ def _log_audit(user: CompteUtilisateur | None, action: str, ip: str, details: di
 
 def _revoke_in_redis(jti: str, ttl_sec: int = 900) -> None:
     rc = getattr(settings, "OKOK_REDIS_CACHE", None)
-    if rc is not None:
+    if rc is not None and jti:
         try:
-            rc.setex(f"jwt:revoked:{jti}", ttl_sec, "1")
+            rc.setex(f"jwt:revoked:{jti}", max(ttl_sec, 60), "1")
         except Exception:
             pass
 
 
+def _revoke_all_user_tokens_in_redis(user_id: Any) -> None:
+    rc = getattr(settings, "OKOK_REDIS_CACHE", None)
+    if rc is not None:
+        try:
+            ttl = getattr(settings, "JWT_REFRESH_TTL_DAYS", 7) * 86400
+            rc.setex(f"jwt:user_revoked_after:{user_id}", ttl, str(int(timezone.now().timestamp())))
+        except Exception:
+            pass
+
+
+def _issue_otp(user: CompteUtilisateur, telephone_cible: str, motif: str) -> str:
+    VerificationOtp.objects.filter(
+        utilisateur=user,
+        motif=motif,
+        est_consomme=False,
+    ).update(est_consomme=True)
+    code = f"{secrets.randbelow(1000000):06d}"
+    VerificationOtp.objects.create(
+        utilisateur=user,
+        telephone_cible=telephone_cible,
+        code_hache=_hash_otp(code),
+        motif=motif,
+        date_expiration=timezone.now() + timedelta(minutes=10),
+    )
+    return code
+
+
 class AuthService:
-    """Implements all 11 Auth sequences and rules cleanly."""
+    """Implements all Auth endpoints and rules cleanly."""
 
     @staticmethod
-    @transaction.atomic
-    def register_client(*, nom: str, prenom: str, telephone: str, email: str | None, mot_de_passe: str, langue: str, ip: str) -> CompteUtilisateur:
+    def register_client(
+        *,
+        nom: str,
+        prenom: str,
+        telephone: str,
+        email: str | None,
+        adresse: str = "",
+        mot_de_passe: str,
+        langue: str,
+        ip: str,
+    ) -> CompteUtilisateur:
         ensure_default_roles()
-        if CompteUtilisateur.objects.filter(telephone=telephone).exists():
+        existing = CompteUtilisateur.objects.filter(telephone=telephone).first()
+        if existing:
+            if existing.statut_compte == CompteUtilisateur.Statut.NON_ACTIVE:
+                raise ConflictProblem("Compte déjà créé mais non activé : veuillez valider ou renvoyer votre code OTP.")
             raise ConflictProblem("Ce numéro de téléphone est déjà enregistré.")
         if email and CompteUtilisateur.objects.filter(email=email).exists():
             raise ConflictProblem("Cette adresse e-mail est déjà enregistrée.")
 
-        recent = VerificationOtp.objects.filter(
-            telephone_cible=telephone,
-            motif="INSCRIPTION",
-            est_consomme=False,
-            date_creation__gt=timezone.now() - timedelta(seconds=60),
-        ).exists()
-        if recent:
-            raise TooManyRequestsProblem("Veuillez patienter 60 secondes avant de redemander un code OTP.", retry_after=60)
-
         role_client = RoleActeur.objects.get(code_role="CLIENT")
-        user = CompteUtilisateur.objects.create(
-            role=role_client,
-            nom=nom,
-            prenom=prenom,
-            telephone=telephone,
-            email=email or None,
-            mot_de_passe_hache=make_password(mot_de_passe),
-            statut_compte=CompteUtilisateur.Statut.NON_ACTIVE,
-            langue_preferee=langue,
-        )
-        code = f"{secrets.randbelow(1000000):06d}"
-        VerificationOtp.objects.create(
-            utilisateur=user,
-            telephone_cible=telephone,
-            code_hache=_hash_otp(code),
-            motif="INSCRIPTION",
-            date_expiration=timezone.now() + timedelta(minutes=10),
-        )
+        try:
+            with transaction.atomic():
+                user = CompteUtilisateur.objects.create(
+                    role=role_client,
+                    nom=nom,
+                    prenom=prenom,
+                    telephone=telephone,
+                    email=email or None,
+                    adresse=adresse,
+                    mot_de_passe_hache=make_password(mot_de_passe),
+                    statut_compte=CompteUtilisateur.Statut.NON_ACTIVE,
+                    langue_preferee=langue,
+                )
+                code = _issue_otp(user, telephone, "INSCRIPTION")
+        except IntegrityError as exc:
+            raise ConflictProblem("Ce numéro ou cette adresse e-mail est déjà enregistré.") from exc
+
         publish_domain_event(
             "events:notification",
             {
@@ -148,34 +174,102 @@ class AuthService:
         return user
 
     @staticmethod
-    @transaction.atomic
-    def verify_otp(*, telephone: str, code_otp: str, ip: str) -> CompteUtilisateur:
-        otp = VerificationOtp.objects.filter(
+    def resend_otp(*, telephone: str, ip: str) -> None:
+        user = CompteUtilisateur.objects.filter(telephone=telephone).first()
+        target_motif = "INSCRIPTION"
+        if not user:
+            pending_chg = VerificationOtp.objects.select_related("utilisateur").filter(
+                telephone_cible=telephone,
+                motif="CHANGEMENT_NUMERO",
+                est_consomme=False,
+            ).order_by("-date_creation").first()
+            if not pending_chg:
+                raise NotFoundProblem("Aucun compte ou changement en attente pour ce numéro.")
+            user = pending_chg.utilisateur
+            target_motif = "CHANGEMENT_NUMERO"
+        elif user.statut_compte != CompteUtilisateur.Statut.NON_ACTIVE:
+            raise ConflictProblem("Ce compte est déjà actif ou suspendu.")
+
+        recent = VerificationOtp.objects.filter(
             telephone_cible=telephone,
-            est_consomme=False,
-        ).order_by("-date_creation").first()
-        if not otp or otp.date_expiration < timezone.now():
-            raise UnprocessableProblem("Code OTP absent ou expiré.")
-        if otp.nombre_tentatives >= 5:
-            raise TooManyRequestsProblem("Nombre maximal d'essais OTP dépassé.", retry_after=300)
+            motif=target_motif,
+            date_creation__gt=timezone.now() - timedelta(seconds=60),
+        ).exists()
+        if recent:
+            raise TooManyRequestsProblem("Veuillez patienter 60 secondes avant de redemander un code OTP.", retry_after=60)
 
-        if not hmac.compare_digest(otp.code_hache, _hash_otp(code_otp)):
-            otp.nombre_tentatives += 1
-            otp.save(update_fields=["nombre_tentatives"])
-            raise UnprocessableProblem("Code OTP incorrect.")
+        code = _issue_otp(user, telephone, target_motif)
+        event_code = "OTP_INSCRIPTION" if target_motif == "INSCRIPTION" else "OTP_CHANGEMENT_NUMERO"
+        publish_domain_event(
+            "events:notification",
+            {
+                "id_evenement_source": f"otp-resend:{user.id_utilisateur}:{int(timezone.now().timestamp())}",
+                "code_evenement": event_code,
+                "id_utilisateur_ref": str(user.id_utilisateur),
+                "canal": "SMS",
+                "contact_destinataire": telephone,
+                "langue": user.langue_preferee,
+                "variables": {"code": code, "nom": user.nom},
+            },
+        )
+        _log_audit(user, "OTP_RESENT", ip, {"motif": target_motif})
 
-        otp.est_consomme = True
-        otp.save(update_fields=["est_consomme"])
-        user = otp.utilisateur
-        if otp.motif == "CHANGEMENT_NUMERO":
-            user.telephone = otp.telephone_cible
-        user.statut_compte = CompteUtilisateur.Statut.ACTIF
-        user.save(update_fields=["telephone", "statut_compte"])
+    @staticmethod
+    def verify_otp(*, telephone: str, code_otp: str, ip: str) -> CompteUtilisateur:
+        # Step 1: Lock and verify OUTSIDE exception rollback so failed attempts persist
+        with transaction.atomic():
+            otp = (
+                VerificationOtp.objects.select_for_update()
+                .select_related("utilisateur")
+                .filter(telephone_cible=telephone, est_consomme=False)
+                .order_by("-date_creation")
+                .first()
+            )
+            if not otp or otp.date_expiration < timezone.now():
+                raise UnprocessableProblem("Code OTP absent ou expiré.")
+            if otp.nombre_tentatives >= 3:
+                raise TooManyRequestsProblem(
+                    "Nombre maximal d'essais OTP dépassé (3). Demandez un nouveau code (UC-01 5g).",
+                    retry_after=60,
+                )
+
+            user = otp.utilisateur
+            if user.statut_compte in (CompteUtilisateur.Statut.SUSPENDU, CompteUtilisateur.Statut.SUPPRIME):
+                raise ForbiddenProblem(f"Action impossible : compte {user.statut_compte}.")
+
+            if not hmac.compare_digest(otp.code_hache, _hash_otp(code_otp)):
+                otp.nombre_tentatives += 1
+                otp.save(update_fields=["nombre_tentatives"])
+                remaining = max(0, 3 - otp.nombre_tentatives)
+                err_msg = f"Code OTP incorrect ({remaining} essai(s) restant(s))."
+                # Return error flag to raise after transaction commit
+                otp_failed = True
+            else:
+                otp_failed = False
+
+        if otp_failed:
+            raise UnprocessableProblem(err_msg)
+
+        # Step 2: Consume OTP and activate atomically
+        try:
+            with transaction.atomic():
+                otp = VerificationOtp.objects.select_for_update().select_related("utilisateur").get(id_otp=otp.id_otp)
+                if otp.est_consomme:
+                    raise ConflictProblem("Code OTP déjà consommé.")
+                otp.est_consomme = True
+                otp.save(update_fields=["est_consomme"])
+                user = otp.utilisateur
+                if otp.motif == "CHANGEMENT_NUMERO":
+                    user.telephone = otp.telephone_cible
+                user.statut_compte = CompteUtilisateur.Statut.ACTIF
+                user.save(update_fields=["telephone", "statut_compte"])
+        except IntegrityError as exc:
+            raise ConflictProblem("Ce numéro de téléphone vient d'être attribué à un autre compte.") from exc
 
         publish_domain_event(
             "events:notification",
             {
-                "id_evenement_source": f"activated:{user.id_utilisateur}",
+                "id_evenement_source": f"activated:{user.id_utilisateur}:{int(timezone.now().timestamp())}",
                 "code_evenement": "COMPTE_ACTIVE",
                 "id_utilisateur_ref": str(user.id_utilisateur),
                 "canal": "IN_APP",
@@ -229,31 +323,53 @@ class AuthService:
 
     @staticmethod
     def login(*, telephone: str, mot_de_passe: str, ip: str) -> dict[str, Any]:
-        user = CompteUtilisateur.objects.select_related("role").filter(telephone=telephone).first()
-        if not user:
-            _log_audit(None, "LOGIN_FAILED_UNKNOWN", ip, {"tel": telephone[-4:]})
-            raise UnauthorizedProblem("Identifiants invalides.")
+        with transaction.atomic():
+            user = (
+                CompteUtilisateur.objects.select_for_update()
+                .select_related("role")
+                .filter(telephone=telephone)
+                .first()
+            )
+            if not user:
+                _log_audit(None, "LOGIN_FAILED_UNKNOWN", ip, {"tel": telephone[-4:]})
+                raise UnauthorizedProblem("Identifiants invalides.")
 
-        if user.bloque_jusqua and user.bloque_jusqua > timezone.now():
-            rem = int((user.bloque_jusqua - timezone.now()).total_seconds())
-            raise TooManyRequestsProblem("Compte temporairement bloqué suite à plusieurs échecs.", retry_after=max(rem, 1))
+            now = timezone.now()
+            if user.bloque_jusqua and user.bloque_jusqua > now:
+                rem = int((user.bloque_jusqua - now).total_seconds())
+                raise TooManyRequestsProblem("Compte temporairement bloqué suite à plusieurs échecs.", retry_after=max(rem, 1))
+            if user.bloque_jusqua and user.bloque_jusqua <= now:
+                user.tentatives_echec_connexion = 0
+                user.bloque_jusqua = None
 
-        if not check_password(mot_de_passe, user.mot_de_passe_hache):
-            user.tentatives_echec_connexion += 1
-            fields = ["tentatives_echec_connexion"]
-            if user.tentatives_echec_connexion >= 5:
-                user.bloque_jusqua = timezone.now() + timedelta(minutes=15)
-                fields.append("bloque_jusqua")
-            user.save(update_fields=fields)
-            _log_audit(user, "LOGIN_FAILED", ip)
-            if user.bloque_jusqua and user.bloque_jusqua > timezone.now():
+            if not check_password(mot_de_passe, user.mot_de_passe_hache):
+                user.tentatives_echec_connexion += 1
+                fields = ["tentatives_echec_connexion", "bloque_jusqua"]
+                locked_now = False
+                if user.tentatives_echec_connexion >= 5:
+                    user.bloque_jusqua = now + timedelta(minutes=15)
+                    locked_now = True
+                user.save(update_fields=fields)
+                _log_audit(user, "LOGIN_FAILED", ip)
+                bad_pwd = True
+            else:
+                bad_pwd = False
+
+        if bad_pwd:
+            if locked_now:
                 raise TooManyRequestsProblem("Trop d'échecs de connexion. Réessayez dans 15 minutes.", retry_after=900)
             raise UnauthorizedProblem("Identifiants invalides.")
 
         if user.expiration_provisoire and user.expiration_provisoire < timezone.now() and user.doit_changer_mdp:
             raise UnauthorizedProblem("Identifiants provisoires expirés (72 h). Contactez un administrateur.")
 
-        if user.statut_compte != CompteUtilisateur.Statut.ACTIF:
+        # UC-06: provisional staff starts NON_ACTIVE and activates on password change
+        is_provisional_staff = (
+            user.statut_compte == CompteUtilisateur.Statut.NON_ACTIVE
+            and user.doit_changer_mdp
+            and user.role.code_role in {"LIVREUR", "FOURNISSEUR"}
+        )
+        if user.statut_compte != CompteUtilisateur.Statut.ACTIF and not is_provisional_staff:
             raise ForbiddenProblem(f"Compte {user.statut_compte}. Accès refusé.")
 
         user.tentatives_echec_connexion = 0
@@ -264,14 +380,30 @@ class AuthService:
         return tokens
 
     @staticmethod
-    def refresh_session(*, refresh_token: str) -> dict[str, Any]:
+    def change_password(*, user: CompteUtilisateur, ancien_mdp: str, nouveau_mdp: str, access_jti: str, ip: str) -> CompteUtilisateur:
+        if not check_password(ancien_mdp, user.mot_de_passe_hache):
+            raise UnauthorizedProblem("Mot de passe actuel incorrect.")
+        user.mot_de_passe_hache = make_password(nouveau_mdp)
+        user.doit_changer_mdp = False
+        user.expiration_provisoire = None
+        if user.statut_compte == CompteUtilisateur.Statut.NON_ACTIVE:
+            user.statut_compte = CompteUtilisateur.Statut.ACTIF
+        user.save(update_fields=["mot_de_passe_hache", "doit_changer_mdp", "expiration_provisoire", "statut_compte"])
+        JetonRafraichissement.objects.filter(utilisateur=user).update(est_revoque=True)
+        _revoke_user_in_redis_if_needed = access_jti
+        _revoke_in_redis(_revoke_user_in_redis_if_needed, ttl_sec=settings.JWT_ACCESS_TTL_MIN * 60)
+        _log_audit(user, "PASSWORD_CHANGED", ip)
+        return user
+
+    @staticmethod
+    def refresh_session(*, refresh_token: str, ip: str = "") -> dict[str, Any]:
         try:
             claims = jwt.decode(
                 refresh_token,
-                _load_public_key(),
+                load_jwt_public_key(),
                 algorithms=["RS256"],
                 issuer=settings.JWT_ISSUER,
-                options={"require": ["exp", "sub", "jti"]},
+                options={"require": ["exp", "sub", "jti", "token_type"]},
             )
         except jwt.InvalidTokenError as exc:
             raise UnauthorizedProblem("Jeton de rafraîchissement invalide ou expiré.") from exc
@@ -279,36 +411,43 @@ class AuthService:
         if claims.get("token_type") != "refresh":
             raise UnauthorizedProblem("Type de jeton invalide.")
 
-        jti = claims["jti"]
-        session = JetonRafraichissement.objects.select_related("utilisateur__role").filter(identifiant_jti=jti).first()
-        if not session or session.est_revoque or session.date_expiration < timezone.now():
-            raise UnauthorizedProblem("Session révoquée ou expirée.")
+        jti = str(claims["jti"])
+        if is_jti_revoked(jti, fail_closed=True, user_id=str(claims["sub"]), iat=claims.get("iat")):
+            raise UnauthorizedProblem("Session révoquée.")
 
-        if session.derniere_activite < timezone.now() - timedelta(minutes=settings.INACTIVITY_TIMEOUT_MIN):
-            session.est_revoque = True
-            session.save(update_fields=["est_revoque"])
+        with transaction.atomic():
+            session = (
+                JetonRafraichissement.objects.select_for_update()
+                .select_related("utilisateur__role")
+                .filter(identifiant_jti=jti)
+                .first()
+            )
+            if not session or session.est_revoque or session.date_expiration < timezone.now():
+                raise UnauthorizedProblem("Session révoquée ou expirée.")
+
+            user = session.utilisateur
+            if user.statut_compte != CompteUtilisateur.Statut.ACTIF and not user.doit_changer_mdp:
+                session.est_revoque = True
+                session.save(update_fields=["est_revoque"])
+                raise ForbiddenProblem(f"Compte {user.statut_compte}.")
+
+            if session.derniere_activite < timezone.now() - timedelta(minutes=settings.INACTIVITY_TIMEOUT_MIN):
+                session.est_revoque = True
+                session.save(update_fields=["est_revoque"])
+                inactive_expired = True
+            else:
+                inactive_expired = False
+                # Rotate refresh token (revoke old JTI and issue fresh access + refresh)
+                session.est_revoque = True
+                session.save(update_fields=["est_revoque"])
+
+        if inactive_expired:
+            _revoke_in_redis(jti, ttl_sec=settings.JWT_REFRESH_TTL_DAYS * 86400)
+            _log_audit(user, "SESSION_EXPIRED_INACTIVITY", ip)
             raise UnauthorizedProblem("Session expirée après 30 minutes d'inactivité (UC-03).")
 
-        session.derniere_activite = timezone.now()
-        session.save(update_fields=["derniere_activite"])
-
-        priv = _load_private_key()
-        now = timezone.now()
-        user = session.utilisateur
-        access_payload = {
-            "iss": settings.JWT_ISSUER,
-            "sub": str(user.id_utilisateur),
-            "role": user.role.code_role,
-            "lang": user.langue_preferee,
-            "jti": str(uuid.uuid4()),
-            "token_type": "access",
-            "iat": int(now.timestamp()),
-            "exp": int((now + timedelta(minutes=settings.JWT_ACCESS_TTL_MIN)).timestamp()),
-        }
-        return {
-            "accessToken": jwt.encode(access_payload, priv, algorithm="RS256"),
-            "expiresIn": settings.JWT_ACCESS_TTL_MIN * 60,
-        }
+        _revoke_in_redis(jti, ttl_sec=settings.JWT_REFRESH_TTL_DAYS * 86400)
+        return AuthService._issue_tokens(user)
 
     @staticmethod
     def logout(*, access_jti: str, refresh_token: str | None, user_id: str, ip: str) -> None:
@@ -317,12 +456,15 @@ class AuthService:
             try:
                 claims = jwt.decode(
                     refresh_token,
-                    _load_public_key(),
+                    load_jwt_public_key(),
                     algorithms=["RS256"],
                     issuer=settings.JWT_ISSUER,
                     options={"verify_exp": False},
                 )
-                JetonRafraichissement.objects.filter(identifiant_jti=claims.get("jti", "")).update(est_revoque=True)
+                if claims.get("token_type") == "refresh" and str(claims.get("sub")) == str(user_id):
+                    r_jti = str(claims.get("jti", ""))
+                    JetonRafraichissement.objects.filter(identifiant_jti=r_jti, utilisateur_id=user_id).update(est_revoque=True)
+                    _revoke_in_redis(r_jti, ttl_sec=settings.JWT_REFRESH_TTL_DAYS * 86400)
             except jwt.InvalidTokenError:
                 pass
         user = CompteUtilisateur.objects.filter(id_utilisateur=user_id).first()
@@ -332,7 +474,7 @@ class AuthService:
     @transaction.atomic
     def update_profile(*, user: CompteUtilisateur, validated_data: dict[str, Any], ip: str) -> tuple[CompteUtilisateur, bool]:
         new_phone = validated_data.pop("telephone", None)
-        for field in ("nom", "prenom", "langue_preferee"):
+        for field in ("nom", "prenom", "adresse", "langue_preferee"):
             if field in validated_data:
                 setattr(user, field, validated_data[field])
         user.save()
@@ -341,14 +483,14 @@ class AuthService:
         if new_phone and new_phone != user.telephone:
             if CompteUtilisateur.objects.filter(telephone=new_phone).exists():
                 raise ConflictProblem("Ce numéro de téléphone est déjà attribué à un autre compte.")
-            code = f"{secrets.randbelow(1000000):06d}"
-            VerificationOtp.objects.create(
+            recent = VerificationOtp.objects.filter(
                 utilisateur=user,
-                telephone_cible=new_phone,
-                code_hache=_hash_otp(code),
                 motif="CHANGEMENT_NUMERO",
-                date_expiration=timezone.now() + timedelta(minutes=10),
-            )
+                date_creation__gt=timezone.now() - timedelta(seconds=60),
+            ).exists()
+            if recent:
+                raise TooManyRequestsProblem("Veuillez patienter 60 secondes avant de redemander un OTP.", retry_after=60)
+            code = _issue_otp(user, new_phone, "CHANGEMENT_NUMERO")
             publish_domain_event(
                 "events:notification",
                 {
@@ -367,38 +509,80 @@ class AuthService:
         return user, otp_required
 
     @staticmethod
-    @transaction.atomic
-    def delete_own_account(*, user: CompteUtilisateur, mot_de_passe: str, motif: str, access_jti: str, has_active_orders: bool, ip: str) -> None:
-        if user.bloque_jusqua and user.bloque_jusqua > timezone.now():
-            raise TooManyRequestsProblem("Action bloquée 15 minutes suite à 3 mots de passe erronés.", retry_after=900)
+    def delete_own_account(*, user: CompteUtilisateur, mot_de_passe: str, motif: str, access_jti: str, ip: str, correlation_id: str = "") -> None:
+        if user.role.code_role.upper() != "CLIENT":
+            raise ForbiddenProblem("Seul un compte CLIENT peut demander son auto-suppression.")
 
-        if not check_password(mot_de_passe, user.mot_de_passe_hache):
-            user.tentatives_echec_connexion += 1
-            fields = ["tentatives_echec_connexion"]
-            if user.tentatives_echec_connexion >= 3:
-                user.bloque_jusqua = timezone.now() + timedelta(minutes=15)
-                fields.append("bloque_jusqua")
-            user.save(update_fields=fields)
-            if user.bloque_jusqua and user.bloque_jusqua > timezone.now():
+        # Step 1: Verify password and persist lockout outside rollback
+        with transaction.atomic():
+            locked_user = CompteUtilisateur.objects.select_for_update().get(id_utilisateur=user.id_utilisateur)
+            now = timezone.now()
+            if locked_user.bloque_jusqua and locked_user.bloque_jusqua > now:
+                raise TooManyRequestsProblem("Action bloquée 15 minutes suite à 3 mots de passe erronés.", retry_after=900)
+            if locked_user.bloque_jusqua and locked_user.bloque_jusqua <= now:
+                locked_user.tentatives_echec_connexion = 0
+                locked_user.bloque_jusqua = None
+
+            if not check_password(mot_de_passe, locked_user.mot_de_passe_hache):
+                locked_user.tentatives_echec_connexion += 1
+                fields = ["tentatives_echec_connexion", "bloque_jusqua"]
+                blocked_now = False
+                if locked_user.tentatives_echec_connexion >= 3:
+                    locked_user.bloque_jusqua = now + timedelta(minutes=15)
+                    blocked_now = True
+                locked_user.save(update_fields=fields)
+                bad_pwd = True
+            else:
+                bad_pwd = False
+
+        if bad_pwd:
+            if blocked_now:
                 raise TooManyRequestsProblem("3 mots de passe incorrects : blocage de 15 minutes.", retry_after=900)
             raise UnauthorizedProblem("Mot de passe de confirmation incorrect.")
 
-        if has_active_orders:
+        # Step 2: Check active orders server-side via Boutique internal endpoint (UC-05 5a)
+        code_http, resp_btq = call_internal_service(
+            f"{settings.BOUTIQUE_INTERNAL_URL}/clients/{user.id_utilisateur}/active-orders",
+            method="GET",
+            correlation_id=correlation_id,
+        )
+        if code_http == 200 and resp_btq.get("hasActiveOrders"):
             raise ConflictProblem("Impossible de supprimer le compte tant qu'une commande est en cours.")
 
-        user.statut_compte = CompteUtilisateur.Statut.SUPPRIME
-        user.nom = "Compte supprimé"
-        user.prenom = ""
-        user.email = None
-        user.telephone = f"DEL-{str(user.id_utilisateur)[:15]}"
-        user.save()
-        JetonRafraichissement.objects.filter(utilisateur=user).update(est_revoque=True)
-        _revoke_in_redis(access_jti, ttl_sec=900)
+        # Step 3: Anonymize & suspend/delete cleanly
+        with transaction.atomic():
+            locked_user = CompteUtilisateur.objects.select_for_update().get(id_utilisateur=user.id_utilisateur)
+            locked_user.statut_compte = CompteUtilisateur.Statut.SUPPRIME
+            locked_user.nom = "Compte supprimé"
+            locked_user.prenom = ""
+            locked_user.adresse = ""
+            locked_user.email = None
+            locked_user.telephone = f"DEL-{str(locked_user.id_utilisateur)[:15]}"
+            locked_user.mot_de_passe_hache = make_password(None)
+            locked_user.save()
+            VerificationOtp.objects.filter(utilisateur=locked_user).update(
+                telephone_cible=f"DEL-{str(locked_user.id_utilisateur)[:15]}",
+                est_consomme=True,
+            )
+            JetonRafraichissement.objects.filter(utilisateur=locked_user).update(est_revoque=True)
+
+        _revoke_in_redis(access_jti, ttl_sec=settings.JWT_ACCESS_TTL_MIN * 60)
+        _revoke_all_user_tokens_in_redis(user.id_utilisateur)
         _log_audit(user, "ACCOUNT_DELETED", ip, {"motif": motif})
 
     @staticmethod
-    @transaction.atomic
-    def create_staff(*, role_code: str, nom: str, prenom: str, telephone: str, email: str | None, ip: str) -> tuple[CompteUtilisateur, str]:
+    def create_staff(
+        *,
+        role_code: str,
+        nom: str,
+        prenom: str,
+        telephone: str,
+        email: str | None,
+        adresse: str = "",
+        infos_metier: dict[str, Any] | None = None,
+        ip: str,
+        correlation_id: str = "",
+    ) -> tuple[CompteUtilisateur, str]:
         ensure_default_roles()
         role_code_upper = role_code.upper()
         if role_code_upper not in {"LIVREUR", "FOURNISSEUR"}:
@@ -410,17 +594,53 @@ class AuthService:
 
         role = RoleActeur.objects.get(code_role=role_code_upper)
         temp_password = secrets.token_urlsafe(10)
-        user = CompteUtilisateur.objects.create(
-            role=role,
-            nom=nom,
-            prenom=prenom,
-            telephone=telephone,
-            email=email or None,
-            mot_de_passe_hache=make_password(temp_password),
-            statut_compte=CompteUtilisateur.Statut.ACTIF,
-            doit_changer_mdp=True,
-            expiration_provisoire=timezone.now() + timedelta(hours=72),
-        )
+        try:
+            with transaction.atomic():
+                user = CompteUtilisateur.objects.create(
+                    role=role,
+                    nom=nom,
+                    prenom=prenom,
+                    telephone=telephone,
+                    email=email or None,
+                    adresse=adresse,
+                    mot_de_passe_hache=make_password(temp_password),
+                    statut_compte=CompteUtilisateur.Statut.NON_ACTIVE,
+                    doit_changer_mdp=True,
+                    expiration_provisoire=timezone.now() + timedelta(hours=72),
+                )
+        except IntegrityError as exc:
+            raise ConflictProblem("Numéro ou e-mail déjà utilisé.") from exc
+
+        infos = infos_metier or {}
+        if role_code_upper == "FOURNISSEUR":
+            call_internal_service(
+                f"{settings.BOUTIQUE_INTERNAL_URL}/fournisseurs",
+                method="POST",
+                payload={
+                    "idUtilisateur": str(user.id_utilisateur),
+                    "nomEtablissement": infos.get("nomEtablissement") or f"{nom} {prenom}".strip(),
+                    "telephone": telephone,
+                    "adresse": infos.get("adresse") or adresse or "Yaoundé",
+                    "nomResponsable": infos.get("nomResponsable") or f"{nom} {prenom}".strip(),
+                },
+                correlation_id=correlation_id,
+            )
+        elif role_code_upper == "LIVREUR":
+            call_internal_service(
+                f"{settings.LIVRAISON_INTERNAL_URL}/livreurs",
+                method="POST",
+                payload={
+                    "idUtilisateur": str(user.id_utilisateur),
+                    "idZone": infos.get("idZone"),
+                    "nom": nom,
+                    "prenom": prenom,
+                    "telephone": telephone,
+                    "vehicule": infos.get("vehicule", "Mototaxi"),
+                    "plaque": infos.get("plaque", ""),
+                },
+                correlation_id=correlation_id,
+            )
+
         publish_domain_event(
             "events:notification",
             {
@@ -430,7 +650,12 @@ class AuthService:
                 "canal": "SMS",
                 "contact_destinataire": telephone,
                 "langue": "fr",
-                "variables": {"nom": nom, "role": role_code_upper},
+                "variables": {
+                    "nom": nom,
+                    "role": role_code_upper,
+                    "telephone": telephone,
+                    "password": temp_password,
+                },
             },
         )
         _log_audit(user, "STAFF_CREATED", ip, {"role": role_code_upper})
@@ -438,14 +663,47 @@ class AuthService:
 
     @staticmethod
     @transaction.atomic
+    def update_staff(*, id_utilisateur: str, data: dict[str, Any], ip: str) -> CompteUtilisateur:
+        user = (
+            CompteUtilisateur.objects.select_for_update()
+            .select_related("role")
+            .filter(id_utilisateur=id_utilisateur, role__code_role__in=["LIVREUR", "FOURNISSEUR"])
+            .first()
+        )
+        if not user:
+            raise NotFoundProblem("Compte staff introuvable.")
+        new_phone = data.get("telephone")
+        if new_phone and new_phone != user.telephone and CompteUtilisateur.objects.filter(telephone=new_phone).exists():
+            raise ConflictProblem("Numéro de téléphone déjà utilisé.")
+        new_email = data.get("email")
+        if new_email and new_email != user.email and CompteUtilisateur.objects.filter(email=new_email).exists():
+            raise ConflictProblem("Adresse e-mail déjà utilisée.")
+        for field in ("nom", "prenom", "telephone", "email", "adresse"):
+            if field in data:
+                setattr(user, field, data[field] if field != "email" else (data[field] or None))
+        user.save()
+        _log_audit(user, "STAFF_UPDATED", ip)
+        return user
+
+    @staticmethod
+    @transaction.atomic
     def change_account_status(*, id_utilisateur: str, action: str, ip: str) -> CompteUtilisateur:
-        user = CompteUtilisateur.objects.select_related("role").filter(id_utilisateur=id_utilisateur).first()
+        user = (
+            CompteUtilisateur.objects.select_for_update()
+            .select_related("role")
+            .filter(id_utilisateur=id_utilisateur)
+            .first()
+        )
         if not user:
             raise NotFoundProblem("Compte utilisateur introuvable.")
+        if user.statut_compte == CompteUtilisateur.Statut.SUPPRIME:
+            raise ConflictProblem("Impossible de modifier un compte supprimé et anonymisé (RGPD).")
+
         act = action.upper()
         if act == "SUSPENDRE":
             user.statut_compte = CompteUtilisateur.Statut.SUSPENDU
             JetonRafraichissement.objects.filter(utilisateur=user).update(est_revoque=True)
+            _revoke_all_user_tokens_in_redis(user.id_utilisateur)
         elif act == "REACTIVER":
             user.statut_compte = CompteUtilisateur.Statut.ACTIF
         else:
@@ -457,11 +715,11 @@ class AuthService:
                 "id_evenement_source": f"statut:{user.id_utilisateur}:{int(timezone.now().timestamp())}",
                 "code_evenement": "STATUT_COMPTE",
                 "id_utilisateur_ref": str(user.id_utilisateur),
-                "canal": "SMS",
+                "canal": "IN_APP",
                 "contact_destinataire": user.telephone,
                 "langue": user.langue_preferee,
                 "variables": {"statut": user.statut_compte},
             },
         )
-        _log_audit(user, f"STATUS_{act}", ip)
+        _log_audit(user, f"ACCOUNT_{act}", ip)
         return user

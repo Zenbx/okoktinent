@@ -7,17 +7,14 @@ from rest_framework.permissions import BasePermission
 
 
 class HasRole(BasePermission):
-    """Require authenticated user whose JWT role matches one of allowed_roles."""
-
-    def __init__(self, *allowed_roles: str) -> None:
-        self.allowed_roles = {r.upper() for r in allowed_roles}
+    """Require authenticated user whose JWT role matches view.allowed_roles."""
 
     def has_permission(self, request, view) -> bool:
         user = getattr(request, "user", None)
         if not user or not getattr(user, "is_authenticated", False):
             return False
-        role = getattr(user, "role", "").upper()
-        return role in self.allowed_roles
+        allowed = {r.upper() for r in getattr(view, "allowed_roles", ())}
+        return getattr(user, "role", "").upper() in allowed
 
 
 def require_roles(*roles: str) -> type[BasePermission]:
@@ -35,7 +32,7 @@ def require_roles(*roles: str) -> type[BasePermission]:
 
 
 class IsInternalService(BasePermission):
-    """Authenticate /internal/* requests via signed X-Internal-Service-Token."""
+    """Authenticate /internal/* requests via X-Internal-Service-Token."""
 
     def has_permission(self, request, view) -> bool:
         expected = os.environ.get("INTERNAL_SERVICE_TOKEN", "")

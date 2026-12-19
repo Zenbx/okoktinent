@@ -1,11 +1,13 @@
-"""Notification delivery, bilingual rendering, deduplication (C-03), and SMS retry."""
+"""Notification delivery, bilingual rendering, deduplication (C-03), Redis Stream consumer, and SMS retry."""
 from __future__ import annotations
 
+import json
 import logging
 import os
 from datetime import timedelta
 from typing import Any
 
+from django.conf import settings
 from django.db import IntegrityError, transaction
 from django.utils import timezone
 
@@ -16,9 +18,36 @@ logger = logging.getLogger("okok.notification")
 DEFAULT_TEMPLATES = {
     ("OTP_INSCRIPTION", "fr", "SMS"): ("Code OTP", "OkokTinent : votre code OTP est {code}. Valable 10 min."),
     ("OTP_INSCRIPTION", "en", "SMS"): ("OTP Code", "OkokTinent: your OTP code is {code}. Valid 10 min."),
+    ("OTP_CHANGEMENT_NUMERO", "fr", "SMS"): ("Changement numéro", "OkokTinent : code OTP {code} pour valider votre nouveau numéro."),
+    ("OTP_CHANGEMENT_NUMERO", "en", "SMS"): ("Phone Change OTP", "OkokTinent: OTP code {code} to confirm your new phone number."),
+    ("COMPTE_ACTIVE", "fr", "IN_APP"): ("Compte activé", "Bienvenue {nom} ! Votre compte OkokTinent est maintenant actif."),
+    ("COMPTE_ACTIVE", "en", "IN_APP"): ("Account Activated", "Welcome {nom}! Your OkokTinent account is now active."),
+    ("IDENTIFIANTS_STAFF", "fr", "SMS"): ("Identifiants OkokTinent", "Bonjour {nom} ({role}), mot de passe provisoire : {password} (valable 72h)."),
+    ("IDENTIFIANTS_STAFF", "en", "SMS"): ("Staff Credentials", "Hello {nom} ({role}), temporary password: {password} (valid 72h)."),
+    ("STATUT_COMPTE", "fr", "IN_APP"): ("Statut du compte", "Le statut de votre compte est désormais : {statut}."),
+    ("STATUT_COMPTE", "en", "IN_APP"): ("Account Status", "Your account status is now: {statut}."),
+    ("COMMANDE_CREEE", "fr", "SMS"): ("Commande enregistrée", "OkokTinent : commande {reference} enregistrée ({montant} FCFA). Finalisez le paiement sous 15 min."),
+    ("COMMANDE_CREEE", "en", "SMS"): ("Order Created", "OkokTinent: order {reference} created ({montant} FCFA). Complete payment within 15 min."),
     ("COMMANDE_CONFIRMEE", "fr", "SMS"): ("Commande confirmée", "OkokTinent : commande {reference} confirmée. PIN remise : {pin}."),
-    ("COMMANDE_CONFIRMEE", "en", "SMS"): ("Order confirmed", "OkokTinent: order {reference} confirmed. Handoff PIN: {pin}."),
+    ("COMMANDE_CONFIRMEE", "en", "SMS"): ("Order Confirmed", "OkokTinent: order {reference} confirmed. Handoff PIN: {pin}."),
     ("ALERTE_STOCK_BAS", "fr", "IN_APP"): ("Stock bas", "Stock critique pour le produit {produit} ({stock} restants)."),
+    ("ALERTE_STOCK_BAS", "en", "IN_APP"): ("Low Stock", "Critical low stock for {produit} ({stock} left)."),
+    ("PAIEMENT_RECU", "fr", "IN_APP"): ("Paiement reçu", "Paiement {ref_tx} de {montant} FCFA confirmé."),
+    ("PAIEMENT_RECU", "en", "IN_APP"): ("Payment Received", "Payment {ref_tx} of {montant} FCFA confirmed."),
+    ("PAIEMENT_ECHOUE", "fr", "IN_APP"): ("Échec paiement", "Le paiement {ref_tx} a échoué : {motif}."),
+    ("PAIEMENT_ECHOUE", "en", "IN_APP"): ("Payment Failed", "Payment {ref_tx} failed: {motif}."),
+    ("REMBOURSEMENT_EFFECTUE", "fr", "IN_APP"): ("Remboursement effectué", "Remboursement de {montant} FCFA traité pour {ref_tx}."),
+    ("REMBOURSEMENT_EFFECTUE", "en", "IN_APP"): ("Refund Completed", "Refund of {montant} FCFA processed for {ref_tx}."),
+    ("REMBOURSEMENT_MANUEL", "fr", "IN_APP"): ("Remboursement manuel requis", "Traitement manuel requis pour {ref_tx} ({montant} FCFA)."),
+    ("REMBOURSEMENT_MANUEL", "en", "IN_APP"): ("Manual Refund Required", "Manual refund required for {ref_tx} ({montant} FCFA)."),
+    ("COURSE_ASSIGNEE", "fr", "SMS"): ("Livreur assigné", "OkokTinent : {livreur} a pris en charge votre commande {reference}."),
+    ("COURSE_ASSIGNEE", "en", "SMS"): ("Driver Assigned", "OkokTinent: {livreur} accepted delivery for order {reference}."),
+    ("LIVRAISON_TERMINEE", "fr", "SMS"): ("Commande livrée", "OkokTinent : votre commande {reference} a été livrée. Bon appétit !"),
+    ("LIVRAISON_TERMINEE", "en", "SMS"): ("Order Delivered", "OkokTinent: your order {reference} has been delivered. Enjoy!"),
+    ("INCIDENT_LIVRAISON", "fr", "IN_APP"): ("Incident livraison", "Incident signalé sur {reference} : {motif}."),
+    ("INCIDENT_LIVRAISON", "en", "IN_APP"): ("Delivery Incident", "Incident reported on {reference}: {motif}."),
+    ("LIVRAISON_ANNULEE", "fr", "SMS"): ("Livraison annulée", "OkokTinent : livraison de {reference} annulée ({motif})."),
+    ("LIVRAISON_ANNULEE", "en", "SMS"): ("Delivery Cancelled", "OkokTinent: delivery for {reference} cancelled ({motif})."),
 }
 
 
@@ -34,13 +63,16 @@ class SmsGatewayAdapter:
         return False, "503", f"Provider {provider} non configuré hors sandbox."
 
 
-def get_or_seed_template(code_evenement: str, langue: str, canal: str) -> ModeleNotification:
-    tpl = ModeleNotification.objects.filter(code_evenement=code_evenement, langue=langue, canal=canal, actif=True).first()
+def get_or_seed_template(code_evenement: str, langue: str, canal: str) -> tuple[ModeleNotification | None, str]:
+    """Return active template if present/created, or None + rendered fallback if disabled in DB."""
+    tpl = ModeleNotification.objects.filter(code_evenement=code_evenement, langue=langue, canal=canal).first()
     if tpl:
-        return tpl
+        if not tpl.actif:
+            return None, ""
+        return tpl, tpl.corps_template
     sujet, corps = DEFAULT_TEMPLATES.get(
         (code_evenement, langue, canal),
-        ("OkokTinent", "Notification OkokTinent : {code_evenement}"),
+        DEFAULT_TEMPLATES.get((code_evenement, "fr", canal), ("OkokTinent", "Notification OkokTinent : {code_evenement}")),
     )
     tpl, _ = ModeleNotification.objects.get_or_create(
         code_evenement=code_evenement,
@@ -48,7 +80,7 @@ def get_or_seed_template(code_evenement: str, langue: str, canal: str) -> Modele
         canal=canal,
         defaults={"sujet": sujet, "corps_template": corps, "actif": True},
     )
-    return tpl
+    return tpl, tpl.corps_template
 
 
 def _render_safe(template_body: str, variables: dict[str, Any], code_evenement: str) -> str:
@@ -59,6 +91,18 @@ def _render_safe(template_body: str, variables: dict[str, Any], code_evenement: 
         return template_body
 
 
+def _decode_variables(raw_vars: Any) -> dict[str, Any]:
+    if isinstance(raw_vars, dict):
+        return raw_vars
+    if isinstance(raw_vars, str) and raw_vars.strip():
+        try:
+            parsed = json.loads(raw_vars)
+            return parsed if isinstance(parsed, dict) else {}
+        except json.JSONDecodeError:
+            return {}
+    return {}
+
+
 def process_domain_event(event: dict[str, Any]) -> Notification | None:
     """Consume a business event idempotently using C-03 composite deduplication."""
     id_evt = str(event["id_evenement_source"])
@@ -67,10 +111,13 @@ def process_domain_event(event: dict[str, Any]) -> Notification | None:
     contact = str(event["contact_destinataire"])
     langue = str(event.get("langue", "fr")).lower()[:2]
     id_user = event.get("id_utilisateur_ref") or None
-    variables = event.get("variables") or {}
+    variables = _decode_variables(event.get("variables"))
 
-    tpl = get_or_seed_template(code_evt, langue, canal)
-    rendered = _render_safe(tpl.corps_template, variables, code_evt)
+    tpl, corps = get_or_seed_template(code_evt, langue, canal)
+    if tpl is None:
+        logger.info("Notification skipped because template %s (%s/%s) is disabled.", code_evt, langue, canal)
+        return None
+    rendered = _render_safe(corps, variables, code_evt)
 
     try:
         with transaction.atomic():
@@ -85,7 +132,6 @@ def process_domain_event(event: dict[str, Any]) -> Notification | None:
                 statut_envoi=Notification.StatutEnvoi.EN_ATTENTE,
             )
     except IntegrityError:
-        # C-03 : déjà traitée pour (id_evenement_source, canal, contact_destinataire)
         return None
 
     if canal == "IN_APP":
@@ -111,3 +157,46 @@ def process_domain_event(event: dict[str, Any]) -> Notification | None:
             prochaine_tentative=timezone.now() + timedelta(seconds=backoff_sec),
         )
     return notif
+
+
+def consume_events_stream(
+    *,
+    stream_name: str = "events:notification",
+    group_name: str = "notif_group",
+    consumer_name: str = "notif_consumer_1",
+    batch_size: int = 50,
+    block_ms: int = 0,
+    dispatch_celery: bool = False,
+) -> int:
+    """Read domain events from Redis Stream via consumer group and process or dispatch to Celery."""
+    client = getattr(settings, "OKOK_REDIS_BROKER", None)
+    if client is None:
+        return 0
+    try:
+        client.xgroup_create(stream_name, group_name, id="0", mkstream=True)
+    except Exception as exc:
+        if "BUSYGROUP" not in str(exc):
+            logger.warning("Stream group init failed: %s", exc)
+            return 0
+
+    records = client.xreadgroup(group_name, consumer_name, {stream_name: ">"}, count=batch_size, block=block_ms or None)
+    if not records:
+        return 0
+
+    processed = 0
+    from .tasks import handle_domain_event_task
+
+    for _stream, entries in records:
+        for msg_id, fields in entries:
+            try:
+                if dispatch_celery:
+                    handle_domain_event_task.delay(fields)
+                else:
+                    notif = process_domain_event(fields)
+                    if notif and notif.statut_envoi == Notification.StatutEnvoi.ECHEC_REPRISE:
+                        handle_domain_event_task.delay(fields)
+                client.xack(stream_name, group_name, msg_id)
+                processed += 1
+            except Exception as exc:
+                logger.error("Failed handling stream msg=%s err=%s", msg_id, exc)
+    return processed
