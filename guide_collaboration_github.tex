@@ -1,0 +1,490 @@
+\documentclass[10pt,a4paper]{report}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[french]{babel}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage[top=1.9cm, bottom=1.9cm, left=1.6cm, right=1.6cm]{geometry}
+\usepackage{graphicx}
+\usepackage{xcolor}
+\usepackage{colortbl}
+\usepackage{array}
+\usepackage{tabularx}
+\usepackage{longtable}
+\usepackage{booktabs}
+\usepackage{titlesec}
+\usepackage{fancyhdr}
+\usepackage{float}
+\usepackage{caption}
+\usepackage{tcolorbox}
+\usepackage{enumitem}
+\usepackage{listings}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta, positioning, shapes.geometric}
+\usepackage{hyperref}
+
+\definecolor{TealTitle}{HTML}{14495C}
+\definecolor{OkokGreen}{HTML}{1B5E20}
+\definecolor{TableHeader}{HTML}{E6E8EA}
+\definecolor{NoteBg}{HTML}{F4F7F8}
+\definecolor{NoteBorder}{HTML}{14495C}
+\definecolor{WarnBg}{HTML}{FFF8F1}
+\definecolor{WarnBorder}{HTML}{C85A17}
+\definecolor{CodeBg}{HTML}{F7F9FA}
+\definecolor{BranchMaster}{HTML}{14495C}
+\definecolor{BranchDevelop}{HTML}{1B5E20}
+\definecolor{BranchFeat}{HTML}{2E6B9E}
+\definecolor{BranchHotfix}{HTML}{C85A17}
+
+\hypersetup{
+    colorlinks=true,
+    linkcolor=TealTitle,
+    urlcolor=OkokGreen,
+    pdftitle={Guide de Collaboration Git et GitHub - Projet OkokTinent},
+    pdfauthor={Projet OkokTinent - ENSPY 5GI}
+}
+
+\titleformat{\chapter}[display]
+  {\normalfont\sffamily\bfseries\color{black}\raggedright}
+  {\fontsize{16}{20}\selectfont Chapitre \thechapter}
+  {5pt}
+  {\fontsize{19}{23}\selectfont\MakeUppercase}
+\titlespacing*{\chapter}{0pt}{-10pt}{14pt}
+
+\titleformat{\section}
+  {\normalfont\sffamily\large\bfseries\color{TealTitle}}
+  {\thesection.}{0.5em}{}
+\titleformat{\subsection}
+  {\normalfont\sffamily\normalsize\bfseries\color{OkokGreen}}
+  {\thesubsection.}{0.4em}{}
+\titleformat{\subsubsection}
+  {\normalfont\sffamily\small\bfseries\color{TealTitle}}
+  {}{0pt}{}
+\titlespacing*{\subsubsection}{0pt}{8pt}{3pt}
+
+\captionsetup{
+    font=footnotesize,
+    labelfont={sc,bf},
+    justification=centering,
+    labelsep=endash
+}
+
+\pagestyle{fancy}
+\fancyhf{}
+\renewcommand{\chaptermark}[1]{\markboth{Ch. \thechapter\ --- #1}{}}
+\fancyhead[L]{\small\sffamily\color{gray} OkokTinent $\cdot$ Organisation Git \& GitHub}
+\fancyhead[R]{\small\sffamily\color{gray} \nouppercase{\leftmark}}
+\fancyfoot[C]{\small\thepage}
+\setlength{\headheight}{14pt}
+\renewcommand{\headrulewidth}{0.4pt}
+\renewcommand{\footrulewidth}{0pt}
+
+\fancypagestyle{plain}{
+    \fancyhf{}
+    \fancyfoot[C]{\small\thepage}
+    \renewcommand{\headrulewidth}{0pt}
+}
+
+\renewcommand{\arraystretch}{1.25}
+\setlength{\parskip}{0.35em}
+\setlength{\parindent}{0pt}
+
+\newtcolorbox{notebox}[1]{
+    colback=NoteBg,
+    colframe=NoteBorder,
+    boxrule=0.8pt,
+    arc=2pt,
+    left=8pt,right=8pt,top=5pt,bottom=5pt,
+    fonttitle=\sffamily\bfseries\small,
+    title=#1
+}
+
+\newtcolorbox{warnbox}[1]{
+    colback=WarnBg,
+    colframe=WarnBorder,
+    boxrule=0.8pt,
+    arc=2pt,
+    left=8pt,right=8pt,top=5pt,bottom=5pt,
+    fonttitle=\sffamily\bfseries\small,
+    title=#1
+}
+
+\lstset{
+    basicstyle=\ttfamily\footnotesize,
+    backgroundcolor=\color{CodeBg},
+    frame=single,
+    rulecolor=\color{TableHeader},
+    breaklines=true,
+    keepspaces=true,
+    showstringspaces=false,
+    xleftmargin=4pt,
+    xrightmargin=4pt,
+    aboveskip=5pt,
+    belowskip=5pt,
+    literate={é}{{\'e}}1 {è}{{\`e}}1 {ê}{{\^e}}1 {à}{{\`a}}1 {ç}{{\c{c}}}1 {ù}{{\`u}}1 {î}{{\^i}}1 {ô}{{\^o}}1 {É}{{\'E}}1 {À}{{\`A}}1
+}
+
+\begin{document}
+
+% ==============================================================================
+% PAGE DE GARDE
+% ==============================================================================
+\begin{titlepage}
+    \centering
+    \vspace*{1.1cm}
+    {\fontsize{21}{25}\selectfont\sffamily\bfseries\color{TealTitle} GUIDE DE COLLABORATION GIT ET WORKFLOW MULTI-D\'EVELOPPEURS GITHUB\par}
+    \vspace{0.5cm}
+    {\color{black}\rule{\textwidth}{1.4pt}}
+    \vspace{0.65cm}
+
+    {\large\sffamily\bfseries\color{OkokGreen} Projet OkokTinent : Boutique en ligne de l'okok\par}
+    \vspace{0.25cm}
+    {\normalsize\sffamily ENSPY $\cdot$ 5GI $\cdot$ Commerce \'electronique\par}
+
+    \vspace{1.2cm}
+
+    \begin{flushleft}
+    {\sffamily\bfseries\large\color{TealTitle} Fiche documentaire}
+    \vspace{0.25cm}
+
+    \begin{tabularx}{\textwidth}{|l|X|}
+    \hline
+    \rowcolor{TableHeader} \textbf{\'El\'ement} & \textbf{Description} \\
+    \hline
+    Type de document & Manuel op\'erationnel Git/GitHub pour \'equipes distribu\'ees (Backend, Frontend Angular, Infra, IA, Recette EC2) \\
+    \hline
+    D\'ep\^ot cible & \url{https://github.com/mayega-git/okoktinant-dev.git} \\
+    \hline
+    Mod\`ele retenu & \textbf{GitFlow l\'eger} (\texttt{master} + \texttt{develop} + branches initiales par squad \texttt{feature/*}) \\
+    \hline
+    Version et date & \texttt{v1.0} $\cdot$ 19 d\'ecembre 2026 (align\'e sur le socle backend \texttt{v0.1.0-backend}) \\
+    \hline
+    R\'ef\'erences li\'ees & \texttt{CONTRIBUTING\_GIT.md} $\cdot$ \texttt{dossier\_architecture\_infra.pdf} (\texttt{v4.1}) $\cdot$ \texttt{cahier\_developpement.md} \\
+    \hline
+    Outillage inclus & \texttt{.gitignore} $\cdot$ \texttt{.gitmessage} $\cdot$ \texttt{.githooks/pre-commit} $\cdot$ \texttt{.github/CODEOWNERS} $\cdot$ \texttt{backend-ci.yml} \\
+    \hline
+    \end{tabularx}
+    \end{flushleft}
+
+    \vspace{0.85cm}
+    \begin{notebox}{Principes directeurs de l'organisation GitHub}
+    \begin{itemize}[leftmargin=1.4em, itemsep=2.5pt]
+        \item \textbf{S\'eparation int\'egration / validation (\texttt{develop} vs \texttt{master}) :} toutes les \'equipes convergent quotidiennement sur \texttt{develop} via Pull Request ; \texttt{master} reste strictement r\'eserv\'ee aux jalons stables pr\^ets pour la recette et le d\'eploiement EC2.
+        \item \textbf{Isolation par squad microservice :} chaque p\^ole dispose d'une branche initiale (\texttt{feature/auth}, \texttt{feature/boutique}, \texttt{feature/paiement}, \texttt{feature/livraison}, \texttt{feature/notification}, \texttt{feature/frontend}, \texttt{feature/infra}) et d'une attribution automatique de reviewers via \texttt{CODEOWNERS}.
+        \item \textbf{Qualit\'e et s\'ecurit\'e automatis\'ees :} aucun secret (\texttt{.env}, \texttt{*.pem}) ne peut \^etre commit\'e gr\^ace au hook \texttt{pre-commit} ; chaque push ou PR ex\'ecute la matrice CI Django et le contr\^ole Docker/PlantUML.
+        \item \textbf{Tra\c{c}abilit\'e stricte :} historique propre fond\'e sur \textit{Conventional Commits}, merges revus sur PR, et jalons tagu\'es en SemVer (\texttt{v0.1.0-backend}, \texttt{v0.2.0}, \texttt{v1.0.0}).
+    \end{itemize}
+    \end{notebox}
+
+    \vfill
+    {\small\color{gray} Document de gouvernance logicielle --- \texttt{guide\_collaboration\_github.pdf}}
+\end{titlepage}
+
+\tableofcontents
+\clearpage
+
+% ==============================================================================
+% CHAPITRE 1
+% ==============================================================================
+\chapter{Architecture Git et Mod\`ele GitFlow L\'eger}
+
+\section{Justification du mod\`ele retenu}
+Le projet \textbf{OkokTinent} mobilise simultan\'ement plusieurs d\'eveloppeurs r\'epartis sur cinq microservices Django/DRF (\texttt{auth}, \texttt{boutique}, \texttt{paiement}, \texttt{livraison}, \texttt{notification}), un noyau partag\'e (\texttt{okok\_common}), une couche infrastructure (Docker Compose, Nginx, PostgreSQL, Redis), le futur frontend Angular et une cellule externe charg\'ee des tests et du d\'eploiement sur instance EC2.
+
+Un mod\`ele \textbf{GitFlow l\'eger} a \'et\'e retenu car il offre le meilleur compromis entre simplicit\'e op\'erationnelle et s\'ecurit\'e d'int\'egration :
+\begin{itemize}[leftmargin=1.4em]
+    \item \textbf{Une branche \texttt{develop} d'int\'egration continue} permet aux squads de fusionner leurs \'evolutions au fil de l'eau sans bloquer ni d\'estabiliser les livrables de recette.
+    \item \textbf{Une branche \texttt{master} strictement stable} garantit \`a la personne charg\'ee du d\'eploiement EC2 un \'etat v\'erifi\'e, tagu\'e et directement ex\'ecutable.
+    \item \textbf{Des branches initiales par squad} donnent \`a chaque sous-\'equipe un point d'entr\'ee imm\'ediat d\`es le premier \texttt{git clone}, tout en autorisant la cr\'eation de sous-branches fines par ticket (\texttt{feature/<squad>-<ticket>}).
+\end{itemize}
+
+\section{Sch\'ema global du cycle des branches}
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[
+    node distance=0.8cm and 1.2cm,
+    commit/.style={circle, draw=black, fill=white, minimum size=6mm, inner sep=0pt, font=\scriptsize\sffamily\bfseries},
+    lbl/.style={font=\footnotesize\sffamily\bfseries},
+    arrow/.style={-{Stealth[length=2.2mm]}, thick}
+]
+% Lignes guides
+\draw[BranchMaster, very thick] (0,3.6) -- (14.2,3.6);
+\draw[BranchDevelop, very thick] (0,2.4) -- (14.2,2.4);
+\draw[BranchFeat, dashed, thick] (2.4,1.2) -- (8.8,1.2);
+\draw[BranchFeat, dashed, thick] (3.4,0.2) -- (10.6,0.2);
+\draw[BranchHotfix, dashed, thick] (11.2,4.5) -- (13.4,4.5);
+
+% Etiquettes branches
+\node[lbl, text=BranchMaster, anchor=east] at (-0.15,3.6) {\texttt{master}};
+\node[lbl, text=BranchDevelop, anchor=east] at (-0.15,2.4) {\texttt{develop}};
+\node[lbl, text=BranchFeat, anchor=east] at (2.25,1.2) {\texttt{feature/auth}};
+\node[lbl, text=BranchFeat, anchor=east] at (3.25,0.2) {\texttt{feature/frontend}};
+\node[lbl, text=BranchHotfix, anchor=east] at (11.05,4.5) {\texttt{hotfix/*}};
+
+% Commits master
+\node[commit, draw=BranchMaster, fill=NoteBg] (m0) at (0.8,3.6) {m0};
+\node[above=2pt of m0, font=\scriptsize\ttfamily, text=BranchMaster] {v0.1.0-backend};
+\node[commit, draw=BranchMaster, fill=NoteBg] (m1) at (11.2,3.6) {m1};
+\node[above=2pt of m1, font=\scriptsize\ttfamily, text=BranchMaster] {v0.2.0};
+\node[commit, draw=BranchMaster, fill=NoteBg] (m2) at (13.4,3.6) {m2};
+\node[above=2pt of m2, font=\scriptsize\ttfamily, text=BranchMaster] {v0.2.1};
+
+% Commits develop
+\node[commit, draw=BranchDevelop, fill=NoteBg] (d0) at (1.5,2.4) {d0};
+\node[commit, draw=BranchDevelop, fill=NoteBg] (d1) at (8.8,2.4) {d1};
+\node[commit, draw=BranchDevelop, fill=NoteBg] (d2) at (10.6,2.4) {d2};
+\node[commit, draw=BranchDevelop, fill=NoteBg] (d3) at (13.9,2.4) {d3};
+
+% Commits feature/auth
+\node[commit, draw=BranchFeat] (f1) at (3.2,1.2) {f1};
+\node[commit, draw=BranchFeat] (f2) at (6.0,1.2) {f2};
+
+% Commits feature/frontend
+\node[commit, draw=BranchFeat] (g1) at (4.5,0.2) {g1};
+\node[commit, draw=BranchFeat] (g2) at (7.8,0.2) {g2};
+
+% Hotfix
+\node[commit, draw=BranchHotfix] (h1) at (12.3,4.5) {h1};
+
+% Fleches flux
+\draw[arrow, BranchMaster] (m0) -- (d0);
+\draw[arrow, BranchFeat] (d0) |- (f1);
+\draw[arrow, BranchFeat] (d0) |- (g1);
+\draw[arrow, BranchFeat] (f2) -- node[right, font=\scriptsize\sffamily] {PR} (d1);
+\draw[arrow, BranchFeat] (g2) -- node[right, font=\scriptsize\sffamily] {PR} (d2);
+\draw[arrow, BranchMaster] (d2) -- node[left, font=\scriptsize\sffamily] {PR release} (m1);
+\draw[arrow, BranchHotfix] (m1) |- (h1);
+\draw[arrow, BranchHotfix] (h1) -- (m2);
+\draw[arrow, BranchHotfix] (h1) -- (d3);
+\end{tikzpicture}
+\caption{Cycle GitFlow l\'eger entre \texttt{master}, \texttt{develop}, les branches squads \texttt{feature/*} et les correctifs \texttt{hotfix/*}.}
+\end{figure}
+
+\section{R\^oles des deux branches permanentes}
+
+\begin{longtable}{|p{2.4cm}|p{4.8cm}|p{4.8cm}|p{4.0cm}|}
+\hline
+\rowcolor{TableHeader} \textbf{Branche} & \textbf{R\^ole exact} & \textbf{Sources autoris\'ees (PR)} & \textbf{R\`egle de protection} \\
+\hline
+\texttt{master} & R\'ef\'erence stable et d\'eployable en recette EC2 / production. Porte les tags SemVer (\texttt{vX.Y.Z}). & \texttt{develop}, \texttt{release/v*}, \texttt{hotfix/*} uniquement. & Push direct interdit, PR + 1 approbation + CI verte obligatoires. \\
+\hline
+\texttt{develop} & Int\'egration continue de l'ensemble des squads Backend, Frontend et Infra. & \texttt{feature/*}, \texttt{fix/*}, \texttt{docs/*}, \texttt{hotfix/*}. & Push direct interdit, PR + 1 approbation + \textit{Code Owners} + CI verte. \\
+\hline
+\end{longtable}
+
+% ==============================================================================
+% CHAPITRE 2
+% ==============================================================================
+\chapter{R\'epartition par Squads, Branches et CODEOWNERS}
+
+\section{Inventaire des branches initiales et p\'erim\`etres}
+Lors de l'initialisation du d\'ep\^ot sur GitHub, \textbf{9 branches} sont pr\'epar\'ees afin que chaque p\^ole dispose imm\'ediatement de son espace de travail sans friction :
+
+{\footnotesize
+\begin{longtable}{|>{\raggedright\arraybackslash}p{3.4cm}|>{\raggedright\arraybackslash}p{5.0cm}|>{\raggedright\arraybackslash}p{3.2cm}|>{\raggedright\arraybackslash}p{4.4cm}|}
+\hline
+\rowcolor{TableHeader} \textbf{Branche initiale} & \textbf{Dossiers concern\'es} & \textbf{Sous-branches ticket} & \textbf{Responsabilit\'es principales} \\
+\hline
+\texttt{master} & Racine compl\`ete & \texttt{hotfix/*}, \texttt{release/*} & Jalon stable, d\'eploiement EC2, tags SemVer \\
+\hline
+\texttt{develop} & Racine compl\`ete & --- & Base d'int\'egration de toutes les PR \\
+\hline
+\texttt{feature/auth} & \texttt{okoktinent/services/auth/} & \texttt{feature/auth-*}, \texttt{fix/auth-*} & Inscription, OTP, JWT RS256, Redis, profils RBAC \\
+\hline
+\texttt{feature/boutique} & \texttt{okoktinent/services/boutique/} & \texttt{feature/boutique-*}, \texttt{fix/boutique-*} & Menus, produits, promos, horaires, panier, commandes, avis \\
+\hline
+\texttt{feature/paiement} & \texttt{okoktinent/services/paiement/} & \texttt{feature/paiement-*}, \texttt{fix/paiement-*} & MoMo, Orange Money, esp\`eces, webhooks, remboursements \\
+\hline
+\texttt{feature/livraison} & \texttt{okoktinent/services/livraison/} & \texttt{feature/livraison-*}, \texttt{fix/livraison-*} & Cr\'eneaux, zones, tourn\'ees, GPS, QR, incidents \\
+\hline
+\texttt{feature/notification} & \texttt{okoktinent/services/notification/} & \texttt{feature/notif-*}, \texttt{fix/notif-*} & Celery worker, push/SMS/email, templates, DLQ \\
+\hline
+\texttt{feature/infra} & \texttt{okoktinent/shared/}, \texttt{okoktinent/infra/}, \texttt{docker-compose.yml} & \texttt{feature/infra-*}, \texttt{fix/shared-*} & \texttt{okok\_common}, Nginx, Postgres schemas, Redis \\
+\hline
+\texttt{feature/frontend} & Futur r\'epertoire \texttt{frontend/} & \texttt{feature/frontend-*}, \texttt{fix/frontend-*} & Application Angular, garde JWT, UI client/admin \\
+\hline
+\end{longtable}
+}
+
+\section{Attribution automatique des reviewers (\texttt{.github/CODEOWNERS})}
+Le fichier \texttt{.github/CODEOWNERS} associe automatiquement les responsables de revue sur toute Pull Request selon les chemins modifi\'es :
+\begin{itemize}[leftmargin=1.4em]
+    \item Chaque r\'epertoire \texttt{/okoktinent/services/<service>/} est assign\'e aux membres de la squad correspondante.
+    \item Les r\'epertoires transverses (\texttt{/okoktinent/shared/}, \texttt{/okoktinent/infra/}, \texttt{/okoktinent/docker-compose.yml}, \texttt{/.github/}) requi\`erent syst\'ematiquement la validation du mainteneur principal car ils impactent les 5 microservices.
+    \item La documentation (\texttt{dossier\_architecture\_infra.tex}, \texttt{cahier\_developpement.md}, \texttt{plantuml/}, \texttt{diagrams/}) est prot\'eg\'ee pour garder la synchronisation entre le code et les diagrammes.
+\end{itemize}
+
+\begin{warnbox}{R\`egles strictes d'isolation entre squads}
+\begin{enumerate}[leftmargin=1.4em, itemsep=2pt]
+    \item \textbf{Z\'ero acc\`es SQL inter-sch\'emas :} une squad travaillant sur \texttt{boutique} ne doit jamais interroger directement \texttt{auth\_schema} ou \texttt{paiement\_schema}. Les \'echanges passent exclusivement par les routes internes Nginx ou les \'ev\'enements Redis/Celery.
+    \item \textbf{Modification de \texttt{okok\_common} :} toute \'evolution d'un contrat partag\'e (JWT, RFC 7807, middleware, permissions) fait l'objet d'une PR d\'edi\'ee relue avant d'\^etre propag\'ee dans \texttt{develop}.
+    \item \textbf{Parit\'e PlantUML :} si un endpoint ou un mod\`ele change, mettre \`a jour le fichier \texttt{.puml} correspondant dans \texttt{plantuml/} et son rendu \texttt{.png} dans \texttt{diagrams/}. La CI bloque tout \'ecart de comptage entre les deux dossiers.
+\end{enumerate}
+\end{warnbox}
+
+% ==============================================================================
+% CHAPITRE 3
+% ==============================================================================
+\chapter{Mise en Route du Poste D\'eveloppeur et Conventions}
+
+\section{Initialisation locale apr\`es \texttt{git clone}}
+Chaque nouveau d\'eveloppeur ex\'ecute ces commandes une seule fois apr\`es le clonage du d\'ep\^ot :
+
+\begin{lstlisting}[language=bash]
+git clone https://github.com/mayega-git/okoktinant-dev.git
+cd okoktinant-dev
+
+# Activer le modele de commit et les hooks securite du depot
+git config commit.template .gitmessage
+git config core.hooksPath .githooks
+
+# Verifier son identite Git locale
+git config user.name "Prenom Nom"
+git config user.email "prenom.nom@domaine.com"
+
+# Se placer sur la branche d'integration ou sur sa branche squad
+git checkout develop
+\end{lstlisting}
+
+\section{Convention de commits (\textit{Conventional Commits})}
+Tous les commits doivent respecter le format défini dans \texttt{.gitmessage} :
+\begin{lstlisting}
+<type>(<scope>): <resume court a l'imperatif, max 72 caracteres>
+\end{lstlisting}
+
+\begin{longtable}{|p{2.4cm}|p{5.5cm}|p{7.7cm}|}
+\hline
+\rowcolor{TableHeader} \textbf{Type} & \textbf{Usage} & \textbf{Exemple conforme} \\
+\hline
+\texttt{feat} & Nouvelle fonctionnalit\'e m\'etier ou endpoint & \texttt{feat(boutique): ajouter filtre promos actives} \\
+\hline
+\texttt{fix} & Correction d'un bug & \texttt{fix(paiement): verifier signature HMAC webhook} \\
+\hline
+\texttt{docs} & Documentation, LaTeX, Markdown, PlantUML & \texttt{docs(plantuml): actualiser sequence paiement MoMo} \\
+\hline
+\texttt{refactor} & Remaniement sans changement fonctionnel & \texttt{refactor(shared): factoriser validation curseur} \\
+\hline
+\texttt{test} & Ajout ou correction de tests unitaires & \texttt{test(livraison): tester transition statut GPS} \\
+\hline
+\texttt{chore} & Config Git, d\'ependances, scripts, Docker & \texttt{chore(infra): ajuster healthcheck nginx} \\
+\hline
+\texttt{ci} & Workflows GitHub Actions & \texttt{ci(git): ajouter matrice tests frontend} \\
+\hline
+\texttt{perf} & Optimisation requ\^etes SQL, Redis ou index & \texttt{perf(boutique): indexer catalogue par categorie} \\
+\hline
+\end{longtable}
+
+\textbf{Scopes officiels :} \texttt{auth}, \texttt{boutique}, \texttt{paiement}, \texttt{livraison}, \texttt{notification}, \texttt{shared}, \texttt{infra}, \texttt{frontend}, \texttt{ia}, \texttt{docs}, \texttt{plantuml}, \texttt{git}.
+
+\section{Protection locale par \texttt{.githooks/pre-commit}}
+\`A chaque \texttt{git commit}, le hook ex\'ecutable \texttt{.githooks/pre-commit} effectue trois contr\^oles automatiques avant d'accepter le commit :
+\begin{enumerate}[leftmargin=1.4em]
+    \item \textbf{Blocage des fichiers sensibles :} refuse tout fichier \texttt{.env}, \texttt{.env.*}, \texttt{*.pem}, \texttt{*.key}, \texttt{*.p12} ou contenu dans \texttt{secrets/} (seul \texttt{okoktinent/.env.example} est autoris\'e).
+    \item \textbf{Analyse du diff stag\'e :} rejette les ajouts contenant des motifs d'en-t\^ete PEM ou de jeton (\texttt{BEGIN ... KEY}, \texttt{AWS\_SECRET\_ACCESS\_KEY}, \texttt{ghp\_...}, \texttt{sk-...}).
+    \item \textbf{V\'erification syntaxique Python :} lance \texttt{python3 -m py\_compile} sur tous les fichiers \texttt{.py} ajout\'es ou modifi\'es.
+\end{enumerate}
+
+% ==============================================================================
+% CHAPITRE 4
+% ==============================================================================
+\chapter{Cycle Quotidien, Pull Requests et Int\'egration Continue}
+
+\section{Workflow d'un d\'eveloppeur pour un ticket}
+
+\begin{enumerate}[leftmargin=1.4em, itemsep=4pt]
+    \item \textbf{Partir d'une base \texttt{develop} \`a jour :}
+\begin{lstlisting}[language=bash]
+git checkout develop
+git pull origin develop
+git checkout -b feature/boutique-horaires-commande
+\end{lstlisting}
+    \item \textbf{Commiter par unit\'es atomiques :} s\'eparer les modifications logiques (ex. un commit pour le mod\`ele + migration, un commit pour l'endpoint + tests). Ne jamais m\'elanger plusieurs microservices dans un seul commit sauf n\'ecessit\'e document\'ee.
+    \item \textbf{Synchroniser avant de demander la revue :}
+\begin{lstlisting}[language=bash]
+git fetch origin
+git rebase origin/develop
+git push --force-with-lease origin feature/boutique-horaires-commande
+\end{lstlisting}
+    \item \textbf{Ouvrir la Pull Request vers \texttt{develop} :} cocher la cible \texttt{develop} dans le mod\`ele de PR\newline(\texttt{.github/pull\_request\_template.md}), indiquer \texttt{Closes \#<numero-issue>} et d\'ecrire la commande de test ex\'ecut\'ee (\texttt{make test-all} dans \texttt{okoktinent/}).
+\end{enumerate}
+
+\begin{warnbox}{Interdiction de \texttt{rebase} ou \texttt{push --force} sur les branches partag\'ees}
+On ne rebase \textbf{jamais} \texttt{master} ni \texttt{develop}. Le rebase est r\'eserv\'e \`a la mise \`a jour d'une branche personnelle \texttt{feature/*} ou \texttt{fix/*} avant son merge final, suivi syst\'ematiquement de \texttt{git push --force-with-lease} (jamais \texttt{git push --force} nu).
+\end{warnbox}
+
+\section{Gestion des conflits (cas des migrations Django)}
+Si deux d\'eveloppeurs d'une m\^eme squad g\'en\`erent chacun une migration (ex. deux fichiers \texttt{0002\_*.py}) sur le m\^eme microservice :
+\begin{lstlisting}[language=bash]
+git fetch origin
+git rebase origin/develop
+cd okoktinent
+PYTHONPATH=shared:services/boutique python3 services/boutique/manage.py makemigrations --merge
+\end{lstlisting}
+Tester ensuite avec \texttt{make test-all} avant de repousser la branche.
+
+\section{Pipeline GitHub Actions (\texttt{.github/workflows/backend-ci.yml})}
+\`A chaque push sur les branches actives ou ouverture de PR vers \texttt{develop}/\texttt{master}, GitHub Actions ex\'ecute deux jobs ind\'ependants :
+
+\begin{longtable}{|>{\raggedright\arraybackslash}p{4.6cm}|p{11.2cm}|}
+\hline
+\rowcolor{TableHeader} \textbf{Job CI} & \textbf{Contr\^oles ex\'ecut\'es} \\
+\hline
+\texttt{infra-and-security-guard} & \textbf{1.} V\'erifie via \texttt{git ls-files} qu'aucun \texttt{.env}, \texttt{.pem}, \texttt{.key} ou \texttt{.p12} n'est suivi (hors \texttt{.env.example}). \newline \textbf{2.} Copie \texttt{.env.example} en \texttt{.env} temporaire et valide \texttt{docker compose config --quiet}. \newline \textbf{3.} Contr\^ole l'\'egalit\'e stricte entre le nombre de sources \texttt{plantuml/*.puml} et d'images \texttt{diagrams/*.png}. \\
+\hline
+\texttt{backend-service-tests} & Matrice parall\`ele Python 3.12 sur les 5 services (\texttt{auth}, \texttt{boutique}, \texttt{paiement}, \texttt{livraison}, \texttt{notification}) : installation de \texttt{requirements.txt}, contr\^ole \texttt{py\_compile} sur \texttt{shared/} + service, puis ex\'ecution de \texttt{manage.py test --noinput} avec \texttt{USE\_SQLITE\_FOR\_TESTS=1}. \\
+\hline
+\end{longtable}
+
+% ==============================================================================
+% CHAPITRE 5
+% ==============================================================================
+\chapter{Protection GitHub, Jalonnement et Passation EC2}
+
+\section{Param\`etres de protection \`a activer sur GitHub}
+Dans l'interface GitHub du d\'ep\^ot (\textbf{Settings $\rightarrow$ Branches $\rightarrow$ Add branch protection rule}), appliquer deux r\`egles identiques pour \texttt{master} et \texttt{develop} :
+
+\begin{itemize}[leftmargin=1.4em]
+    \item \textbf{Require a pull request before merging :} activer avec au minimum \textbf{1 approbation}, cocher \textit{Dismiss stale pull request approvals when new commits are pushed} et \textit{Require review from Code Owners}.
+    \item \textbf{Require status checks to pass before merging :} cocher \textit{Require branches to be up to date before merging} et s\'electionner \texttt{infra-and-security-guard} ainsi que les 5 jobs \texttt{Django Tests (...)}.
+    \item \textbf{Force pushes \& Deletions :} d\'esactiver strictement sur \texttt{master} et \texttt{develop}.
+\end{itemize}
+
+\section{Passage de \texttt{develop} vers \texttt{master} et tags SemVer}
+Lorsqu'un lot fonctionnel complet est valid\'e sur \texttt{develop} et destin\'e \`a la personne charg\'ee des tests et du d\'eploiement EC2 :
+
+\begin{lstlisting}[language=bash]
+# 1. Creer une branche de stabilisation depuis develop
+git checkout develop
+git pull origin develop
+git checkout -b release/v0.2.0
+
+# 2. Verifier l'ensemble des tests et la pile Docker
+cd okoktinent && make test-all && docker compose config --quiet
+
+# 3. Ouvrir une PR release/v0.2.0 -> master, puis apres merge :
+git checkout master
+git pull origin master
+git tag -a v0.2.0 -m "Jalon v0.2.0 valide pour deploiement EC2"
+git push origin v0.2.0
+\end{lstlisting}
+
+\textbf{Convention de versionnement SemVer :}
+\begin{itemize}[leftmargin=1.4em]
+    \item \texttt{v0.1.0-backend} : socle infrastructure Docker/Nginx/PostgreSQL/Redis + 5 microservices Django impl\'ement\'es.
+    \item \texttt{v0.2.0} : int\'egration du frontend Angular et des premiers parcours bout-en-bout.
+    \item \texttt{v1.0.0} : premi\`ere version compl\`ete valid\'ee en recette sur instance EC2.
+\end{itemize}
+
+\section{Commandes initiales de publication du d\'ep\^ot}
+Pour publier l'ensemble des branches locales initialis\'ees (\texttt{master}, \texttt{develop}, les 7 branches \texttt{feature/*}) ainsi que le tag \texttt{v0.1.0-backend} vers le d\'ep\^ot distant :
+
+\begin{lstlisting}[language=bash]
+git push -u origin --all
+git push origin --tags
+\end{lstlisting}
+
+En cas d'authentification HTTPS demandant un jeton, utiliser votre identifiant GitHub et un \textit{Personal Access Token} (ou basculer le remote vers SSH via \texttt{git remote set-url origin git@github.com:mayega-git/okoktinant-dev.git}).
+
+\end{document}

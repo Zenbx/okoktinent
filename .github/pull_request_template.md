@@ -26,7 +26,11 @@ Closes #
 1. Commandes exécutées localement (ex. `make test-all` dans `okoktinent/`)
 2. Vérification de la conformité avec `dossier_architecture_infra.pdf` / `cahier_developpement.md`
 
-## Checklist avant merge sur `master`
+## Branche cible
+- [ ] `develop` (intégration des fonctionnalités / correctifs des squads)
+- [ ] `master` (uniquement depuis `release/*`, `hotfix/*` ou jalon validé)
+
+## Checklist avant merge
 - [ ] Titre de PR et commits conformes à Conventional Commits
 - [ ] Aucun secret, `.env`, clé `.pem` ou token hardcodé
 - [ ] Tests unitaires / d'intégration passent localement

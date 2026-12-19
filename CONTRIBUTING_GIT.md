@@ -1,57 +1,80 @@
 # Guide de collaboration Git & GitHub — Projet Okoktinent
 
-Ce guide définit l'organisation du travail multi-développeurs sur le dépôt `https://github.com/mayega-git/okoktinant-dev.git`, avec **`master`** comme branche principale protégée et déployable.
+Ce guide définit l'organisation du travail multi-développeurs sur le dépôt `https://github.com/mayega-git/okoktinant-dev.git`, selon un modèle **GitFlow léger** (`master` + `develop` + branches par squad).
 
 ---
 
-## 1. Modèle de travail retenu : GitHub Flow centré sur `master`
+## 1. Architecture des branches (GitFlow léger)
 
-- **`master` est l'unique branche permanente et protégée.** Elle doit rester verte (tests CI passants) et déployable à tout moment.
-- **Aucun push direct sur `master`** n'est autorisé pour le développement courant : tout changement passe par une branche dédiée et une **Pull Request (PR)** revue.
-- Toute branche de travail part de `master` à jour et y revient par PR une fois validée.
+Deux branches permanentes protégées + des branches de travail par squad :
+
+* **`master`** : branche de **référence stable / production** (jalons prêts pour déploiement EC2).
+  * Ne reçoit des merges **que** depuis `develop` (ou `release/*`) lors des jalons validés, ou depuis `hotfix/*` en cas d'urgence.
+* **`develop`** : branche d'**intégration continue** de toute l'équipe.
+  * C'est la branche cible de toutes les Pull Requests des squads (`feature/*`, `fix/*`, `docs/*`).
+* **Branches initiales par squad** (pré-créées depuis `develop`) :
+  * `feature/auth` — Microservice Authentification & Profils
+  * `feature/boutique` — Microservice Catalogue, Promotions, Horaires & Commandes
+  * `feature/paiement` — Microservice Paiement & Remboursements
+  * `feature/livraison` — Microservice Livraison, Créneaux & GPS
+  * `feature/notification` — Microservice Notifications Celery (Push/SMS/Email)
+  * `feature/frontend` — Application Frontend Angular (à développer)
+  * `feature/infra` — `okok_common`, Docker Compose, Nginx, PostgreSQL & Redis
+
+```text
+master   ──●─────────────────────────────●─── (v0.1.0-backend -> v0.2.0)
+            \                           /
+develop      ●───●───────●─────────●───●───── (intégration continue)
+                  \     /         /
+feature/auth       ●───●         /
+feature/boutique    \───●───────●
+feature/frontend     \───●───●──┘
+```
 
 ---
 
-## 2. Répartition par Squads & Convention de nommage des branches
+## 2. Répartition par Squads & Convention de nommage
 
-Chaque équipe travaille sur son périmètre isolé pour limiter les conflits :
+Chaque équipe travaille sur sa branche dédiée (ou des sous-branches par ticket issues de `develop`) :
 
-| Squad / Périmètre | Dossiers propriétaires | Préfixes de branches |
-|---|---|---|
-| **Auth** (JWT RS256, OTP, profils, RBAC) | `okoktinent/services/auth/` | `feature/auth-*`, `fix/auth-*` |
-| **Boutique** (Catalogue, promos, horaires, commandes) | `okoktinent/services/boutique/` | `feature/boutique-*`, `fix/boutique-*` |
-| **Paiement** (Mobile Money, Stripe, remboursements) | `okoktinent/services/paiement/` | `feature/paiement-*`, `fix/paiement-*` |
-| **Livraison** (Tournées, GPS temps réel, codes QR) | `okoktinent/services/livraison/` | `feature/livraison-*`, `fix/livraison-*` |
-| **Notification** (Celery, Push/SMS/Email, DLQ) | `okoktinent/services/notification/` | `feature/notif-*`, `fix/notif-*` |
-| **Noyau & Infra** (`okok_common`, Nginx, Postgres, Docker) | `okoktinent/shared/`, `okoktinent/infra/` | `feature/infra-*`, `fix/shared-*` |
-| **Frontend Angular** (à démarrer) | `frontend/` (futur répertoire) | `feature/frontend-*`, `fix/frontend-*` |
-| **IA & Analytics** (requêtes SQL RO sur `ia_readonly`) | `ia/` ou vues SQL | `feature/ia-*` |
-| **Documentation & PlantUML** | `dossier_architecture_infra.tex`, `plantuml/`, `diagrams/` | `docs/*` |
-| **Correctifs urgents prod/test EC2** | tout périmètre | `hotfix/*` |
-
-Exemples valides :
-- `feature/boutique-promo-horaires`
-- `fix/paiement-webhook-idempotency`
-- `feature/frontend-catalogue-angular`
-- `docs/ajout-sequence-remboursement`
+| Squad / Périmètre | Dossiers propriétaires | Branche squad initiale | Sous-branches par ticket |
+|---|---|---|---|
+| **Auth** | `okoktinent/services/auth/` | `feature/auth` | `feature/auth-*`, `fix/auth-*` |
+| **Boutique** | `okoktinent/services/boutique/` | `feature/boutique` | `feature/boutique-*`, `fix/boutique-*` |
+| **Paiement** | `okoktinent/services/paiement/` | `feature/paiement` | `feature/paiement-*`, `fix/paiement-*` |
+| **Livraison** | `okoktinent/services/livraison/` | `feature/livraison` | `feature/livraison-*`, `fix/livraison-*` |
+| **Notification** | `okoktinent/services/notification/` | `feature/notification` | `feature/notif-*`, `fix/notif-*` |
+| **Noyau & Infra** | `okoktinent/shared/`, `okoktinent/infra/` | `feature/infra` | `feature/infra-*`, `fix/shared-*` |
+| **Frontend Angular** | futur répertoire `frontend/` | `feature/frontend` | `feature/frontend-*`, `fix/frontend-*` |
+| **IA / Vues RO** | requêtes/vues `ia_readonly` | — | `feature/ia-*` |
+| **Documentation & PlantUML** | `dossier_architecture_infra.tex`, `plantuml/`, `diagrams/` | — | `docs/*` |
+| **Livraison EC2 / Hotfix** | tout périmètre | — | `release/vX.Y.Z`, `hotfix/*` |
 
 ---
 
 ## 3. Configuration initiale pour chaque développeur
 
-Après `git clone https://github.com/mayega-git/okoktinant-dev.git`, chaque développeur active immédiatement le modèle de commit et les hooks locaux du dépôt :
+Après `git clone`, chaque développeur récupère toutes les branches et active le modèle de commit + hooks locaux :
 
 ```bash
 git clone https://github.com/mayega-git/okoktinant-dev.git
 cd okoktinant-dev
 git config commit.template .gitmessage
 git config core.hooksPath .githooks
+git checkout develop
 ```
 
-Vérifier son identité locale :
+Pour travailler sur la branche de sa squad :
 ```bash
-git config user.name "Prénom Nom"
-git config user.email "email@domaine.com"
+git checkout feature/boutique
+git pull origin feature/boutique
+```
+
+Ou pour isoler un ticket précis depuis `develop` :
+```bash
+git checkout develop
+git pull origin develop
+git checkout -b feature/boutique-filtres-horaires
 ```
 
 ---
@@ -63,83 +86,68 @@ Format obligatoire :
 <type>(<scope>): <résumé impératif court <= 72 caractères>
 ```
 
-- **Types autorisés** : `feat`, `fix`, `docs`, `style`, `refactor`, `test`, `chore`, `perf`, `ci`, `revert`.
-- **Scopes recommandés** : `auth`, `boutique`, `paiement`, `livraison`, `notification`, `shared`, `infra`, `frontend`, `ia`, `docs`, `plantuml`, `git`.
+* **Types** : `feat`, `fix`, `docs`, `style`, `refactor`, `test`, `chore`, `perf`, `ci`, `revert`.
+* **Scopes** : `auth`, `boutique`, `paiement`, `livraison`, `notification`, `shared`, `infra`, `frontend`, `ia`, `docs`, `plantuml`, `git`.
 
 Exemples :
-- `feat(auth): ajouter rotation refresh token Redis`
-- `fix(livraison): valider transitions statut GPS`
-- `test(boutique): couvrir fenetre horaire de commande`
-- `docs(plantuml): mettre a jour diagramme sequence paiement`
+* `feat(auth): ajouter rotation refresh token Redis`
+* `fix(livraison): valider transitions statut GPS`
+* `feat(frontend): initialiser workspace Angular 19`
 
 ---
 
-## 5. Cycle quotidien d'un développeur (pas-à-pas)
+## 5. Cycle quotidien & Pull Requests
 
-### a) Démarrer une tâche
+### a) Développer et pousser sa branche
+* Travailler par commits atomiques sur `feature/<squad>` (ou `feature/<squad>-<ticket>`).
+* Le hook `.githooks/pre-commit` bloque tout `.env`, clé `.pem`/`.key` ou motif de secret, et exécute `python3 -m py_compile` sur les `.py` modifiés.
+* Pousser sur GitHub déclenche automatiquement la CI (`.github/workflows/backend-ci.yml`) :
 ```bash
-git checkout master
-git pull origin master
-git checkout -b feature/boutique-filtres-categorie
+git push -u origin feature/boutique-filtres-horaires
 ```
 
-### b) Développer par commits atomiques
-- Un commit = une modification logique cohérente (ne pas mélanger refactoring `shared/` + nouvelle route `boutique/` + doc dans un seul commit).
-- Le hook `.githooks/pre-commit` bloque automatiquement tout `.env`, clé `.pem`/`.key`, token détecté dans le diff, et vérifie `python3 -m py_compile` sur les `.py` modifiés.
-
-### c) Synchroniser sa branche avant d'ouvrir la PR
-Avant de pousser ou si `master` a avancé pendant le développement :
+### b) Synchroniser avec `develop` avant la PR
 ```bash
 git fetch origin
-git rebase origin/master
+git rebase origin/develop
+git push --force-with-lease origin feature/boutique-filtres-horaires
 ```
-> **Règle d'or** : On ne rebase **jamais** `master`. On rebase uniquement sa propre branche `feature/*` locale avant le merge final, puis on pousse avec :
-> ```bash
-> git push --force-with-lease origin feature/boutique-filtres-categorie
-> ```
-> (Jamais `git push --force` sans `--force-with-lease`.)
+> **Règle d'or** : On ne rebase **jamais** `master` ni `develop` (branches partagées). On ne rebase que sa propre branche `feature/*` locale avant fusion.
 
-### d) Ouvrir la Pull Request vers `master`
-- Renseigner le template [`.github/pull_request_template.md`](.github/pull_request_template.md) (`Closes #numero-issue`, cases testées).
-- Les **Code Owners** (`.github/CODEOWNERS`) assignent automatiquement les reviewers selon le microservice touché.
-- Attendre le feu vert de la CI (`.github/workflows/backend-ci.yml`) :
-  - `infra-and-security-guard` (zéro secret tracké, `docker compose config --quiet`, parité `plantuml/*.puml` vs `diagrams/*.png`)
-  - `backend-service-tests` (matrice sur les 5 services Django).
-- Stratégie de merge recommandée sur GitHub : **Squash and merge** (pour les petites branches à commits brouillons) ou **Merge commit (`--no-ff`)** si les commits de la branche sont déjà atomiques et propres. Supprimer la branche distante après merge.
+### c) Ouvrir la PR vers `develop`
+1. Cible de la PR : **`develop`** (`base: develop <- compare: feature/<squad>`).
+2. Remplir [`.github/pull_request_template.md`](.github/pull_request_template.md) (`Closes #numero-issue`).
+3. Les **Code Owners** (`.github/CODEOWNERS`) assignent automatiquement les reviewers selon le microservice modifié.
+4. Attendre que `infra-and-security-guard` et `backend-service-tests` passent au vert, puis merger (**Squash and merge** pour une branche ticket, **Merge commit `--no-ff`** pour intégrer une branche squad de longue durée sans réécrire l'historique).
 
----
-
-## 6. Coordination inter-microservices & fichiers sensibles
-
-1. **Isolation des schémas PostgreSQL** : une squad `boutique` ne doit jamais requêter `auth_schema` en SQL direct. Toute donnée partagée passe par contrat HTTP Nginx ou événement Redis/Celery.
-2. **Modifications dans `okoktinent/shared/` ou `infra/`** : toute PR touchant `okok_common`, `nginx.conf`, `init.sql` ou `docker-compose.yml` doit être relue par le mainteneur principal avant merge, car elle impacte les 5 services.
-3. **Migrations Django (`000X_*.py`)** : si deux PR créent simultanément une migration sur le même service, la seconde doit rebaser sur `master` et régénérer une migration de fusion (`python manage.py makemigrations --merge`).
-4. **Secrets** : aucun fichier `.env` ou `*.pem` ne doit entrer dans l'historique. Utiliser `okoktinent/.env.example` comme référence et `./infra/scripts/gen_keys.sh` localement.
-
----
-
-## 7. Protection recommandée de la branche `master` sur GitHub
-
-Dans **GitHub → Settings → Branches → Branch protection rules** pour `master`, activer :
-1. **Require a pull request before merging** (au moins **1 approval**, cocher *Dismiss stale pull request approvals when new commits are pushed* et *Require review from Code Owners*).
-2. **Require status checks to pass before merging** : sélectionner `infra-and-security-guard` et les jobs `Django Tests (...)`.
-3. **Require branches to be up to date before merging**.
-4. **Do not allow bypassing the above settings** (ou limiter au mainteneur) et **désactiver les force-pushes** et **suppressions** sur `master`.
-
----
-
-## 8. Tags SemVer & passation pour tests / déploiement EC2
-
-Lorsqu'un jalon sur `master` est prêt pour la personne chargée des tests et du déploiement EC2 :
-
+### d) Publier un jalon de `develop` vers `master` (EC2)
+1. Créer une branche `release/vX.Y.Z` depuis `develop` (ou ouvrir une PR `develop -> master`).
+2. Vérifier `make test-all` et le build Docker complet.
+3. Merger dans `master`, puis créer un tag SemVer :
 ```bash
 git checkout master
 git pull origin master
-git tag -a v0.2.0-backend -m "Jalon backend prêt pour validation EC2"
-git push origin v0.2.0-backend
+git tag -a v0.2.0 -m "Jalon intégré prêt pour validation EC2"
+git push origin v0.2.0
 ```
+4. En cas de bug critique sur `master`, créer `hotfix/<nom>` depuis `master`, puis ouvrir deux PR : une vers `master` et une vers `develop`.
 
-- `MAJOR.MINOR.PATCH` :
-  - `v0.1.0-backend` : socle Docker/Nginx/Postgres/Redis + 5 microservices Django implémentés.
-  - `v0.2.0` : ajout frontend Angular ou premier lot intégré.
-  - `v1.0.0` : version complète validée en recette EC2.
+---
+
+## 6. Règles d'isolation & fichiers sensibles
+
+1. **Isolation des schémas PostgreSQL** : aucune requête SQL cross-schéma ; toute communication inter-services passe par Nginx interne ou Redis/Celery.
+2. **Modifications sur `okoktinent/shared/` ou `infra/`** : revue obligatoire par le mainteneur principal avant merge dans `develop`.
+3. **Migrations Django** : en cas de conflit de numérotation sur un même service après merge sur `develop`, rebaser/fusionner `develop` et exécuter `python manage.py makemigrations --merge`.
+4. **Secrets** : ne jamais commiter `.env` ou `*.pem` ; utiliser `okoktinent/.env.example` et `./infra/scripts/gen_keys.sh`.
+
+---
+
+## 7. Protection recommandée sur GitHub
+
+Dans **GitHub → Settings → Branches → Branch protection rules** :
+* Protéger **`master`** ET **`develop`** :
+  * **Require a pull request before merging** (1 approbation minimum + *Require review from Code Owners*).
+  * **Require status checks to pass before merging** (`infra-and-security-guard` + `Django Tests (...)`).
+  * **Require branches to be up to date before merging**.
+  * Désactiver les force-pushes et suppressions de branche.
