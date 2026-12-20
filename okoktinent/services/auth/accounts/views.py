@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from django.db.models import Q
 from okok_common.exceptions import ForbiddenProblem, NotFoundProblem
+from okok_common.openapi import safe_extend_schema
 from okok_common.pagination import paginate_queryset_response
 from okok_common.permissions import IsInternalService, require_roles
 from rest_framework import status
@@ -10,8 +11,12 @@ from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from .models import CompteUtilisateur
+from .app_key_service import AppKeyService
+from .models import ApplicationClient, CompteUtilisateur
 from .serializers import (
+    AppKeyCreatedOutSerializer,
+    AppKeyCreateSerializer,
+    AppKeyOutSerializer,
     ChangePasswordSerializer,
     DeleteAccountSerializer,
     LoginSerializer,
@@ -286,3 +291,98 @@ class InternalUserDetailView(APIView):
             },
             status=status.HTTP_200_OK,
         )
+
+
+class InternalVerifyAppKeyView(APIView):
+    """Vérification interne par Nginx auth_request de l'en-tête X-App-Key."""
+
+    authentication_classes = []
+    permission_classes = [IsInternalService]
+
+    def get(self, request):
+        raw_key = request.headers.get("X-App-Key", "")
+        AppKeyService.verify(raw_key)
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class AppKeysListCreateView(APIView):
+    """Administration des clés d'application X-App-Key (ADMIN uniquement)."""
+
+    permission_classes = [require_roles("ADMIN")]
+
+    @safe_extend_schema(
+        summary="Lister les clés d'application",
+        responses={200: AppKeyOutSerializer(many=True)},
+        tags=["Admin - Clés d'application"],
+    )
+    def get(self, request):
+        qs = ApplicationClient.objects.all()
+        if nom := request.query_params.get("nom", "").strip():
+            qs = qs.filter(nom__icontains=nom)
+        return paginate_queryset_response(qs, request, AppKeyOutSerializer)
+
+    @safe_extend_schema(
+        summary="Générer une nouvelle clé d'application X-App-Key",
+        description="Retourne la clé en clair une seule et unique fois lors de sa création.",
+        request=AppKeyCreateSerializer,
+        responses={201: AppKeyCreatedOutSerializer},
+        tags=["Admin - Clés d'application"],
+    )
+    def post(self, request):
+        ser = AppKeyCreateSerializer(data=request.data)
+        ser.is_valid(raise_exception=True)
+        d = ser.validated_data
+        admin_user = CompteUtilisateur.objects.filter(id_utilisateur=request.user.id).first()
+        app, plaintext = AppKeyService.create(
+            nom=d["nom"],
+            description=d.get("description", ""),
+            admin_user=admin_user,
+            ip=_client_ip(request),
+        )
+        payload = AppKeyOutSerializer(app).data
+        payload["cle"] = plaintext
+        return Response(payload, status=status.HTTP_201_CREATED)
+
+
+class AppKeyRotateView(APIView):
+    """Rotation d'une clé d'application X-App-Key (ADMIN uniquement)."""
+
+    permission_classes = [require_roles("ADMIN")]
+
+    @safe_extend_schema(
+        summary="Régénérer (rotation) une clé d'application X-App-Key",
+        description="Invalide immédiatement l'ancienne clé en cache Redis et retourne la nouvelle clé une fois.",
+        request=None,
+        responses={200: AppKeyCreatedOutSerializer},
+        tags=["Admin - Clés d'application"],
+    )
+    def post(self, request, id_application: str):
+        admin_user = CompteUtilisateur.objects.filter(id_utilisateur=request.user.id).first()
+        app, plaintext = AppKeyService.rotate(
+            id_application=str(id_application),
+            admin_user=admin_user,
+            ip=_client_ip(request),
+        )
+        payload = AppKeyOutSerializer(app).data
+        payload["cle"] = plaintext
+        return Response(payload, status=status.HTTP_200_OK)
+
+
+class AppKeyDestroyView(APIView):
+    """Révocation immédiate d'une clé d'application X-App-Key (ADMIN uniquement)."""
+
+    permission_classes = [require_roles("ADMIN")]
+
+    @safe_extend_schema(
+        summary="Révoquer une clé d'application X-App-Key",
+        responses={204: None},
+        tags=["Admin - Clés d'application"],
+    )
+    def delete(self, request, id_application: str):
+        admin_user = CompteUtilisateur.objects.filter(id_utilisateur=request.user.id).first()
+        AppKeyService.revoke(
+            id_application=str(id_application),
+            admin_user=admin_user,
+            ip=_client_ip(request),
+        )
+        return Response(status=status.HTTP_204_NO_CONTENT)

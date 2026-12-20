@@ -4,7 +4,7 @@ from __future__ import annotations
 import re
 from rest_framework import serializers
 
-from .models import CompteUtilisateur
+from .models import ApplicationClient, CompteUtilisateur
 
 PHONE_REGEX = re.compile(r"^\+?[0-9]{8,15}$")
 
@@ -143,3 +143,30 @@ class StaffUpdateSerializer(serializers.Serializer):
 
 class StatutChangeSerializer(serializers.Serializer):
     action = serializers.ChoiceField(choices=["SUSPENDRE", "REACTIVER"])
+
+
+class AppKeyCreateSerializer(serializers.Serializer):
+    nom = serializers.CharField(max_length=100)
+    description = serializers.CharField(max_length=255, required=False, default="", allow_blank=True)
+
+
+class AppKeyOutSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = ApplicationClient
+        fields = [
+            "id_application",
+            "nom",
+            "description",
+            "prefixe_cle",
+            "est_active",
+            "date_creation",
+            "date_derniere_utilisation",
+            "date_revocation",
+        ]
+
+
+class AppKeyCreatedOutSerializer(AppKeyOutSerializer):
+    cle = serializers.CharField(read_only=True)
+
+    class Meta(AppKeyOutSerializer.Meta):
+        fields = [*AppKeyOutSerializer.Meta.fields, "cle"]
