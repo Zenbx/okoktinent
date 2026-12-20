@@ -1,0 +1,99 @@
+import { Component, inject, signal } from '@angular/core';
+import { FormsModule } from '@angular/forms';
+import { ActivatedRoute, RouterLink } from '@angular/router';
+import { dishPhoto } from '../../core/dish';
+import { ApiFacade } from '../../core/api.facade';
+import { detailOf } from '../../core/errors';
+import { fcfa } from '../../core/money';
+import { Commande } from '../../core/models';
+import { ToastService } from '../../core/toast.service';
+
+@Component({
+  selector: 'app-order-detail-page',
+  imports: [RouterLink, FormsModule],
+  template: `
+    <main class="page">
+      @if (commande(); as cmd) {
+        <div class="page-head">
+          <p class="kicker">Commande</p>
+          <h1>{{ cmd.reference }}</h1>
+          <p class="muted">{{ cmd.nom_visiteur }} · {{ cmd.mode_remise }} · {{ cmd.date_commande.slice(0, 16).replace('T', ' ') }}</p>
+        </div>
+        <p class="chip">{{ cmd.statut_commande }}</p>
+        <div class="split-desk" style="margin-top:16px">
+          <section class="card">
+            <h2>Plats</h2>
+            @for (l of cmd.lignes || []; track l.id_ligne_commande) {
+              <div class="order-line">
+                <img [src]="dishPhoto(l.nom_produit_snapshot)" [alt]="l.nom_produit_snapshot" />
+                <div>
+                  <strong>{{ l.nom_produit_snapshot }} × {{ l.quantite }}</strong>
+                  <p class="tiny">{{ l.nom_accomp_snapshot || 'Sans accompagnement' }}</p>
+                </div>
+                <span>{{ fcfa(l.sous_total) }}</span>
+              </div>
+            }
+          </section>
+          <div class="stack">
+            <section class="card stack">
+              <div class="between"><span>Produits</span><span>{{ fcfa(cmd.montant_produits) }}</span></div>
+              <div class="between"><span>Livraison</span><span>{{ fcfa(cmd.frais_livraison) }}</span></div>
+              <div class="between"><span>Remise</span><span>{{ fcfa(cmd.montant_remise) }}</span></div>
+              <div class="between"><strong>Total</strong><strong>{{ fcfa(cmd.montant_total) }}</strong></div>
+            </section>
+            <section class="card">
+              <h2>Suivi</h2>
+              @for (h of cmd.historiques || []; track h.horodatage) {
+                <p class="tiny">{{ h.horodatage.slice(0, 16).replace('T', ' ') }} · {{ h.nouveau_statut }}</p>
+              }
+            </section>
+            <div class="row wrap">
+              <a class="btn" [routerLink]="['/suivi', cmd.id_commande]">Suivre</a>
+              @if (cmd.statut_commande === 'LIVREE' && cmd.lignes?.[0]) {
+                <a class="btn-ghost btn" [routerLink]="['/avis', cmd.lignes![0].produit]" [queryParams]="{ commande: cmd.id_commande }">Laisser un avis</a>
+              }
+            </div>
+            @if (cmd.statut_commande === 'CONFIRMEE' || cmd.statut_commande === 'EN_ATTENTE_PAIEMENT') {
+              <div class="field"><label>Motif d’annulation</label><input [(ngModel)]="motif" /></div>
+              <button class="btn-danger" type="button" (click)="cancel()">Annuler la commande</button>
+            }
+          </div>
+        </div>
+      } @else {
+        <div class="empty">Détail indisponible hors session. Reconnectez-vous ou rouvrez le lien reçu juste après le paiement.</div>
+      }
+    </main>
+  `,
+})
+export class OrderDetailPage {
+  private readonly api = inject(ApiFacade);
+  private readonly route = inject(ActivatedRoute);
+  private readonly toast = inject(ToastService);
+  readonly commande = signal<Commande | null>(null);
+  readonly fcfa = fcfa;
+  readonly dishPhoto = dishPhoto;
+  motif = 'Changement d’horaire';
+
+  constructor() {
+    void this.load();
+  }
+
+  private async load(): Promise<void> {
+    try {
+      this.commande.set(await this.api.commande(this.route.snapshot.paramMap.get('id') || ''));
+    } catch (err) {
+      this.toast.show(detailOf(err));
+    }
+  }
+
+  async cancel(): Promise<void> {
+    const cmd = this.commande();
+    if (!cmd) return;
+    try {
+      this.commande.set(await this.api.annulerCommande(cmd.id_commande, this.motif));
+      this.toast.show('Commande annulée.');
+    } catch (err) {
+      this.toast.show(detailOf(err));
+    }
+  }
+}
