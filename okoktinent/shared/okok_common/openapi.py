@@ -34,6 +34,25 @@ def exclude_internal_endpoints(endpoints, **_kwargs):
     ]
 
 
+_APP_KEY_EXEMPT_PREFIXES = ("/api/v1/webhooks/",)
+
+
+def require_app_key_everywhere(result, **_kwargs):
+    """Rattache AppKeyAuth a chaque operation (sauf webhooks) pour que Swagger UI envoie X-App-Key."""
+    for path, methods in result.get("paths", {}).items():
+        if path.startswith(_APP_KEY_EXEMPT_PREFIXES):
+            continue
+        for method, op in methods.items():
+            if not isinstance(op, dict) or method not in {"get", "post", "put", "patch", "delete"}:
+                continue
+            current = op.get("security", [])
+            requirements = [{**req, "AppKeyAuth": []} for req in current if req]
+            if not current or any(not req for req in current):
+                requirements.append({"AppKeyAuth": []})
+            op["security"] = requirements
+    return result
+
+
 def build_spectacular_settings(title: str, description: str) -> dict[str, Any]:
     """Return unified drf-spectacular settings with RS256 BearerAuth and X-App-Key AppKeyAuth."""
     return {
@@ -61,10 +80,7 @@ def build_spectacular_settings(title: str, description: str) -> dict[str, Any]:
                 },
             }
         },
-        "SECURITY": [
-            {"BearerAuth": [], "AppKeyAuth": []},
-            {"AppKeyAuth": []},
-        ],
+        "POSTPROCESSING_HOOKS": ["okok_common.openapi.require_app_key_everywhere"],
         "COMPONENT_SPLIT_REQUEST": True,
     }
 
