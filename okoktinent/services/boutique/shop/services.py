@@ -128,7 +128,7 @@ class BoutiqueService:
         if mode == "LIVRAISON":
             zone_uuid = require_uuid(id_zone_ref, "idZone")
 
-        # B-07 : Préremplissage depuis Auth si client connecté et champs manquants
+        # Préremplissage depuis Auth si client connecté et champs manquants
         final_nom = nom_destinataire.strip()
         final_tel = tel_destinataire.strip()
         final_addr = adresse_livraison.strip()
@@ -165,7 +165,7 @@ class BoutiqueService:
                 correlation_id=correlation_id,
             )
             if dispo_code == 200 and not dispo_resp.get("disponible"):
-                raise UnprocessableProblem("Commandes fermées ou créneau indisponible (EF-11).")
+                raise UnprocessableProblem("Commandes fermées ou créneau indisponible.")
 
         frais = Decimal("0")
         if mode == "LIVRAISON":
@@ -356,14 +356,14 @@ class BoutiqueService:
     @transaction.atomic
     def cancel_order(*, id_commande: str, motif: str, actor_id: str | None, actor_role: str = "CLIENT", correlation_id: str = "") -> Commande:
         if not motif.strip():
-            raise UnprocessableProblem("Le motif d'annulation est obligatoire (UC-18 4a).")
+            raise UnprocessableProblem("Le motif d'annulation est obligatoire.")
         cmd = Commande.objects.select_for_update().filter(id_commande=id_commande).first()
         if not cmd:
             raise NotFoundProblem("Commande introuvable.")
         if cmd.statut_commande in ("EN_LIVRAISON", "LIVREE", "ANNULEE", "EXPIREE"):
             raise ConflictProblem(f"Commande non annulable au statut {cmd.statut_commande}.")
         if actor_role.upper() != "ADMIN" and cmd.statut_commande in ("EN_PREPARATION", "PRETE"):
-            raise ConflictProblem("Annulation client impossible après le début de la préparation (UC-15).")
+            raise ConflictProblem("Annulation client impossible après le début de la préparation.")
 
         was_paid = cmd.statut_commande in ("CONFIRMEE", "EN_PREPARATION", "PRETE")
         ancien = cmd.statut_commande
