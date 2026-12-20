@@ -1,4 +1,4 @@
-"""REST & /internal/* views for Paiement microservice (incl. B-12, B-13)."""
+"""Vues REST et /internal/* du microservice Paiement."""
 from __future__ import annotations
 
 from django.conf import settings
@@ -10,24 +10,51 @@ from okok_common.exceptions import (
     require_decimal,
     require_uuid,
 )
+from okok_common.openapi import safe_extend_schema
 from okok_common.pagination import paginate_queryset_response
 from okok_common.permissions import IsInternalService, require_roles
+from drf_spectacular.utils import OpenApiParameter
 from rest_framework import status
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from .models import Paiement
-from .serializers import PaiementSerializer, RemboursementSerializer
+from .serializers import (
+    PaiementInitierSerializer,
+    PaiementSerializer,
+    RemboursementAdminSerializer,
+    RemboursementInterneSerializer,
+    RemboursementSerializer,
+    WebhookOperateurSerializer,
+)
 from .services import PaiementService
+
+
+TAG = ["Paiements"]
+_IDEMP = OpenApiParameter(
+    "Idempotency-Key", str, OpenApiParameter.HEADER, required=False,
+    description="UUID unique par tentative de paiement. Rejouer la même clé renvoie le paiement déjà créé au lieu d'en créer un second.",
+)
+_ID_PAIEMENT = OpenApiParameter("id_paiement", str, OpenApiParameter.PATH, description="Identifiant (UUID) du paiement.")
 
 
 class PaiementsView(APIView):
     def get_permissions(self):
         return [require_roles("ADMIN")()] if self.request.method == "GET" else [AllowAny()]
 
+    @safe_extend_schema(
+        tags=TAG,
+        summary="Lister tous les paiements",
+        description="Retourne la liste paginée de tous les paiements de la plateforme. Réservé aux administrateurs. "
+        "Les résultats peuvent être filtrés par statut du paiement et par opérateur.",
+        parameters=[
+            OpenApiParameter("statut", str, description="Filtre sur le statut du paiement (par exemple EN_ATTENTE, PAYE, ECHEC)."),
+            OpenApiParameter("operateur", str, description="Filtre sur l'opérateur (MTN_MOMO, ORANGE_MONEY, CASH, SANDBOX)."),
+        ],
+        responses={200: PaiementSerializer(many=True), 401: None, 403: None},
+    )
     def get(self, request):
-        """B-13 : Liste paginée des paiements pour ADMIN."""
         qs = Paiement.objects.all()
         if st := request.query_params.get("statut"):
             qs = qs.filter(statut_paiement=st.strip().upper())
@@ -35,6 +62,16 @@ class PaiementsView(APIView):
             qs = qs.filter(operateur=op.strip().upper())
         return paginate_queryset_response(qs, request, PaiementSerializer)
 
+    @safe_extend_schema(
+        tags=TAG,
+        summary="Initier le paiement d'une commande",
+        description="Démarre le paiement d'une commande par Mobile Money (MTN MoMo, Orange Money), en espèces ou en mode test. "
+        "Une clé d'idempotence est obligatoire (en-tête Idempotency-Key ou champ idempotencyKey) pour éviter les doubles débits. "
+        "Retourne 202 lorsque la confirmation de l'opérateur est attendue, et 201 lorsque le paiement est enregistré immédiatement (espèces).",
+        parameters=[_IDEMP],
+        request=PaiementInitierSerializer,
+        responses={201: PaiementSerializer, 202: PaiementSerializer, 409: None, 422: None},
+    )
     def post(self, request):
         idemp = request.headers.get("Idempotency-Key") or request.data.get("idempotencyKey")
         idemp_uuid = require_uuid(idemp, "Idempotency-Key")
@@ -57,10 +94,19 @@ class PaiementsView(APIView):
 
 
 class PaiementDetailView(APIView):
-    """B-12 : Consultation client/admin par JWT OU visiteur avec ?telephone=+237..."""
-
     permission_classes = [AllowAny]
 
+    @safe_extend_schema(
+        tags=TAG,
+        summary="Consulter un paiement",
+        description="Retourne le détail d'un paiement. Un client connecté ne peut voir que ses propres paiements, un administrateur les voit tous. "
+        "Un visiteur non connecté peut le consulter en indiquant le numéro de téléphone du payeur ou du destinataire de la commande.",
+        parameters=[
+            _ID_PAIEMENT,
+            OpenApiParameter("telephone", str, description="Téléphone du payeur ou du destinataire (format +237...), requis pour un visiteur non connecté."),
+        ],
+        responses={200: PaiementSerializer, 403: None, 404: None},
+    )
     def get(self, request, id_paiement: str):
         p = Paiement.objects.filter(id_paiement=id_paiement).first()
         if not p:
@@ -90,6 +136,19 @@ class _WebhookBaseView(APIView):
     permission_classes = [AllowAny]
     operateur_code = "MTN_MOMO"
 
+    @safe_extend_schema(
+        tags=["Webhooks opérateurs"],
+        summary="Recevoir une notification de paiement d'un opérateur",
+        description="Point d'entrée appelé par l'opérateur Mobile Money pour confirmer ou refuser un paiement. "
+        "Le corps est authentifié par une signature HMAC (en-têtes X-Signature-HMAC et X-Webhook-Timestamp) et n'utilise pas de clé d'application. "
+        "Ne pas appeler manuellement.",
+        parameters=[
+            OpenApiParameter("X-Signature-HMAC", str, OpenApiParameter.HEADER, description="Signature HMAC du corps brut fournie par l'opérateur."),
+            OpenApiParameter("X-Webhook-Timestamp", str, OpenApiParameter.HEADER, description="Horodatage de l'envoi, utilisé contre le rejeu."),
+        ],
+        request=WebhookOperateurSerializer,
+        responses={200: PaiementSerializer, 401: None, 404: None},
+    )
     def post(self, request):
         PaiementService.verify_webhook_security(
             operateur=self.operateur_code,
@@ -116,6 +175,14 @@ class WebhookOmView(_WebhookBaseView):
 class PaiementEncaisserEspecesView(APIView):
     permission_classes = [require_roles("LIVREUR", "ADMIN")]
 
+    @safe_extend_schema(
+        tags=TAG,
+        summary="Encaisser un paiement en espèces",
+        description="Confirme l'encaissement en espèces d'un paiement à la livraison. Réservé aux livreurs et aux administrateurs. Aucun corps de requête n'est nécessaire.",
+        parameters=[_ID_PAIEMENT],
+        request=None,
+        responses={200: PaiementSerializer, 403: None, 404: None, 409: None},
+    )
     def post(self, request, id_paiement: str):
         p = PaiementService.encaisser_especes(
             id_paiement=str(id_paiement),
@@ -127,6 +194,15 @@ class PaiementEncaisserEspecesView(APIView):
 class PaiementRembourserAdminView(APIView):
     permission_classes = [require_roles("ADMIN")]
 
+    @safe_extend_schema(
+        tags=TAG,
+        summary="Rembourser un paiement (administrateur)",
+        description="Déclenche le remboursement total ou partiel d'un paiement déjà réglé. Réservé aux administrateurs. "
+        "Retourne 200 si le remboursement est effectué immédiatement et 202 s'il est en attente de traitement par l'opérateur.",
+        parameters=[_ID_PAIEMENT],
+        request=RemboursementAdminSerializer,
+        responses={200: RemboursementSerializer, 202: RemboursementSerializer, 403: None, 404: None, 409: None, 422: None},
+    )
     def post(self, request, id_paiement: str):
         montant = (
             require_decimal(request.data["montantFcfa"], "montantFcfa", allow_zero=False)
@@ -148,6 +224,13 @@ class InternalPaiementRefundView(APIView):
     authentication_classes = []
     permission_classes = [IsInternalService]
 
+    @safe_extend_schema(
+        tags=["Interne"],
+        summary="Rembourser le paiement d'une commande (service à service)",
+        description="Appel interne entre microservices, par exemple lors de l'annulation d'une commande. Non exposé au public.",
+        request=RemboursementInterneSerializer,
+        responses={200: RemboursementSerializer, 202: RemboursementSerializer, 409: None},
+    )
     def post(self, request):
         id_cmd = require_uuid(request.data.get("idCommande"), "idCommande")
         p = Paiement.objects.filter(id_commande_ref=id_cmd, statut_paiement="PAYE").first()
@@ -164,11 +247,16 @@ class InternalPaiementRefundView(APIView):
 
 
 class InternalPaiementByCommandeView(APIView):
-    """B-13 : Retourne le dernier paiement enregistré pour une commande."""
-
     authentication_classes = []
     permission_classes = [IsInternalService]
 
+    @safe_extend_schema(
+        tags=["Interne"],
+        summary="Retrouver le paiement d'une commande (service à service)",
+        description="Appel interne entre microservices : retourne le dernier paiement enregistré pour une commande. Non exposé au public.",
+        parameters=[OpenApiParameter("id_commande", str, OpenApiParameter.PATH, description="Identifiant (UUID) de la commande.")],
+        responses={200: PaiementSerializer, 404: None},
+    )
     def get(self, _request, id_commande: str):
         p = Paiement.objects.filter(id_commande_ref=id_commande).first()
         if not p:

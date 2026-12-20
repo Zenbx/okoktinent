@@ -154,3 +154,37 @@ class PaiementTests(APITestCase):
 
         self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {_jwt(str(uuid.uuid4()), 'ADMIN')}")
         self.assertGreaterEqual(len(self.client.get("/api/v1/paiements?statut=EN_ATTENTE").data["data"]), 1)
+
+
+class OpenApiContractTests(APITestCase):
+    """Garde-fou : le contrat Swagger doit rester exploitable par un développeur sans cahier d'analyse."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        from drf_spectacular.generators import SchemaGenerator
+
+        cls.schema = SchemaGenerator().get_schema(request=None, public=True)
+
+    def _operations(self):
+        for path, methods in self.schema["paths"].items():
+            for method, op in methods.items():
+                if method in {"get", "post", "put", "patch", "delete"}:
+                    yield path, method, op
+
+    def test_every_operation_has_a_french_summary_without_internal_codes(self):
+        import re
+
+        for path, method, op in self._operations():
+            text = f"{op.get('summary', '')} {op.get('description', '')}"
+            self.assertTrue(op.get("summary"), f"{method.upper()} {path} sans summary")
+            self.assertIsNone(re.search(r"\b(UC-\d|B-\d)", text), f"{method.upper()} {path} contient un code interne")
+
+    def test_every_write_operation_declares_a_request_body_unless_bodyless(self):
+        bodyless = {
+            "/api/v1/paiements/{id_paiement}/encaisser-especes",
+            "/api/v1/notifications/{id_notification}/lire",
+        }
+        for path, method, op in self._operations():
+            if method in {"post", "put", "patch"} and not any(path.rstrip("/").endswith(b.split("/")[-1]) for b in bodyless):
+                self.assertIn("requestBody", op, f"{method.upper()} {path} sans corps de requête documenté")
