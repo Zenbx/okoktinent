@@ -1,4 +1,4 @@
-"""REST & /internal/* views for Boutique microservice (incl. B-01..B-07, B-11, B-13, B-16, B-18)."""
+"""REST & /internal/* views for Boutique microservice (incl. commandes, produits, avis, tableaux de bord)."""
 from __future__ import annotations
 
 from datetime import date
@@ -95,7 +95,7 @@ class MenusView(APIView):
         accomp_ids = request.data.get("accompagnements", []) or []
         supp_ids = request.data.get("supplements", []) or []
         if categorie == "PLAT_CUISINE" and not accomp_ids:
-            raise UnprocessableProblem("Un menu plat cuisiné requiert au moins un accompagnement (UC-11 5d).")
+            raise UnprocessableProblem("Un menu plat cuisiné requiert au moins un accompagnement.")
 
         menu = Menu.objects.create(
             nom=nom,
@@ -119,7 +119,7 @@ class MenusView(APIView):
 
 
 class MenuDetailView(APIView):
-    """B-16 : Édition et suppression UC-12 d'un menu (ADMIN)."""
+    """Édition et suppression d'un menu (ADMIN)."""
 
     permission_classes = [require_roles("ADMIN")]
 
@@ -176,7 +176,7 @@ class MenuDetailView(APIView):
         if not menu:
             raise NotFoundProblem("Menu introuvable.")
         if Produit.objects.filter(menu=menu).exclude(statut_publication__in=("RETIRE", "SUPPRIME")).exists():
-            raise ConflictProblem("Suppression impossible : des produits issus de ce menu sont encore actifs (UC-12 5a).")
+            raise ConflictProblem("Suppression impossible : des produits issus de ce menu sont encore actifs.")
         menu.statut = "RETIRE"
         menu.save(update_fields=["statut"])
         return Response({"ok": True}, status=status.HTTP_200_OK)
@@ -261,7 +261,7 @@ class ProduitsListCreateView(APIView):
         if not nom:
             raise UnprocessableProblem("Nom du produit requis.")
         if Produit.objects.filter(fournisseur=fournisseur, nom__iexact=nom).exclude(statut_publication__in=("SUPPRIME", "RETIRE")).exists():
-            raise ConflictProblem("Vous possédez déjà un produit actif avec ce nom (UC-09 5e).")
+            raise ConflictProblem("Vous possédez déjà un produit actif avec ce nom.")
 
         req_statut = str(request.data.get("statutPublication", "")).upper()
         if req_statut == "BROUILLON":
@@ -394,7 +394,7 @@ class PromotionsView(APIView):
         prod_ids = request.data.get("produits", []) or []
         menu_ids = request.data.get("menus", []) or []
         if (prod_ids and menu_ids) or (not prod_ids and not menu_ids):
-            raise UnprocessableProblem("Une promotion cible des produits OU des menus (EF-12).")
+            raise UnprocessableProblem("Une promotion cible des produits OU des menus.")
 
         nom = str(request.data.get("nom", "")).strip()
         if not nom:
@@ -523,7 +523,7 @@ class PanierLigneDetailView(APIView):
 
     @transaction.atomic
     def patch(self, request, id_ligne: str):
-        """B-03 : Fixe la quantité exacte (>= 1) d'une ligne de panier (0 refusé en 422, utiliser DELETE)."""
+        """Fixe la quantité exacte (>= 1) d'une ligne de panier (0 refusé en 422, utiliser DELETE)."""
         uid, visitor = _identity_from_request(request)
         panier_base = resolve_or_create_panier(uid, visitor)
         panier = Panier.objects.select_for_update().get(id_panier=panier_base.id_panier)
@@ -635,7 +635,7 @@ class CommandeDetailView(APIView):
 
 
 class CommandeSuiviVisiteurView(APIView):
-    """B-06 : Recherche publique sécurisée d'une commande par référence + téléphone."""
+    """Recherche publique sécurisée d'une commande par référence + téléphone."""
 
     permission_classes = [AllowAny]
 
@@ -655,7 +655,7 @@ class CommandeSuiviVisiteurView(APIView):
 
 
 class CommandeLivraisonView(APIView):
-    """B-11 : Retrouve la livraison associée à une commande (ou retourne id_livraison=null si pas encore prête)."""
+    """Retrouve la livraison associée à une commande (ou retourne id_livraison=null si pas encore prête)."""
 
     permission_classes = [AllowAny]
 
@@ -693,7 +693,7 @@ class CommandeLivraisonView(APIView):
 
 
 class CommandePaiementView(APIView):
-    """B-13 : Retrouve le paiement rattaché à une commande (client, admin, ou livreur assigné à sa livraison)."""
+    """Retrouve le paiement rattaché à une commande (client, admin, ou livreur assigné à sa livraison)."""
 
     permission_classes = [IsAuthenticated]
 
@@ -812,7 +812,7 @@ class ProduitAvisView(APIView):
         return [require_roles("CLIENT")()]
 
     def get(self, request, id_produit: str):
-        """B-02 : Lecture publique des avis publiés d'un produit + moyenne et total."""
+        """Lecture publique des avis publiés d'un produit + moyenne et total."""
         prod = Produit.objects.filter(id_produit=id_produit).exclude(statut_publication__in=("SUPPRIME", "RETIRE")).first()
         if not prod:
             raise NotFoundProblem("Produit introuvable.")
@@ -862,7 +862,7 @@ class ProduitAvisView(APIView):
 
 
 class AvisListView(APIView):
-    """B-02 : Modération et consultation des avis pour FOURNISSEUR (ses produits) et ADMIN (tous)."""
+    """Modération et consultation des avis pour FOURNISSEUR (ses produits) et ADMIN (tous)."""
 
     permission_classes = [require_roles("FOURNISSEUR", "ADMIN")]
 
@@ -881,7 +881,7 @@ class AvisListView(APIView):
 
 
 class AdminDashboardView(APIView):
-    """B-18 : Agrégats du tableau de bord administrateur."""
+    """Agrégats du tableau de bord administrateur."""
 
     permission_classes = [require_roles("ADMIN")]
 
@@ -934,7 +934,7 @@ class AdminDashboardView(APIView):
 
 
 class FournisseurDashboardView(APIView):
-    """B-18 : Tableau de bord synthétique pour le fournisseur."""
+    """Tableau de bord synthétique pour le fournisseur."""
 
     permission_classes = [require_roles("FOURNISSEUR")]
 
@@ -1064,3 +1064,8 @@ class InternalFournisseurProvisionView(APIView):
             },
         )
         return Response({"id_fournisseur": str(f.id_fournisseur)}, status=status.HTTP_201_CREATED if created else status.HTTP_200_OK)
+
+
+from .api_docs import apply_api_docs  # noqa: E402
+
+apply_api_docs(globals())

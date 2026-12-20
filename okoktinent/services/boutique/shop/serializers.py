@@ -210,3 +210,133 @@ class AvisSerializer(serializers.ModelSerializer):
 
     def get_auteur_nom(self, obj: Avis) -> str:
         return obj.auteur_nom or "Client vérifié"
+
+
+# ---------------------------------------------------------------------------
+# Serializers d'entree (documentation du contrat de requete)
+# ---------------------------------------------------------------------------
+
+class MenuCreateInSerializer(serializers.Serializer):
+    nom = serializers.CharField(help_text="Nom unique du menu.")
+    categorie = serializers.ChoiceField(choices=["FEUILLES_CONDITIONNEES", "PLAT_CUISINE", "OKOK"], help_text="Categorie du menu.")
+    description = serializers.CharField(required=False, allow_blank=True)
+    imageUrl = serializers.CharField(required=False, allow_blank=True)
+    accompagnements = serializers.ListField(child=serializers.UUIDField(), required=False, help_text="Identifiants des accompagnements (au moins un pour PLAT_CUISINE).")
+    supplements = serializers.ListField(child=serializers.UUIDField(), required=False, help_text="Identifiants des supplements proposes.")
+
+
+class MenuUpdateInSerializer(MenuCreateInSerializer):
+    nom = serializers.CharField(required=False)
+    categorie = serializers.ChoiceField(choices=["FEUILLES_CONDITIONNEES", "PLAT_CUISINE", "OKOK"], required=False)
+    statut = serializers.ChoiceField(choices=["ACTIF", "INACTIF"], required=False, help_text="Activer ou desactiver le menu.")
+
+
+class MenuOptionCreateInSerializer(serializers.Serializer):
+    type = serializers.ChoiceField(choices=["ACCOMPAGNEMENT", "SUPPLEMENT"])
+    nom = serializers.CharField()
+    prixFcfa = serializers.IntegerField(required=False, min_value=0, help_text="Prix en FCFA (supplement).")
+    poidsNetG = serializers.IntegerField(required=False, min_value=1, help_text="Poids net en grammes.")
+    qteMaxParPlat = serializers.IntegerField(required=False, min_value=1, help_text="Quantite maximale par plat (supplement).")
+    unite = serializers.CharField(required=False, help_text="Unite de vente.")
+
+
+class ProduitCreateInSerializer(serializers.Serializer):
+    idMenu = serializers.UUIDField(help_text="Menu actif auquel rattacher le produit.")
+    nom = serializers.CharField(required=False, help_text="Nom du produit (par defaut : nom du menu).")
+    prixFcfa = serializers.DecimalField(max_digits=12, decimal_places=2, help_text="Prix de vente en FCFA (> 0).")
+    poidsNetG = serializers.IntegerField(min_value=1, help_text="Poids net en grammes.")
+    stockDisponible = serializers.IntegerField(required=False, min_value=0, default=0)
+    stockSeuilCritique = serializers.IntegerField(required=False, min_value=0, default=5)
+    uniteVente = serializers.CharField(required=False, default="PLAT")
+    composition = serializers.CharField(required=False, allow_blank=True)
+    allergenes = serializers.CharField(required=False, allow_blank=True)
+    imageUrl = serializers.CharField(required=False, allow_blank=True)
+    statutPublication = serializers.ChoiceField(choices=["BROUILLON", "PUBLIE"], required=False, help_text="BROUILLON pour ne pas publier immediatement.")
+
+
+class ProduitUpdateInSerializer(serializers.Serializer):
+    nom = serializers.CharField(required=False)
+    prixFcfa = serializers.DecimalField(max_digits=12, decimal_places=2, required=False)
+    poidsNetG = serializers.IntegerField(required=False, min_value=1)
+    stockDisponible = serializers.IntegerField(required=False, min_value=0)
+    stockSeuilCritique = serializers.IntegerField(required=False, min_value=0)
+    uniteVente = serializers.CharField(required=False)
+    composition = serializers.CharField(required=False, allow_blank=True)
+    allergenes = serializers.CharField(required=False, allow_blank=True)
+    imageUrl = serializers.CharField(required=False, allow_blank=True)
+    statutPublication = serializers.CharField(required=False)
+    version = serializers.IntegerField(required=False, help_text="Version lue, pour la detection de modifications concurrentes.")
+
+
+class PromotionCreateInSerializer(serializers.Serializer):
+    nom = serializers.CharField(help_text="Nom de l'offre promotionnelle.")
+    typeReduction = serializers.ChoiceField(choices=["POURCENTAGE", "MONTANT_FIXE"])
+    valeur = serializers.DecimalField(max_digits=12, decimal_places=2, help_text="Pourcentage (<= 100) ou montant en FCFA.")
+    dateDebut = serializers.DateTimeField(required=False)
+    dateFin = serializers.DateTimeField(help_text="Date de fin (ISO 8601).")
+    produits = serializers.ListField(child=serializers.UUIDField(), required=False)
+    menus = serializers.ListField(child=serializers.UUIDField(), required=False)
+
+
+class PanierLigneCreateInSerializer(serializers.Serializer):
+    idProduit = serializers.UUIDField()
+    quantite = serializers.IntegerField(min_value=1, default=1)
+    idAccomp = serializers.UUIDField(required=False, help_text="Accompagnement choisi (plats cuisines).")
+    supplements = serializers.ListField(child=serializers.DictField(), required=False, help_text="Supplements choisis, ex. [{\"idSupplement\": \"<uuid>\", \"quantite\": 1}].")
+
+
+class PanierLigneUpdateInSerializer(serializers.Serializer):
+    quantite = serializers.IntegerField(min_value=1)
+
+
+class CommandeCreateInSerializer(serializers.Serializer):
+    modeRemise = serializers.ChoiceField(choices=["LIVRAISON", "RETRAIT"], required=False, default="LIVRAISON")
+    canalVente = serializers.ChoiceField(choices=["EN_LIGNE", "VENTE_DIRECTE"], required=False, default="EN_LIGNE", help_text="VENTE_DIRECTE reservee aux fournisseurs et administrateurs.")
+    idCreneau = serializers.CharField(required=False, help_text="Creneau de livraison.")
+    idZone = serializers.CharField(required=False, help_text="Zone de livraison.")
+    fraisLivraisonFcfa = serializers.IntegerField(required=False, min_value=0, default=0)
+    nomDestinataire = serializers.CharField(required=False)
+    telDestinataire = serializers.CharField(required=False)
+    nomVisiteur = serializers.CharField(required=False, help_text="Alias de nomDestinataire pour un visiteur.")
+    telVisiteur = serializers.CharField(required=False, help_text="Alias de telDestinataire pour un visiteur.")
+    adresseLivraison = serializers.CharField(required=False, allow_blank=True)
+    repereLivraison = serializers.CharField(required=False, allow_blank=True)
+    idempotencyKey = serializers.CharField(required=False, help_text="Alternative a l'en-tete Idempotency-Key.")
+
+
+class CommandeAnnulerInSerializer(serializers.Serializer):
+    motifAnnulation = serializers.CharField(required=False, allow_blank=True)
+
+
+class CommandePreparationInSerializer(serializers.Serializer):
+    statut = serializers.ChoiceField(choices=["EN_PREPARATION", "PRETE"])
+
+
+class AvisCreateInSerializer(serializers.Serializer):
+    note = serializers.IntegerField(min_value=1, max_value=5)
+    idCommande = serializers.UUIDField(help_text="Commande livree contenant ce produit.")
+    commentaire = serializers.CharField(required=False, allow_blank=True)
+
+
+class AvisDeleteInSerializer(serializers.Serializer):
+    idAvis = serializers.UUIDField(required=False, help_text="Peut aussi etre passe en parametre de requete.")
+
+
+class InternalVerifyPinInSerializer(serializers.Serializer):
+    codePin = serializers.CharField()
+
+
+class InternalPaymentConfirmedInSerializer(serializers.Serializer):
+    refTx = serializers.CharField(required=False, help_text="Reference de la transaction de paiement.")
+
+
+class InternalCommandeStatusInSerializer(serializers.Serializer):
+    statut = serializers.CharField()
+
+
+class InternalFournisseurProvisionInSerializer(serializers.Serializer):
+    idUtilisateur = serializers.UUIDField()
+    nomEtablissement = serializers.CharField(required=False)
+    telephone = serializers.CharField(required=False)
+    adresse = serializers.CharField(required=False, allow_blank=True)
+    nomResponsable = serializers.CharField(required=False, allow_blank=True)
