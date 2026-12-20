@@ -9,7 +9,7 @@ from django.db import connections
 from django.http import JsonResponse
 
 
-def reload_drf_settings() -> None:
+def reload_drf_settings(spectacular_settings_dict: dict[str, Any] | None = None) -> None:
     """Force DRF api_settings to re-read Django REST_FRAMEWORK after module load.
 
     Workaround for DRF's api_settings lazily caching an empty user_settings when
@@ -24,6 +24,9 @@ def reload_drf_settings() -> None:
     except ImportError:
         return
     spectacular_settings.reload()
+    # APISettings.reload() relit 'REST_FRAMEWORK' : on reinjecte explicitement SPECTACULAR_SETTINGS.
+    if spectacular_settings_dict is not None:
+        spectacular_settings._user_settings = spectacular_settings_dict
 
 
 def build_base_drf_settings(extra_auth: list[str] | None = None) -> dict[str, Any]:
