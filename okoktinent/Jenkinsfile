@@ -1,7 +1,9 @@
 pipeline {
   agent any
+  options { disableConcurrentBuilds() }
   parameters {
-    booleanParam(name: 'FORCE_DEPLOY_ALL', defaultValue: false, description: 'Rebuild et redeploy même sans changeset')
+    choice(name: 'SERVICE', choices: ['auto', 'full', 'auth', 'boutique', 'paiement', 'livraison', 'notification'],
+           description: 'auto = detection des changements depuis le dernier build reussi ; full = deploiement Elastic Beanstalk complet ; un nom = redeployer ce seul microservice')
   }
   environment {
     AWS_REGION = 'eu-north-1'
@@ -10,24 +12,27 @@ pipeline {
     EB_ENV     = 'okoktinent-prod'
   }
   stages {
-    stage('Build bundle') {
-      when {
-        anyOf {
-          changeset 'okoktinent/**'
-          expression { return params.FORCE_DEPLOY_ALL }
+    stage('Decide') {
+      steps {
+        script {
+          if (params.SERVICE != 'auto') {
+            env.PLAN = params.SERVICE
+          } else {
+            def base = env.GIT_PREVIOUS_SUCCESSFUL_COMMIT ?: sh(script: 'git rev-parse HEAD~1', returnStdout: true).trim()
+            env.PLAN = sh(script: "./okoktinent/infra/scripts/classify_changes.sh ${base} ${env.GIT_COMMIT} || echo full", returnStdout: true).trim().split('\n').last()
+          }
+          echo "Plan de deploiement : ${env.PLAN}  (none = rien, full = tout le projet, sinon liste de microservices)"
         }
       }
+    }
+    stage('Build bundle') {
+      when { expression { env.PLAN == 'full' } }
       steps {
         sh 'cd okoktinent && ./infra/scripts/package_eb.sh'
       }
     }
-    stage('Deploy to EB') {
-      when {
-        anyOf {
-          changeset 'okoktinent/**'
-          expression { return params.FORCE_DEPLOY_ALL }
-        }
-      }
+    stage('Deploy full (Elastic Beanstalk)') {
+      when { expression { env.PLAN == 'full' } }
       steps {
         sh '''
           VERSION="v-${BUILD_NUMBER}-$(git rev-parse --short HEAD)"
@@ -35,6 +40,12 @@ pipeline {
           aws elasticbeanstalk create-application-version --application-name $EB_APP --version-label $VERSION --source-bundle S3Bucket=$S3_BUCKET,S3Key=$VERSION.zip --region $AWS_REGION
           aws elasticbeanstalk update-environment --application-name $EB_APP --environment-name $EB_ENV --version-label $VERSION --region $AWS_REGION
         '''
+      }
+    }
+    stage('Deploy microservices (cible)') {
+      when { expression { env.PLAN != 'none' && env.PLAN != 'full' } }
+      steps {
+        sh 'SHA=$GIT_COMMIT ./okoktinent/infra/scripts/deploy_service.sh $PLAN'
       }
     }
   }
