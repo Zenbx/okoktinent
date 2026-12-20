@@ -1,13 +1,20 @@
 from datetime import timedelta
+import logging
+import os
 from unittest.mock import patch
 
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
+from django.core.management import call_command
+from django.core.management.base import CommandError
 from django.test import override_settings
 from django.utils import timezone
+from okok_common.middleware import PIIRedactionFilter
+from okok_common.settings_helper import build_https_security_settings
 from rest_framework.test import APITestCase
 
-from accounts.models import CompteUtilisateur, JetonRafraichissement, VerificationOtp
+from accounts.app_key_service import AppKeyService, hash_app_key
+from accounts.models import ApplicationClient, CompteUtilisateur, JetonRafraichissement, JournalActivite, RoleActeur, VerificationOtp
 from accounts.services import _hash_otp
 
 _KEY = rsa.generate_private_key(public_exponent=65537, key_size=2048)
@@ -27,6 +34,9 @@ class _FakeRedisCache:
 
     def get(self, key: str):
         return self.store.get(key)
+
+    def delete(self, key: str):
+        self.store.pop(key, None)
 
 
 @override_settings(JWT_PRIVATE_KEY=_PRIV_PEM, JWT_PUBLIC_KEY=_PUB_PEM)
@@ -228,3 +238,169 @@ class AuthEndpointsTests(APITestCase):
             r_udet = self.client.get(f"/api/v1/users/{client_u['id_utilisateur']}")
             self.assertEqual(r_udet.status_code, 200)
             self.assertNotIn("mot_de_passe_hache", r_udet.data)
+
+
+@override_settings(JWT_PRIVATE_KEY=_PRIV_PEM, JWT_PUBLIC_KEY=_PUB_PEM)
+class AppKeyAndSeedTests(APITestCase):
+    def test_seed_admin_idempotence_and_missing_password(self):
+        with patch.dict(os.environ, {"SEED_ADMIN_TELEPHONE": "+237600000000", "SEED_ADMIN_PASSWORD": ""}, clear=False):
+            with self.assertRaises(CommandError):
+                call_command("seed_admin")
+
+        with patch.dict(
+            os.environ,
+            {"SEED_ADMIN_TELEPHONE": "+237600000000", "SEED_ADMIN_PASSWORD": "SeedAdminPass123!", "SEED_ADMIN_NOM": "SuperAdmin"},
+            clear=False,
+        ):
+            call_command("seed_admin")
+            call_command("seed_admin")
+
+        admins = CompteUtilisateur.objects.filter(role__code_role="ADMIN")
+        self.assertEqual(admins.count(), 1)
+        admin = admins.first()
+        self.assertEqual(admin.statut_compte, "ACTIF")
+        self.assertTrue(admin.doit_changer_mdp)
+        self.assertEqual(admin.telephone, "+237600000000")
+
+    def test_seed_bootstrap_app_key_idempotence(self):
+        with patch.dict(
+            os.environ,
+            {"APP_KEY_PEPPER": "test-pepper-secret", "BOOTSTRAP_APP_KEY": "ok_app_bootstrap_test_token_123456"},
+            clear=False,
+        ):
+            call_command("seed_bootstrap_app_key")
+            call_command("seed_bootstrap_app_key")
+            apps = ApplicationClient.objects.filter(nom="bootstrap")
+            self.assertEqual(apps.count(), 1)
+            self.assertEqual(apps.first().cle_hachee, hash_app_key("ok_app_bootstrap_test_token_123456"))
+            self.assertTrue(AppKeyService.verify("ok_app_bootstrap_test_token_123456"))
+
+    def test_app_key_lifecycle_redis_verify_and_rbac(self):
+        fake_redis = _FakeRedisCache()
+        with override_settings(OKOK_REDIS_CACHE=fake_redis):
+            with patch.dict(
+                os.environ,
+                {
+                    "INTERNAL_SERVICE_TOKEN": "test_s2s_secret",
+                    "APP_KEY_PEPPER": "test-pepper-secret",
+                    "SEED_ADMIN_TELEPHONE": "+237600000000",
+                    "SEED_ADMIN_PASSWORD": "SeedAdminPass123!",
+                },
+                clear=False,
+            ):
+                call_command("seed_admin")
+                # Client non-admin interdit (403)
+                RoleActeur.objects.get_or_create(code_role="CLIENT", defaults={"libelle": "Client", "permissions_json": {}})
+                self.client.post("/api/v1/auth/register", {"nom": "User", "telephone": "+237690009999", "motDePasse": "SecretOkok123!"}, format="json")
+                otp = VerificationOtp.objects.filter(telephone_cible="+237690009999").latest("date_creation")
+                otp.code_hache = _hash_otp("123456")
+                otp.save(update_fields=["code_hache"])
+                self.client.post("/api/v1/auth/verify-otp", {"telephone": "+237690009999", "codeOtp": "123456"}, format="json")
+                user_tok = self.client.post("/api/v1/auth/login", {"telephone": "+237690009999", "motDePasse": "SecretOkok123!"}, format="json").data["accessToken"]
+                self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {user_tok}")
+                self.assertEqual(self.client.get("/api/v1/admin/app-keys").status_code, 403)
+
+                # Admin seed login + creation cle
+                self.client.credentials()
+                admin_tok = self.client.post("/api/v1/auth/login", {"telephone": "+237600000000", "motDePasse": "SeedAdminPass123!"}, format="json").data["accessToken"]
+                self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {admin_tok}")
+
+                r_create = self.client.post("/api/v1/admin/app-keys", {"nom": "front-angular", "description": "SPA Angular"}, format="json")
+                self.assertEqual(r_create.status_code, 201)
+                plain_key = r_create.data["cle"]
+                app_id = r_create.data["id_application"]
+                self.assertTrue(plain_key.startswith("ok_app_"))
+
+                # Duplicate nom -> 409 Conflict
+                self.assertEqual(self.client.post("/api/v1/admin/app-keys", {"nom": "front-angular"}, format="json").status_code, 409)
+
+                # Listing ne doit jamais exposer cle ni cle_hachee
+                r_list = self.client.get("/api/v1/admin/app-keys")
+                self.assertEqual(r_list.status_code, 200)
+                self.assertEqual(len(r_list.data["data"]), 1)
+                self.assertNotIn("cle", r_list.data["data"][0])
+                self.assertNotIn("cle_hachee", r_list.data["data"][0])
+
+                # /internal/app-keys/verify sans token S2S -> 403
+                self.client.credentials()
+                self.assertEqual(self.client.get("/internal/app-keys/verify", HTTP_X_APP_KEY=plain_key).status_code, 403)
+
+                # /internal/app-keys/verify valide -> 204 ; absent -> 401
+                self.assertEqual(
+                    self.client.get(
+                        "/internal/app-keys/verify",
+                        HTTP_X_INTERNAL_SERVICE_TOKEN="test_s2s_secret",
+                        HTTP_X_APP_KEY=plain_key,
+                    ).status_code,
+                    204,
+                )
+                self.assertEqual(
+                    self.client.get(
+                        "/internal/app-keys/verify",
+                        HTTP_X_INTERNAL_SERVICE_TOKEN="test_s2s_secret",
+                    ).status_code,
+                    401,
+                )
+
+                # Rotation invalide ancienne cle dans Redis et active la nouvelle
+                self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {admin_tok}")
+                r_rot = self.client.post(f"/api/v1/admin/app-keys/{app_id}/rotate", {}, format="json")
+                self.assertEqual(r_rot.status_code, 200)
+                new_key = r_rot.data["cle"]
+                self.assertNotEqual(new_key, plain_key)
+
+                self.client.credentials()
+                self.assertEqual(
+                    self.client.get(
+                        "/internal/app-keys/verify",
+                        HTTP_X_INTERNAL_SERVICE_TOKEN="test_s2s_secret",
+                        HTTP_X_APP_KEY=plain_key,
+                    ).status_code,
+                    401,
+                )
+                self.assertEqual(
+                    self.client.get(
+                        "/internal/app-keys/verify",
+                        HTTP_X_INTERNAL_SERVICE_TOKEN="test_s2s_secret",
+                        HTTP_X_APP_KEY=new_key,
+                    ).status_code,
+                    204,
+                )
+
+                # Revocation -> 204 DELETE puis 401 immediat
+                self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {admin_tok}")
+                self.assertEqual(self.client.delete(f"/api/v1/admin/app-keys/{app_id}").status_code, 204)
+                self.client.credentials()
+                self.assertEqual(
+                    self.client.get(
+                        "/internal/app-keys/verify",
+                        HTTP_X_INTERNAL_SERVICE_TOKEN="test_s2s_secret",
+                        HTTP_X_APP_KEY=new_key,
+                    ).status_code,
+                    401,
+                )
+                self.assertTrue(JournalActivite.objects.filter(type_action="CREATION_CLE_APP").exists())
+                self.assertTrue(JournalActivite.objects.filter(type_action="ROTATION_CLE_APP").exists())
+                self.assertTrue(JournalActivite.objects.filter(type_action="REVOCATION_CLE_APP").exists())
+
+    def test_pii_redaction_covers_app_key_and_https_settings(self):
+        filt = PIIRedactionFilter()
+        rec = logging.LogRecord(
+            name="test",
+            level=logging.INFO,
+            pathname=__file__,
+            lineno=1,
+            msg="Header X-App-Key: ok_app_secret123 et cle_application=ok_app_abc",
+            args=(),
+            exc_info=None,
+        )
+        filt.filter(rec)
+        self.assertNotIn("ok_app_secret123", rec.getMessage())
+        self.assertNotIn("ok_app_abc", rec.getMessage())
+
+        with patch.dict(os.environ, {"HTTPS_ENABLED": "true"}, clear=False):
+            sec = build_https_security_settings()
+            self.assertEqual(sec["SECURE_PROXY_SSL_HEADER"], ("HTTP_X_FORWARDED_PROTO", "https"))
+            self.assertEqual(sec["SECURE_HSTS_SECONDS"], 31536000)
+            self.assertTrue(sec["SESSION_COOKIE_SECURE"])
+            self.assertTrue(sec["CSRF_COOKIE_SECURE"])

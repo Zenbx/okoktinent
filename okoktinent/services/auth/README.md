@@ -1,6 +1,7 @@
 # API Microservice `auth` — Authentification, OTP, JWT RS256 & Profils
 
-- **Base URL via Nginx Gateway** : `/api/v1` (direct conteneur : `http://localhost:8080/api/v1`)
+- **Base URL via Nginx Gateway** : `/api/v1` (HTTPS local `https://localhost:8443/api/v1`, HTTP redirigé `301` hors `/healthz`)
+- **Clé d'application (`X-App-Key`)** : exigée par Nginx sur `/api/v1/auth/*` (si `APP_KEY_REQUIRED_ON_LOGIN=true`) et `/api/v1/users*` ; routes `/api/v1/admin/app-keys*` exemptées pour gestion par JWT `ADMIN`.
 - **Format d'erreur standard** : RFC 7807 (`Content-Type: application/problem+json`)
 - **Pagination des listes** : Curseur opaque (`?cursor=<opaque>&limit=20`, max `100`)
 - **Rate Limiting Nginx** : `10 req/min` (`burst=10`) sur `/api/v1/auth/*` ; `30 req/s` (`burst=30`) sur `/api/v1/users/*`
@@ -27,6 +28,10 @@
 | `POST` | `/api/v1/users/staff` | `ADMIN` | Créer un compte `LIVREUR` ou `FOURNISSEUR` (mot de passe 72 h par SMS) | `201`, `403`, `409`, `422` |
 | `PATCH` | `/api/v1/users/staff/{id}` | `ADMIN` | Mettre à jour un compte staff | `200`, `403`, `404`, `409`, `422` |
 | `POST` | `/api/v1/users/{id}/statut` | `ADMIN` | Suspendre (`SUSPENDRE`) ou réactiver (`REACTIVER`) | `200`, `403`, `404`, `409`, `422` |
+| `GET` | `/api/v1/admin/app-keys` | `ADMIN` | Lister les clés d'application (préfixe, statut, jamais le secret) | `200`, `401`, `403` |
+| `POST` | `/api/v1/admin/app-keys` | `ADMIN` | Générer une clé `X-App-Key` (affichée en clair une seule fois) | `201`, `401`, `403`, `409`, `422` |
+| `POST` | `/api/v1/admin/app-keys/{id}/rotate` | `ADMIN` | Rotation immédiate d'une clé active (invalide l'ancienne dans Redis) | `200`, `401`, `403`, `404`, `409` |
+| `DELETE` | `/api/v1/admin/app-keys/{id}` | `ADMIN` | Révoquer immédiatement une clé d'application (purge cache Redis) | `204`, `401`, `403`, `404` |
 
 ---
 
@@ -142,6 +147,16 @@
   > Pour `FOURNISSEUR`, `infosMetier` accepte `nomEtablissement`, `adresse`, `nomResponsable`. Le microservice `auth` provisionne automatiquement le profil métier dans `boutique` ou `livraison`.
 * **`PATCH /api/v1/users/staff/{id}`** : mise à jour `nom`, `prenom`, `telephone`, `email`, `adresse`.
 * **`POST /api/v1/users/{id}/statut`** body `{"action": "SUSPENDRE" | "REACTIVER"}` → révoque instantanément toutes les sessions actives de l'utilisateur en cas de suspension.
+
+### Seed Administrateur & Gestion des Clés d'Application (`/api/v1/admin/app-keys*`)
+* **Commandes de démarrage idempotentes** :
+  * `python manage.py seed_admin` : crée le compte `ADMIN` initial (`SEED_ADMIN_TELEPHONE`, `SEED_ADMIN_PASSWORD`, `doit_changer_mdp=true`) si aucun `ADMIN` n'existe.
+  * `python manage.py seed_bootstrap_app_key` : crée l'entrée `ApplicationClient(nom="bootstrap")` à partir de `BOOTSTRAP_APP_KEY` (hash HMAC-SHA256 + `APP_KEY_PEPPER`) si absente.
+* **Flux d'initialisation** :
+  1. Se connecter via `POST /api/v1/auth/login` en passant `X-App-Key: <BOOTSTRAP_APP_KEY>` (`APP_KEY_REQUIRED_ON_LOGIN=true`).
+  2. Appeler `POST /api/v1/admin/app-keys` (`Authorization: Bearer <admin_jwt>`) avec `{"nom": "front-angular", "description": "Application Angular publique"}` → retourne `201` avec `cle: "ok_app_..."` (affichée une seule fois).
+  3. Transmettre cette clé à l'équipe Frontend puis révoquer `bootstrap` via `DELETE /api/v1/admin/app-keys/{id_bootstrap}`.
+* **`POST /api/v1/admin/app-keys/{id}/rotate`** : remplace la clé en clair et invalide l'ancien hash dans Redis immédiatement.
 
 ---
 
