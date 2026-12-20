@@ -187,6 +187,8 @@ git push -u origin fix/paiement-<sujet>
 
 Puis ouvrir une Pull Request **vers `develop`** (modèle `.github/pull_request_template.md`). Une modification de `okoktinent/shared/` ou `okoktinent/infra/` demande en plus la revue du mainteneur (règle 6.2 de `CONTRIBUTING_GIT.md`), car elle touche tous les services.
 
+Après fusion dans `develop` puis `master`, le pipeline ne déploie que `paiement` (plan `paiement`). Un correctif qui touche aussi `shared/` déclenche à la place un déploiement complet.
+
 ### 6.3 Aligner une branche avec master / develop
 
 ```bash
@@ -213,7 +215,17 @@ git merge origin/develop           # merge, jamais de réécriture d'historique 
 
 ### 7.1 Ce que fait le pipeline
 
-Le job Jenkins `okoktinent` est un pipeline « depuis le dépôt » : branche `master`, fichier `okoktinent/Jenkinsfile`. Sur un push `master` qui modifie `okoktinent/**`, il : 1) construit le bundle `okoktinent-eb-bundle.zip` (`infra/scripts/package_eb.sh`), 2) l'envoie sur S3, 3) crée une version Elastic Beanstalk, 4) la déploie sur `okoktinent-prod`.
+Le job Jenkins `okoktinent` est un pipeline « depuis le dépôt » : branche `master`, fichier `okoktinent/Jenkinsfile`. À chaque push sur `master`, l'étape **Decide** compare le commit au dernier build réussi (`infra/scripts/classify_changes.sh`) et choisit un plan :
+
+| Ce qui a changé | Plan | Effet sur la production |
+|---|---|---|
+| Uniquement `okoktinent/services/<nom>/` (un ou plusieurs services) | liste de services | **Seuls ces conteneurs** sont reconstruits et recréés (`infra/scripts/deploy_service.sh`). Les autres services, Postgres, Redis et Nginx ne redémarrent pas. |
+| `shared/`, `infra/` (hors `infra/scripts/`), `docker-compose.yml`, `.platform/`, `.ebextensions/` | `full` | Déploiement Elastic Beanstalk complet : tous les conteneurs redémarrent. |
+| Documentation, `Jenkinsfile`, `Makefile`, `infra/scripts/` | `none` | Rien n'est déployé. |
+
+Déploiement ciblé : Jenkins envoie une commande SSM à l'instance, qui télécharge l'archive du commit sur GitHub (dépôt public), remplace **seulement** `services/<nom>/`, fait `docker compose build <nom>` puis `up -d --no-deps --force-recreate <nom>`, attend l'état `healthy` et lance les migrations de ce service. Il n'y a pas de retour arrière automatique : en cas d'échec, l'ancien conteneur a été remplacé, il faut corriger et repousser (voir 9).
+
+Paramètre **`SERVICE`** (Build with Parameters) : `auto` (par défaut) = détection ; `full` = tout le projet ; un nom de service = redéployer ce seul service, même sans changement.
 
 ### 7.2 Si le déclenchement automatique ne part pas
 
@@ -221,7 +233,7 @@ Le webhook GitHub peut être en échec (adresse changée, port fermé, délai d�
 
 1. Ouvrir `http://16.192.16.233:8080` et se connecter avec le compte `dev-backend`.
 2. Cliquer sur le job `okoktinent`.
-3. **Build Now** (ou **Build with Parameters** si proposé). Cocher `FORCE_DEPLOY_ALL` si Jenkins ne détecte pas de changement dans `okoktinent/**` (cas du tout premier build ou d'un rejeu).
+3. **Build with Parameters**, puis choisir `SERVICE` : `auto` pour rejouer la détection, un nom de service pour ne redéployer que lui, `full` pour tout le projet. Après la toute première exécution d'un nouveau `Jenkinsfile`, le paramètre n'existe pas encore : lancer d'abord un **Build Now** simple, il apparaît ensuite.
 4. Suivre l'exécution dans **Console Output**.
 
 Droits du compte `dev-backend` : voir le job `okoktinent`, le lancer, l'annuler, consulter son workspace. Il ne peut pas modifier la configuration du job, les identifiants, l'administration de Jenkins, et il ne voit pas les autres jobs.
@@ -267,7 +279,8 @@ Déploiement et AWS :
 Jenkins :
 
 * Ne pas modifier le `Jenkinsfile` pour déployer depuis une autre branche que `master` sans en parler au propriétaire.
-* Ne pas cocher `FORCE_DEPLOY_ALL` « pour voir » : c'est un déploiement réel en production.
+* Ne pas lancer `SERVICE=full` « pour voir » : c'est un déploiement réel en production qui redémarre tous les conteneurs. Pour un seul service, choisir son nom.
+* Ne jamais modifier à la main `/var/app/current` sur l'instance : le déploiement ciblé et le déploiement complet l'écrasent.
 * Ne pas partager le compte `dev-backend`.
 
 ---
@@ -283,6 +296,7 @@ Jenkins :
 | `/docs/schemas/<service>.json` en 500 | Erreur de décorateur ou de réglage DRF | Lancer `make openapi-check` en local : l'erreur y apparaît |
 | Environnement EB rouge après déploiement | Un conteneur ne démarre pas (souvent une erreur d'import) | Reproduire en local (`make up` ou génération de schéma) ; demander les journaux au propriétaire |
 | `password authentication failed for user "svc_..."` | Mot de passe de rôle désaligné avec `.env` | Déjà géré par le hook `postdeploy` : ne pas le supprimer |
+| Build Jenkins en échec à l'étape « Deploy microservices » | Conteneur non `healthy` après remplacement (le journal du build affiche les 30 dernières lignes) | Corriger le code, repousser sur `master` ; en urgence, relancer le build avec `SERVICE=<nom>` sur un commit précédent sain (`git revert` puis push) |
 | `chdir /var/app/staging: no such file` | Deux déploiements enchaînés trop vite | Attendre l'état « Ready » puis redéployer une fois |
 
 ---

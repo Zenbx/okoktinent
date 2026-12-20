@@ -1,4 +1,4 @@
-.PHONY: help keys up down logs migrate views test-all lint package-eb smoke-test
+.PHONY: help keys up down logs migrate views test-all lint package-eb smoke-test openapi-check deploy-service
 
 help:
 	@echo "OkokTinent v4.1 — Cibles locales & Elastic Beanstalk"
@@ -41,6 +41,10 @@ test-all:
 
 openapi-check:
 	./infra/scripts/check_openapi_contract.sh
+
+# Deploiement cible d'un microservice deja pousse sur GitHub : make deploy-service SVC=paiement SHA=<commit>
+deploy-service:
+	SHA=$(SHA) ./infra/scripts/deploy_service.sh $(SVC)
 
 package-eb:
 	./infra/scripts/package_eb.sh
