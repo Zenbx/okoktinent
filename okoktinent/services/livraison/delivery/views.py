@@ -212,12 +212,13 @@ class ZonesView(APIView):
         duree = require_int(request.data.get("dureeMaxMin", 45), "dureeMaxMin", min_val=1)
         arrets = require_int(request.data.get("maxArrets", 2), "maxArrets", min_val=1)
         try:
-            zone = ZoneLivraison.objects.create(
-                nom_zone=nom,
-                tarif_fcfa=tarif,
-                duree_max_min=duree,
-                max_arrets_autorises=arrets,
-            )
+            with transaction.atomic():
+                zone = ZoneLivraison.objects.create(
+                    nom_zone=nom,
+                    tarif_fcfa=tarif,
+                    duree_max_min=duree,
+                    max_arrets_autorises=arrets,
+                )
         except IntegrityError as exc:
             raise ConflictProblem("Une zone portant ce nom existe déjà.") from exc
         return Response(ZoneSerializer(zone).data, status=status.HTTP_201_CREATED)
