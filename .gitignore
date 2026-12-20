@@ -32,6 +32,8 @@ dist/
 .angular/
 playwright-report/
 test-results/
+.npm-cache/
+.tmp/
 
 # LaTeX (fichiers intermediaires de compilation)
 *.aux
