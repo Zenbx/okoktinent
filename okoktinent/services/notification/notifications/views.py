@@ -15,6 +15,7 @@ from .models import ModeleNotification, Notification
 from .serializers import ModeleSerializer, ModeleUpdateSerializer, NotificationSerializer
 
 
+# Tag Swagger commun aux routes de ce module.
 TAG = ["Notifications"]
 
 
