@@ -1,4 +1,4 @@
-"""REST & /internal/* views for Livraison microservice (incl. B-08..B-11, B-14, B-17)."""
+"""Vues REST publiques et vues internes du microservice Livraison."""
 from __future__ import annotations
 
 from datetime import date, time
@@ -18,23 +18,36 @@ from okok_common.exceptions import (
     require_int,
     require_uuid,
 )
+from okok_common.openapi import safe_extend_schema
 from okok_common.pagination import paginate_queryset_response
 from okok_common.permissions import IsInternalService, require_roles
-from rest_framework import status
+from drf_spectacular.types import OpenApiTypes
+from drf_spectacular.utils import OpenApiParameter, inline_serializer
+from rest_framework import serializers, status
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from .models import CreneauHoraire, IncidentLivraison, Livraison, Livreur, ZoneLivraison
 from .serializers import (
+    CreneauCreateSerializer,
     CreneauSerializer,
+    CreneauUpdateSerializer,
+    IncidentCreateSerializer,
+    IncidentDecisionSerializer,
     IncidentSerializer,
+    LivraisonAnnulerSerializer,
     LivraisonAdminSerializer,
     LivraisonDisponibleSerializer,
     LivraisonPublicSuiviSerializer,
     LivraisonSerializer,
+    LivraisonTerminerSerializer,
+    LivreurDisponibiliteSerializer,
     LivreurMeSerializer,
+    PositionGpsInputSerializer,
+    ZoneCreateSerializer,
     ZoneSerializer,
+    ZoneUpdateSerializer,
     resolve_live_gps,
 )
 from .services import LivraisonService
@@ -66,6 +79,16 @@ class CreneauxView(APIView):
     def get_permissions(self):
         return [require_roles("ADMIN")()] if self.request.method == "POST" else [AllowAny()]
 
+    @safe_extend_schema(
+        tags=["Livraison - Créneaux et zones (administration)"],
+        summary="Lister les créneaux de livraison",
+        description="Retourne les créneaux horaires de livraison. Par défaut seuls les créneaux actifs sont renvoyés ; un filtre par date permet de voir les créneaux disponibles un jour donné. Les créneaux inactifs ne sont visibles que si inclureInactifs vaut true (réservé à l'administration).",
+        responses=CreneauSerializer(many=True),
+        parameters=[
+            OpenApiParameter("inclureInactifs", type=bool, location=OpenApiParameter.QUERY, required=False, description="true pour inclure les créneaux désactivés (administrateur uniquement)."),
+            OpenApiParameter("dateCible", type=str, location=OpenApiParameter.QUERY, required=False, description="Date au format AAAA-MM-JJ pour ne voir que les créneaux ouverts ce jour-là."),
+        ],
+    )
     def get(self, request):
         include_inactive = request.query_params.get("inclureInactifs", "").lower() == "true"
         if include_inactive and not _is_admin(request):
@@ -81,6 +104,13 @@ class CreneauxView(APIView):
             )
         return paginate_queryset_response(qs, request, CreneauSerializer)
 
+    @safe_extend_schema(
+        tags=["Livraison - Créneaux et zones (administration)"],
+        summary="Créer un créneau de livraison",
+        description="Crée un créneau horaire récurrent (jour de la semaine) ou exceptionnel (date précise) avec sa capacité maximale. Refusé si le créneau chevauche un créneau existant. Réservé à l'administrateur.",
+        request=CreneauCreateSerializer,
+        responses={201: CreneauSerializer},
+    )
     def post(self, request):
         if "heureDebut" not in request.data or "heureFin" not in request.data:
             raise UnprocessableProblem("heureDebut et heureFin sont requis.")
@@ -109,6 +139,16 @@ class CreneauxView(APIView):
 class CreneauDetailView(APIView):
     permission_classes = [require_roles("ADMIN")]
 
+    @safe_extend_schema(
+        tags=["Livraison - Créneaux et zones (administration)"],
+        summary="Modifier un créneau de livraison",
+        description="Modifie les horaires, la capacité ou le statut (ACTIF/INACTIF) d'un créneau. La capacité ne peut pas descendre sous les réservations en cours et un créneau réservé ne peut pas être désactivé. Réservé à l'administrateur.",
+        request=CreneauUpdateSerializer,
+        responses={200: CreneauSerializer},
+        parameters=[
+            OpenApiParameter("id_creneau", type=str, location=OpenApiParameter.PATH, description="Identifiant du créneau."),
+        ],
+    )
     def patch(self, request, id_creneau: str):
         cr = CreneauHoraire.objects.filter(id_creneau=id_creneau).first()
         if not cr:
@@ -131,7 +171,7 @@ class CreneauDetailView(APIView):
             if new_st not in ("ACTIF", "INACTIF"):
                 raise UnprocessableProblem("statutCreneau invalide (ACTIF ou INACTIF).")
             if new_st == "INACTIF" and cr.reservations_actuelles > 0:
-                raise ConflictProblem("Impossible de désactiver un créneau ayant des réservations en cours (UC-22 3b).")
+                raise ConflictProblem("Impossible de désactiver un créneau ayant des réservations en cours.")
             cr.statut_creneau = new_st
         cr.save()
         return Response(CreneauSerializer(cr).data, status=status.HTTP_200_OK)
@@ -141,6 +181,15 @@ class ZonesView(APIView):
     def get_permissions(self):
         return [require_roles("ADMIN")()] if self.request.method == "POST" else [AllowAny()]
 
+    @safe_extend_schema(
+        tags=["Livraison - Créneaux et zones (administration)"],
+        summary="Lister les zones de livraison",
+        description="Retourne les zones de livraison avec leur tarif, leur durée maximale et le nombre d'arrêts autorisés. Les zones désactivées ne sont affichées que si inclureInactives vaut true.",
+        responses=ZoneSerializer(many=True),
+        parameters=[
+            OpenApiParameter("inclureInactives", type=bool, location=OpenApiParameter.QUERY, required=False, description="true pour inclure les zones désactivées."),
+        ],
+    )
     def get(self, request):
         include_inactive = request.query_params.get("inclureInactives", "").lower() == "true"
         if include_inactive and not _is_admin(request):
@@ -148,6 +197,13 @@ class ZonesView(APIView):
         qs = ZoneLivraison.objects.all() if include_inactive else ZoneLivraison.objects.filter(active=True)
         return paginate_queryset_response(qs, request, ZoneSerializer)
 
+    @safe_extend_schema(
+        tags=["Livraison - Créneaux et zones (administration)"],
+        summary="Créer une zone de livraison",
+        description="Ajoute une zone de livraison avec son tarif en francs CFA. Le nom de la zone doit être unique. Réservé à l'administrateur.",
+        request=ZoneCreateSerializer,
+        responses={201: ZoneSerializer},
+    )
     def post(self, request):
         nom = str(request.data.get("nomZone", "")).strip()
         if not nom:
@@ -168,10 +224,20 @@ class ZonesView(APIView):
 
 
 class ZoneDetailView(APIView):
-    """B-17 : Édition d'une zone de livraison (ADMIN)."""
+    """Édition d'une zone de livraison (ADMIN)."""
 
     permission_classes = [require_roles("ADMIN")]
 
+    @safe_extend_schema(
+        tags=["Livraison - Créneaux et zones (administration)"],
+        summary="Modifier une zone de livraison",
+        description="Met à jour le nom, le tarif, la durée maximale, le nombre d'arrêts ou l'état actif d'une zone. Le nom doit rester unique. Réservé à l'administrateur.",
+        request=ZoneUpdateSerializer,
+        responses={200: ZoneSerializer},
+        parameters=[
+            OpenApiParameter("id_zone", type=str, location=OpenApiParameter.PATH, description="Identifiant de la zone."),
+        ],
+    )
     def patch(self, request, id_zone: str):
         zone = ZoneLivraison.objects.filter(id_zone=id_zone).first()
         if not zone:
@@ -196,16 +262,29 @@ class ZoneDetailView(APIView):
 
 
 class LivreurMeView(APIView):
-    """B-14 : Lecture et bascule de disponibilité du livreur connecté."""
+    """Lecture et bascule de disponibilité du livreur connecté."""
 
     permission_classes = [require_roles("LIVREUR")]
 
+    @safe_extend_schema(
+        tags=["Livraison - Espace livreur"],
+        summary="Consulter mon profil livreur",
+        description="Retourne le profil du livreur connecté : zone principale, véhicule, statut et disponibilité.",
+        responses=LivreurMeSerializer,
+    )
     def get(self, request):
         livreur = Livreur.objects.select_related("zone_principale").filter(id_utilisateur_ref=request.user.id).first()
         if not livreur:
             raise NotFoundProblem("Profil livreur introuvable.")
         return Response(LivreurMeSerializer(livreur).data, status=status.HTTP_200_OK)
 
+    @safe_extend_schema(
+        tags=["Livraison - Espace livreur"],
+        summary="Changer ma disponibilité",
+        description="Permet au livreur connecté de se déclarer disponible ou indisponible. Il ne peut pas se mettre indisponible tant qu'une course est assignée, en cours ou en incident.",
+        request=LivreurDisponibiliteSerializer,
+        responses={200: LivreurMeSerializer},
+    )
     @transaction.atomic
     def patch(self, request):
         livreur = Livreur.objects.select_for_update().select_related("zone_principale").filter(id_utilisateur_ref=request.user.id).first()
@@ -229,19 +308,31 @@ class LivreurMeView(APIView):
 class LivraisonsDisponiblesView(APIView):
     permission_classes = [require_roles("LIVREUR")]
 
+    @safe_extend_schema(
+        tags=["Livraison - Espace livreur"],
+        summary="Lister les courses disponibles",
+        description="Retourne, de façon paginée, les livraisons non encore attribuées que le livreur peut accepter. Les coordonnées du client ne sont pas affichées avant l'acceptation. Refusé si le livreur est suspendu ou indisponible.",
+        responses=LivraisonDisponibleSerializer(many=True),
+    )
     def get(self, request):
         livreur = Livreur.objects.filter(id_utilisateur_ref=request.user.id).first()
         if not livreur or livreur.statut != "ACTIF" or not livreur.disponibilite:
-            raise ForbiddenProblem("Livreur suspendu ou indisponible (UC-17 5g).")
+            raise ForbiddenProblem("Livreur suspendu ou indisponible.")
         qs = Livraison.objects.select_related("zone").filter(statut_livraison="DISPONIBLE", livreur__isnull=True).order_by("date_livraison", "id_livraison")
         return paginate_queryset_response(qs, request, LivraisonDisponibleSerializer)
 
 
 class LivraisonActiveView(APIView):
-    """B-08 : Course active courante du livreur (ou {data: null} si aucune)."""
+    """Course active courante du livreur (ou {data: null} si aucune)."""
 
     permission_classes = [require_roles("LIVREUR")]
 
+    @safe_extend_schema(
+        tags=["Livraison - Espace livreur"],
+        summary="Consulter ma course en cours",
+        description="Retourne la course actuellement assignée au livreur connecté, ou un objet avec data nul s'il n'en a aucune.",
+        responses=LivraisonSerializer,
+    )
     def get(self, request):
         liv = (
             Livraison.objects.select_related("livreur", "zone", "creneau")
@@ -254,10 +345,16 @@ class LivraisonActiveView(APIView):
 
 
 class LivraisonHistoriqueView(APIView):
-    """B-08 : Historique paginé des courses terminées/annulées du livreur."""
+    """Historique paginé des courses terminées/annulées du livreur."""
 
     permission_classes = [require_roles("LIVREUR")]
 
+    @safe_extend_schema(
+        tags=["Livraison - Espace livreur"],
+        summary="Consulter mon historique de courses",
+        description="Retourne, de façon paginée, les courses terminées ou annulées du livreur connecté.",
+        responses=LivraisonSerializer(many=True),
+    )
     def get(self, request):
         qs = (
             Livraison.objects.select_related("livreur", "zone", "creneau")
@@ -268,10 +365,20 @@ class LivraisonHistoriqueView(APIView):
 
 
 class LivraisonTourneeView(APIView):
-    """B-08 : Tournée du livreur pour une date (et créneau optionnel)."""
+    """Tournée du livreur pour une date (et créneau optionnel)."""
 
     permission_classes = [require_roles("LIVREUR")]
 
+    @safe_extend_schema(
+        tags=["Livraison - Espace livreur"],
+        summary="Consulter ma tournée du jour",
+        description="Retourne la tournée du livreur connecté pour une date donnée (aujourd'hui par défaut), éventuellement limitée à un créneau.",
+        responses=LivraisonSerializer(many=True),
+        parameters=[
+            OpenApiParameter("date", type=str, location=OpenApiParameter.QUERY, required=False, description="Date de la tournée (AAAA-MM-JJ)."),
+            OpenApiParameter("creneau", type=str, location=OpenApiParameter.QUERY, required=False, description="Identifiant d'un créneau pour filtrer la tournée."),
+        ],
+    )
     def get(self, request):
         target_date = timezone.localdate()
         if raw_d := request.query_params.get("date"):
@@ -290,10 +397,21 @@ class LivraisonTourneeView(APIView):
 
 
 class LivraisonsAdminListView(APIView):
-    """B-10 : Liste globale des livraisons pour ADMIN / SUPERVISEUR."""
+    """Liste globale des livraisons pour ADMIN / SUPERVISEUR."""
 
     permission_classes = [require_roles("ADMIN", "SUPERVISEUR")]
 
+    @safe_extend_schema(
+        tags=["Livraison - Pilotage administration"],
+        summary="Lister toutes les livraisons",
+        description="Retourne, de façon paginée, l'ensemble des livraisons avec filtres par statut, zone et date. Réservé aux administrateurs et superviseurs.",
+        responses=LivraisonSerializer(many=True),
+        parameters=[
+            OpenApiParameter("statut", type=str, location=OpenApiParameter.QUERY, required=False, description="Statut de livraison (DISPONIBLE, ASSIGNEE, EN_COURS, INCIDENT, LIVREE, ANNULEE)."),
+            OpenApiParameter("zone", type=str, location=OpenApiParameter.QUERY, required=False, description="Identifiant de la zone."),
+            OpenApiParameter("date", type=str, location=OpenApiParameter.QUERY, required=False, description="Date de livraison (AAAA-MM-JJ)."),
+        ],
+    )
     def get(self, request):
         qs = Livraison.objects.select_related("livreur", "zone", "creneau").all()
         if st := request.query_params.get("statut"):
@@ -309,10 +427,19 @@ class LivraisonsAdminListView(APIView):
 
 
 class LivraisonAdminDetailView(APIView):
-    """B-10 : Détail complet d'une livraison pour ADMIN / SUPERVISEUR."""
+    """Détail complet d'une livraison pour ADMIN / SUPERVISEUR."""
 
     permission_classes = [require_roles("ADMIN", "SUPERVISEUR")]
 
+    @safe_extend_schema(
+        tags=["Livraison - Pilotage administration"],
+        summary="Consulter le détail d'une livraison",
+        description="Retourne toutes les informations d'une livraison, avec sa dernière position GPS connue. Réservé aux administrateurs et superviseurs.",
+        responses=LivraisonAdminSerializer,
+        parameters=[
+            OpenApiParameter("id_livraison", type=str, location=OpenApiParameter.PATH, description="Identifiant de la livraison."),
+        ],
+    )
     def get(self, _request, id_livraison: str):
         liv = Livraison.objects.select_related("livreur", "zone", "creneau").filter(id_livraison=id_livraison).first()
         if not liv:
@@ -323,10 +450,19 @@ class LivraisonAdminDetailView(APIView):
 
 
 class IncidentsListView(APIView):
-    """B-10 : Liste paginée des incidents pour ADMIN / SUPERVISEUR."""
+    """Liste paginée des incidents pour ADMIN / SUPERVISEUR."""
 
     permission_classes = [require_roles("ADMIN", "SUPERVISEUR")]
 
+    @safe_extend_schema(
+        tags=["Livraison - Pilotage administration"],
+        summary="Lister les incidents de livraison",
+        description="Retourne, de façon paginée, les incidents signalés pendant les livraisons, filtrables par décision de l'administration.",
+        responses=IncidentSerializer(many=True),
+        parameters=[
+            OpenApiParameter("statut", type=str, location=OpenApiParameter.QUERY, required=False, description="Décision administrative (EN_ANALYSE, REMPLACEMENT, REMBOURSEMENT, AVOIR, CLOTURE, SANS_SUITE)."),
+        ],
+    )
     def get(self, request):
         qs = IncidentLivraison.objects.select_related("livraison").all()
         if st := request.query_params.get("statut"):
@@ -335,10 +471,20 @@ class IncidentsListView(APIView):
 
 
 class IncidentDetailView(APIView):
-    """B-10 : Enregistrement de la décision admin sur un incident."""
+    """Enregistrement de la décision admin sur un incident."""
 
     permission_classes = [require_roles("ADMIN", "SUPERVISEUR")]
 
+    @safe_extend_schema(
+        tags=["Livraison - Pilotage administration"],
+        summary="Enregistrer la décision sur un incident",
+        description="Enregistre la décision prise par l'administration sur un incident (remplacement, remboursement, avoir, clôture...) avec un commentaire facultatif.",
+        request=IncidentDecisionSerializer,
+        responses={200: IncidentSerializer},
+        parameters=[
+            OpenApiParameter("id_incident", type=str, location=OpenApiParameter.PATH, description="Identifiant de l'incident."),
+        ],
+    )
     def patch(self, request, id_incident: str):
         inc = IncidentLivraison.objects.select_related("livraison").filter(id_incident=id_incident).first()
         if not inc:
@@ -356,6 +502,15 @@ class IncidentDetailView(APIView):
 class LivraisonAccepterView(APIView):
     permission_classes = [require_roles("LIVREUR")]
 
+    @safe_extend_schema(
+        tags=["Livraison - Espace livreur"],
+        summary="Accepter une course",
+        description="Le livreur connecté prend en charge une livraison disponible. La livraison lui est alors assignée et ses coordonnées de contact deviennent visibles.",
+        responses=LivraisonSerializer,
+        parameters=[
+            OpenApiParameter("id_livraison", type=str, location=OpenApiParameter.PATH, description="Identifiant de la livraison."),
+        ],
+    )
     def post(self, request, id_livraison: str):
         liv = LivraisonService.accept_delivery(id_livraison=str(id_livraison), id_utilisateur_livreur=request.user.id)
         return Response(LivraisonSerializer(liv).data, status=status.HTTP_200_OK)
@@ -364,6 +519,16 @@ class LivraisonAccepterView(APIView):
 class LivraisonPositionView(APIView):
     permission_classes = [require_roles("LIVREUR")]
 
+    @safe_extend_schema(
+        tags=["Livraison - Espace livreur"],
+        summary="Envoyer ma position GPS",
+        description="Enregistre la position actuelle du livreur pendant une course, pour le suivi en temps réel par le client et l'administration.",
+        request=PositionGpsInputSerializer,
+        responses={200: OpenApiTypes.OBJECT},
+        parameters=[
+            OpenApiParameter("id_livraison", type=str, location=OpenApiParameter.PATH, description="Identifiant de la livraison."),
+        ],
+    )
     def post(self, request, id_livraison: str):
         liv = Livraison.objects.select_related("livreur").filter(id_livraison=id_livraison).first()
         if not liv:
@@ -390,6 +555,17 @@ class LivraisonPositionView(APIView):
 class LivraisonSuiviView(APIView):
     permission_classes = [AllowAny]
 
+    @safe_extend_schema(
+        tags=["Livraison - Suivi client"],
+        summary="Suivre une livraison (par identifiant)",
+        description="Suivi public d'une livraison, sans connexion. Le numéro de référence de la commande et le téléphone du client doivent être fournis pour prouver l'identité du demandeur.",
+        responses=LivraisonPublicSuiviSerializer,
+        parameters=[
+            OpenApiParameter("id_livraison", type=str, location=OpenApiParameter.PATH, description="Identifiant de la livraison."),
+            OpenApiParameter("reference", type=str, location=OpenApiParameter.QUERY, required=False, description="Référence de la commande."),
+            OpenApiParameter("telephone", type=str, location=OpenApiParameter.QUERY, required=False, description="Téléphone du client utilisé à la commande."),
+        ],
+    )
     def get(self, request, id_livraison: str):
         liv = Livraison.objects.filter(id_livraison=id_livraison).first()
         if not liv:
@@ -407,10 +583,20 @@ class LivraisonSuiviView(APIView):
 
 
 class LivraisonSuiviRefView(APIView):
-    """B-11 : Suivi public par référence de commande + téléphone (sans UUID dans l'URL)."""
+    """Suivi public par référence de commande + téléphone (sans UUID dans l'URL)."""
 
     permission_classes = [AllowAny]
 
+    @safe_extend_schema(
+        tags=["Livraison - Suivi client"],
+        summary="Suivre une livraison (par référence)",
+        description="Suivi public d'une livraison à partir de la référence de commande et du téléphone du client, sans avoir besoin de connaître l'identifiant technique.",
+        responses=LivraisonPublicSuiviSerializer,
+        parameters=[
+            OpenApiParameter("reference", type=str, location=OpenApiParameter.QUERY, required=True, description="Référence de la commande."),
+            OpenApiParameter("telephone", type=str, location=OpenApiParameter.QUERY, required=True, description="Téléphone du client utilisé à la commande."),
+        ],
+    )
     def get(self, request):
         ref = request.query_params.get("reference", "").strip()
         tel = request.query_params.get("telephone", "").strip()
@@ -425,6 +611,16 @@ class LivraisonSuiviRefView(APIView):
 class LivraisonTerminerView(APIView):
     permission_classes = [require_roles("LIVREUR")]
 
+    @safe_extend_schema(
+        tags=["Livraison - Espace livreur"],
+        summary="Terminer une livraison",
+        description="Clôture la course après remise au client : le livreur saisit le code PIN du client, la température à l'arrivée (60 °C minimum pour la chaîne du chaud) et l'état du scellé.",
+        request=LivraisonTerminerSerializer,
+        responses={200: LivraisonSerializer},
+        parameters=[
+            OpenApiParameter("id_livraison", type=str, location=OpenApiParameter.PATH, description="Identifiant de la livraison."),
+        ],
+    )
     def post(self, request, id_livraison: str):
         liv = Livraison.objects.select_related("livreur").filter(id_livraison=id_livraison).first()
         if not liv:
@@ -451,6 +647,16 @@ class LivraisonTerminerView(APIView):
 class LivraisonIncidentsView(APIView):
     permission_classes = [require_roles("LIVREUR", "ADMIN", "SUPERVISEUR")]
 
+    @safe_extend_schema(
+        tags=["Livraison - Espace livreur"],
+        summary="Signaler un incident de livraison",
+        description="Déclare un incident (retard, client absent, colis endommagé, chaîne du chaud rompue...). La livraison passe en statut INCIDENT ; si le repas est perdu, un remboursement est demandé au service de paiement.",
+        request=IncidentCreateSerializer,
+        responses={201: IncidentSerializer},
+        parameters=[
+            OpenApiParameter("id_livraison", type=str, location=OpenApiParameter.PATH, description="Identifiant de la livraison."),
+        ],
+    )
     @transaction.atomic
     def post(self, request, id_livraison: str):
         liv = Livraison.objects.select_for_update().select_related("livreur").filter(id_livraison=id_livraison).first()
@@ -506,6 +712,16 @@ class LivraisonIncidentsView(APIView):
 class LivraisonAnnulerView(APIView):
     permission_classes = [require_roles("ADMIN", "LIVREUR")]
 
+    @safe_extend_schema(
+        tags=["Livraison - Espace livreur"],
+        summary="Annuler une livraison",
+        description="Annule une livraison. Un livreur ne peut annuler que sa propre course ; l'administrateur peut annuler n'importe laquelle. Un motif peut être indiqué.",
+        request=LivraisonAnnulerSerializer,
+        responses={200: LivraisonSerializer},
+        parameters=[
+            OpenApiParameter("id_livraison", type=str, location=OpenApiParameter.PATH, description="Identifiant de la livraison."),
+        ],
+    )
     def post(self, request, id_livraison: str):
         updated = LivraisonService.cancel_delivery(
             id_livraison=str(id_livraison),
@@ -521,6 +737,15 @@ class InternalCreneauDispoView(APIView):
     authentication_classes = []
     permission_classes = [IsInternalService]
 
+    @safe_extend_schema(
+        tags=["Livraison - Services internes"],
+        summary="Vérifier la disponibilité d'un créneau (interne)",
+        description="Appelé par le service Boutique pour savoir s'il reste des places sur un créneau.",
+        responses=OpenApiTypes.OBJECT,
+        parameters=[
+            OpenApiParameter("id_creneau", type=str, location=OpenApiParameter.PATH, description="Identifiant du créneau."),
+        ],
+    )
     def get(self, _request, id_creneau: str):
         cr = CreneauHoraire.objects.filter(id_creneau=id_creneau, statut_creneau="ACTIF").first()
         if not cr:
@@ -533,6 +758,16 @@ class InternalCreneauReserveView(APIView):
     authentication_classes = []
     permission_classes = [IsInternalService]
 
+    @safe_extend_schema(
+        tags=["Livraison - Services internes"],
+        summary="Réserver un créneau (interne)",
+        description="Appelé par le service Boutique : réserve temporairement une place sur un créneau pour une commande.",
+        request=inline_serializer("ReservationCreneauIn", {"idCommande": serializers.UUIDField(help_text="Identifiant de la commande."), "ttlMin": serializers.IntegerField(required=False, default=15, min_value=1, max_value=120, help_text="Durée de la réservation en minutes.")}),
+        responses={200: OpenApiTypes.OBJECT, 201: OpenApiTypes.OBJECT},
+        parameters=[
+            OpenApiParameter("id_creneau", type=str, location=OpenApiParameter.PATH, description="Identifiant du créneau."),
+        ],
+    )
     def post(self, request, id_creneau: str):
         id_cmd = require_uuid(request.data.get("idCommande"), "idCommande")
         ttl_min = require_int(request.data.get("ttlMin", 15), "ttlMin", min_val=1, max_val=120)
@@ -551,6 +786,15 @@ class InternalCreneauReleaseView(APIView):
     authentication_classes = []
     permission_classes = [IsInternalService]
 
+    @safe_extend_schema(
+        tags=["Livraison - Services internes"],
+        summary="Libérer un créneau (interne)",
+        description="Appelé par le service Boutique : libère la place réservée pour une commande.",
+        responses={204: None},
+        parameters=[
+            OpenApiParameter("id_creneau", type=str, location=OpenApiParameter.PATH, description="Identifiant du créneau."),
+        ],
+    )
     def delete(self, _request, id_commande: str):
         LivraisonService.release_reservation(id_commande=str(id_commande))
         return Response({"ok": True}, status=status.HTTP_200_OK)
@@ -560,6 +804,15 @@ class InternalZoneDetailView(APIView):
     authentication_classes = []
     permission_classes = [IsInternalService]
 
+    @safe_extend_schema(
+        tags=["Livraison - Services internes"],
+        summary="Consulter une zone (interne)",
+        description="Appelé par le service Boutique pour obtenir le tarif et les règles d'une zone.",
+        responses=ZoneSerializer,
+        parameters=[
+            OpenApiParameter("id_zone", type=str, location=OpenApiParameter.PATH, description="Identifiant de la zone."),
+        ],
+    )
     def get(self, _request, id_zone: str):
         zone = ZoneLivraison.objects.filter(id_zone=id_zone, active=True).first()
         if not zone:
@@ -571,6 +824,13 @@ class InternalLivraisonCreateView(APIView):
     authentication_classes = []
     permission_classes = [IsInternalService]
 
+    @safe_extend_schema(
+        tags=["Livraison - Services internes"],
+        summary="Créer une livraison (interne)",
+        description="Appelé par le service Boutique à la confirmation d'une commande : crée la livraison avec le créneau, la zone et les coordonnées du destinataire. Idempotent par commande.",
+        request=inline_serializer("LivraisonCreateIn", {"idCommande": serializers.UUIDField(), "idCreneauRef": serializers.UUIDField(), "idZoneRef": serializers.UUIDField(), "referenceCommande": serializers.CharField(required=False), "idClientRef": serializers.UUIDField(required=False), "fraisLivraison": serializers.DecimalField(max_digits=10, decimal_places=2, required=False), "nomDestinataire": serializers.CharField(required=False), "telDestinataire": serializers.CharField(required=False), "adresseLivraison": serializers.CharField(required=False), "repereLivraison": serializers.CharField(required=False), "nbArticles": serializers.IntegerField(required=False)}),
+        responses={200: LivraisonSerializer, 201: LivraisonSerializer},
+    )
     def post(self, request):
         id_cmd = require_uuid(request.data.get("idCommande"), "idCommande")
         id_creneau = require_uuid(request.data.get("idCreneauRef"), "idCreneauRef")
@@ -600,11 +860,17 @@ class InternalLivraisonCreateView(APIView):
 
 
 class InternalLivraisonByCommandeView(APIView):
-    """B-11 / B-13 : Retourne le suivi public + id_utilisateur_livreur pour Boutique."""
+    """Retourne le suivi public + id_utilisateur_livreur pour Boutique."""
 
     authentication_classes = []
     permission_classes = [IsInternalService]
 
+    @safe_extend_schema(
+        tags=["Livraison - Services internes"],
+        summary="Consulter une livraison par commande (interne)",
+        description="Retourne le suivi public et l'identifiant utilisateur du livreur pour une commande, à destination du service Boutique.",
+        responses=OpenApiTypes.OBJECT,
+    )
     def get(self, _request, id_commande: str):
         liv = Livraison.objects.select_related("livreur").filter(id_commande_ref=id_commande).first()
         if not liv:
@@ -615,11 +881,17 @@ class InternalLivraisonByCommandeView(APIView):
 
 
 class InternalLivraisonStatsView(APIView):
-    """B-18 : Agrégats livraisons en cours & incidents ouverts pour le tableau de bord Admin."""
+    """Agrégats livraisons en cours & incidents ouverts pour le tableau de bord Admin."""
 
     authentication_classes = []
     permission_classes = [IsInternalService]
 
+    @safe_extend_schema(
+        tags=["Livraison - Services internes"],
+        summary="Statistiques de livraison (interne)",
+        description="Retourne le nombre de livraisons en cours et d'incidents ouverts pour le tableau de bord administrateur.",
+        responses=OpenApiTypes.OBJECT,
+    )
     def get(self, _request):
         return Response(
             {
@@ -634,6 +906,13 @@ class InternalLivreurProvisionView(APIView):
     authentication_classes = []
     permission_classes = [IsInternalService]
 
+    @safe_extend_schema(
+        tags=["Livraison - Services internes"],
+        summary="Créer ou mettre à jour un livreur (interne)",
+        description="Appelé par le service Auth lors de la création d'un compte livreur : crée ou met à jour son profil dans la zone indiquée (zone par défaut sinon).",
+        request=inline_serializer("LivreurProvisionIn", {"idUtilisateur": serializers.UUIDField(), "idZone": serializers.UUIDField(required=False), "nom": serializers.CharField(required=False), "prenom": serializers.CharField(required=False), "telephone": serializers.CharField(required=False), "vehicule": serializers.CharField(required=False, default="Mototaxi"), "plaque": serializers.CharField(required=False)}),
+        responses={200: OpenApiTypes.OBJECT, 201: OpenApiTypes.OBJECT},
+    )
     def post(self, request):
         uid = require_uuid(request.data.get("idUtilisateur"), "idUtilisateur")
         zone = None
