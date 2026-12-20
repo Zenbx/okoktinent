@@ -62,4 +62,4 @@ OKOK_REDIS_CACHE = build_redis_client("REDIS_CACHE_URL")
 
 LOGGING = build_logging_config()
 globals().update(build_https_security_settings())
-reload_drf_settings()
+reload_drf_settings(SPECTACULAR_SETTINGS)
