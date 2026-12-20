@@ -50,7 +50,7 @@ class LivraisonTests(APITestCase):
 
         # 2. Internal endpoints: zone fee, livreur provision, slot reservation & TTL expiry reclamation
         self.client.credentials()
-        self.assertEqual(self.client.get(f"/internal/zones/{zone.id_zone}", HTTP_X_INTERNAL_SERVICE_TOKEN="test-s2s-secret").data["tarif_fcfa"], 1000)
+        self.assertEqual(int(self.client.get(f"/internal/zones/{zone.id_zone}", HTTP_X_INTERNAL_SERVICE_TOKEN="test-s2s-secret").data["tarif_fcfa"]), 1000)
         self.assertEqual(
             self.client.post("/internal/livreurs", {"idUtilisateur": livreur_user_id, "idZone": str(zone.id_zone), "nom": "Tchoupo", "telephone": "+237691111111"}, HTTP_X_INTERNAL_SERVICE_TOKEN="test-s2s-secret", format="json").status_code,
             201,
