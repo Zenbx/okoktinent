@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>OkokTinent API — Swagger UI</title>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/swagger-ui-dist@5/swagger-ui.css" />
+  <style>
+    body { margin: 0; background: #fafafa; }
+    .swagger-ui .topbar { background-color: #164e3f; }
+  </style>
+</head>
+<body>
+  <div id="swagger-ui"></div>
+  <script src="https://cdn.jsdelivr.net/npm/swagger-ui-dist@5/swagger-ui-bundle.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/swagger-ui-dist@5/swagger-ui-standalone-preset.js"></script>
+  <script>
+    window.onload = function () {
+      window.ui = SwaggerUIBundle({
+        urls: [
+          { url: "/docs/schemas/auth.json", name: "1. Auth (Comptes, OTP, JWT, RBAC)" },
+          { url: "/docs/schemas/boutique.json", name: "2. Boutique (Menus, Produits, Panier, Commandes, Promos)" },
+          { url: "/docs/schemas/paiement.json", name: "3. Paiement (MoMo, OM, Cash, Remboursements)" },
+          { url: "/docs/schemas/livraison.json", name: "4. Livraison (Créneaux, Zones, Courses GPS, Incidents)" },
+          { url: "/docs/schemas/notification.json", name: "5. Notification (Boîte IN_APP, Modèles)" }
+        ],
+        "urls.primaryName": "1. Auth (Comptes, OTP, JWT, RBAC)",
+        dom_id: "#swagger-ui",
+        deepLinking: true,
+        persistAuthorization: true,
+        presets: [
+          SwaggerUIBundle.presets.apis,
+          SwaggerUIStandalonePreset
+        ],
+        layout: "StandaloneLayout"
+      });
+    };
+  </script>
+</body>
+</html>

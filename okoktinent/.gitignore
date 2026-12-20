@@ -4,7 +4,10 @@
 !.env.example
 secrets/
 *.pem
+*.crt
+*.key
 !shared/**/*.pem
+infra/nginx/certs/
 
 # Python / Django
 __pycache__/
@@ -17,6 +20,7 @@ htmlcov/
 .mypy_cache/
 .ruff_cache/
 *.sqlite3
+*.zip
 staticfiles/
 media/
 

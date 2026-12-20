@@ -15,7 +15,9 @@ make migrate   # Exécute les migrations des 5 schémas isolés
 make views     # Crée les 4 vues PostgreSQL lecture seule pour le module IA
 ```
 
-* **URL d'accès unique côté Frontend** : `http://localhost:8080/api/v1` (Nginx).
+* **URL d'accès unique côté Frontend** : `https://localhost:8443/api/v1` (HTTPS Nginx local auto-signé, redirection depuis `http://localhost:8080`) ou `https://<VOTRE_DOMAINE_OU_EB>/api/v1` en production/AWS.
+* **Swagger UI unifié** : `/docs` (boutons **Authorize** pour `AppKeyAuth` + `BearerAuth`).
+* **En-tête applicatif obligatoire (`X-App-Key`)** : pour communiquer avec l'API depuis n'importe quelle IP ou domaine Frontend, toute requête `/api/v1/*` (hors `/api/v1/admin/app-keys*` et webhooks) doit inclure l'en-tête HTTP **`X-App-Key: <cle_application>`** générée par un administrateur.
 * **Ne jamais appeler directement** les ports internes ni les chemins `/internal/*` (bloqués `403` par Nginx).
 * **Documentation détaillée par service** :
   * [services/auth/README.md](services/auth/README.md) — Inscription, OTP, JWT RS256, Profils, Staff
@@ -26,20 +28,26 @@ make views     # Crée les 4 vues PostgreSQL lecture seule pour le module IA
 
 ---
 
-## 2. Configuration Angular (`proxy.conf.json`)
+## 2. Configuration Angular (`proxy.conf.json`) & CORS HTTPS
 
-Pour éviter tout problème CORS en développement (`ng serve`), configurer un proxy dans `angular.json` pointant vers Nginx `:8080` :
+### En développement (`ng serve`)
+Pour éviter les problèmes de certificat auto-signé en local, pointer le proxy Angular vers Nginx `:8443` avec `"secure": false` :
 
 ```json
 {
   "/api/v1": {
-    "target": "http://localhost:8080",
+    "target": "https://localhost:8443",
     "secure": false,
     "changeOrigin": true
   }
 }
 ```
 Lancer ensuite : `ng serve --proxy-config proxy.conf.json`.
+
+### En production / intégration multi-IP (HTTPS + CORS)
+* Nginx gère centralement CORS (`CORS_ALLOW_ORIGIN`) et accepte les requêtes preflight `OPTIONS` (`204`) depuis toute IP ou origine autorisée pour les en-têtes `Authorization`, `Content-Type`, `X-App-Key`, `Idempotency-Key`, `X-Correlation-ID` et `X-Visitor-Token`.
+* Configurer `environment.prod.ts` avec l'URL HTTPS publique (`https://api.okoktinent.cm/api/v1` ou URL Elastic Beanstalk HTTPS) et injecter l'`appKey` générée par l'administrateur.
+* *Note sécurité SPA vs BFF* : dans une SPA Angular pure navigateur, `X-App-Key` est visible dans le trafic réseau/JS (filtrage applicatif & révocation rapide) et ne remplace pas le JWT RS256 utilisateur ; en mode Angular SSR / BFF, conserver `X-App-Key` exclusivement côté serveur Node.
 
 ---
 
@@ -60,6 +68,16 @@ Lancer ensuite : `ng serve --proxy-config proxy.conf.json`.
 ### C. `Idempotency-Key` sur Commandes & Paiements
 * Avant d'appeler `POST /api/v1/commandes` ou `POST /api/v1/paiements`, générer un `crypto.randomUUID()` côté client et le placer dans l'en-tête HTTP **`Idempotency-Key`**.
 * Conserver cette même clé tant que l'utilisateur clique sur « Réessayer » pour la même opération afin d'éviter toute double commande ou double débit (`409`).
+
+### D. `appKeyInterceptor` (En-tête obligatoire `X-App-Key`)
+1. Injecter **`X-App-Key: environment.appKey`** sur toutes les requêtes vers `/api/v1/*` (sauf appels admin `/api/v1/admin/app-keys*` si l'administrateur opère sans clé bootstrap).
+2. Si Nginx répond **`401 Unauthorized`** avec `detail` mentionnant `X-App-Key`, vérifier que la clé d'application n'a pas été révoquée ou tournée par l'administrateur (`POST /api/v1/admin/app-keys/{id}/rotate`).
+
+### Obtention de la première clé applicative (Admin)
+1. Récupérer le mot de passe du compte `ADMIN` seedé au démarrage (`SEED_ADMIN_TELEPHONE=+237600000000`) et la clé initiale `BOOTSTRAP_APP_KEY` dans les logs de premier déploiement Elastic Beanstalk.
+2. Se connecter sur `POST /api/v1/auth/login` avec `X-App-Key: <BOOTSTRAP_APP_KEY>` pour obtenir le `Bearer` JWT `ADMIN`.
+3. Appeler `POST /api/v1/admin/app-keys` avec `{"nom": "front-angular"}` et copier la clé retournée **une seule fois** dans `environment.ts` / `environment.prod.ts`.
+4. Révoquer la clé `bootstrap` via `DELETE /api/v1/admin/app-keys/{id_bootstrap}`.
 
 ---
 

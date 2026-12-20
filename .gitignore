@@ -49,6 +49,10 @@ test-results/
 *.bbl
 *.blg
 
+# Archives & bundles de déploiement AWS générés
+*.zip
+okoktinent/okoktinent-eb-bundle.zip
+
 # OS & Editeurs
 .DS_Store
 Thumbs.db
@@ -58,3 +62,12 @@ Thumbs.db
 .vscode/
 !.vscode/extensions.json
 .idea/
+DEMANDE_BACKEND_FRONTEND.md
+REPONSE_BACKEND_FRONTEND.md
+PLAN_LOT2.md
+
+
+# Identifiants locaux (jamais versionnes)
+IDENTIFIANTS_LOCAL.txt
+*.pem
+.netrc

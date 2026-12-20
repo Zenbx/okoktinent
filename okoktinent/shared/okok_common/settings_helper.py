@@ -9,16 +9,49 @@ from django.db import connections
 from django.http import JsonResponse
 
 
+def reload_drf_settings() -> None:
+    """Force DRF api_settings to re-read Django REST_FRAMEWORK after module load.
+
+    Workaround for DRF's api_settings lazily caching an empty user_settings when
+    accessed during Django setup before the service settings module finishes
+    executing. Call once at the end of config/settings.py.
+    """
+    from rest_framework.settings import api_settings
+    if hasattr(api_settings, "_user_settings"):
+        delattr(api_settings, "_user_settings")
+
+
 def build_base_drf_settings(extra_auth: list[str] | None = None) -> dict[str, Any]:
     auth_classes = ["okok_common.auth.RS256JWTAuthentication"]
     if extra_auth:
         auth_classes.extend(extra_auth)
-    return {
+    cfg: dict[str, Any] = {
         "DEFAULT_AUTHENTICATION_CLASSES": auth_classes,
-        "DEFAULT_PERMISSION_CLASSES": ["rest_framework.permissions.IsAuthenticated"],
+        "DEFAULT_PERMISSION_CLASSES": ["rest_framework.permissions.AllowAny"],
         "EXCEPTION_HANDLER": "okok_common.exceptions.rfc7807_exception_handler",
         "DEFAULT_RENDERER_CLASSES": ["rest_framework.renderers.JSONRenderer"],
         "UNAUTHENTICATED_USER": None,
+        "UNAUTHENTICATED_TOKEN": None,
+    }
+    import importlib.util
+
+    if importlib.util.find_spec("drf_spectacular") is not None:
+        cfg["DEFAULT_SCHEMA_CLASS"] = "drf_spectacular.openapi.AutoSchema"
+    return cfg
+
+
+def build_https_security_settings() -> dict[str, Any]:
+    """Return HTTPS proxy, HSTS, and secure cookie settings when HTTPS_ENABLED=true."""
+    if os.environ.get("HTTPS_ENABLED", "false").lower() != "true":
+        return {}
+    return {
+        "SECURE_PROXY_SSL_HEADER": ("HTTP_X_FORWARDED_PROTO", "https"),
+        "SECURE_HSTS_SECONDS": 31536000,
+        "SECURE_HSTS_INCLUDE_SUBDOMAINS": True,
+        "SECURE_CONTENT_TYPE_NOSNIFF": True,
+        "X_FRAME_OPTIONS": "DENY",
+        "SESSION_COOKIE_SECURE": True,
+        "CSRF_COOKIE_SECURE": True,
     }
 
 

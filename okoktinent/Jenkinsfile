@@ -1,0 +1,41 @@
+pipeline {
+  agent any
+  parameters {
+    booleanParam(name: 'FORCE_DEPLOY_ALL', defaultValue: false, description: 'Rebuild et redeploy même sans changeset')
+  }
+  environment {
+    AWS_REGION = 'eu-north-1'
+    S3_BUCKET  = 'okoktinent-eb-artifacts-320419634672'
+    EB_APP     = 'okoktinent'
+    EB_ENV     = 'okoktinent-prod'
+  }
+  stages {
+    stage('Build bundle') {
+      when {
+        anyOf {
+          changeset 'okoktinent/**'
+          expression { return params.FORCE_DEPLOY_ALL }
+        }
+      }
+      steps {
+        sh 'cd okoktinent && ./infra/scripts/package_eb.sh'
+      }
+    }
+    stage('Deploy to EB') {
+      when {
+        anyOf {
+          changeset 'okoktinent/**'
+          expression { return params.FORCE_DEPLOY_ALL }
+        }
+      }
+      steps {
+        sh '''
+          VERSION="v-${BUILD_NUMBER}-$(git rev-parse --short HEAD)"
+          aws s3 cp okoktinent/okoktinent-eb-bundle.zip s3://$S3_BUCKET/$VERSION.zip --region $AWS_REGION
+          aws elasticbeanstalk create-application-version --application-name $EB_APP --version-label $VERSION --source-bundle S3Bucket=$S3_BUCKET,S3Key=$VERSION.zip --region $AWS_REGION
+          aws elasticbeanstalk update-environment --application-name $EB_APP --environment-name $EB_ENV --version-label $VERSION --region $AWS_REGION
+        '''
+      }
+    }
+  }
+}

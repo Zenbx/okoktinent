@@ -1,0 +1,68 @@
+name: Deploy Okoktinent to AWS Elastic Beanstalk
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment_name:
+        description: "Nom de l'environnement Elastic Beanstalk cible (ex: okoktinent-test)"
+        required: false
+        type: string
+  push:
+    tags:
+      - "v*-backend"
+
+jobs:
+  deploy-elastic-beanstalk:
+    name: Build bundle, deploy EB & run smoke tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configurer les identifiants AWS
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ secrets.AWS_REGION }}
+
+      - name: Construire okoktinent-eb-bundle.zip
+        working-directory: okoktinent
+        run: |
+          chmod +x infra/scripts/*.sh infra/postgres/init.sh .platform/hooks/predeploy/*.sh .platform/hooks/postdeploy/*.sh
+          ./infra/scripts/package_eb.sh /tmp/okoktinent-eb-bundle.zip
+
+      - name: Uploader la version sur S3 et déployer sur Elastic Beanstalk
+        env:
+          EB_APP: ${{ secrets.EB_APP_NAME }}
+          EB_ENV: ${{ inputs.environment_name || secrets.EB_ENV_NAME }}
+        run: |
+          VERSION_LABEL="okok-$(date +%Y%m%d%H%M%S)-${GITHUB_SHA::7}"
+          EB_BUCKET=$(aws elasticbeanstalk create-storage-location --query S3Bucket --output text)
+          S3_KEY="${EB_APP}/${VERSION_LABEL}.zip"
+
+          aws s3 cp /tmp/okoktinent-eb-bundle.zip "s3://${EB_BUCKET}/${S3_KEY}"
+          aws elasticbeanstalk create-application-version \
+            --application-name "$EB_APP" \
+            --version-label "$VERSION_LABEL" \
+            --source-bundle "S3Bucket=${EB_BUCKET},S3Key=${S3_KEY}"
+
+          aws elasticbeanstalk update-environment \
+            --application-name "$EB_APP" \
+            --environment-name "$EB_ENV" \
+            --version-label "$VERSION_LABEL"
+
+          echo "Attente de la stabilisation de l'environnement $EB_ENV..."
+          aws elasticbeanstalk wait environment-updated \
+            --application-name "$EB_APP" \
+            --environment-name "$EB_ENV"
+
+          EB_CNAME=$(aws elasticbeanstalk describe-environments \
+            --application-name "$EB_APP" \
+            --environment-names "$EB_ENV" \
+            --query "Environments[0].CNAME" --output text)
+          echo "EB_URL=http://${EB_CNAME}" >> "$GITHUB_ENV"
+
+      - name: Exécuter les smoke tests E2E sur l'URL déployée
+        run: |
+          chmod +x okoktinent/infra/scripts/smoke_test.sh
+          ./okoktinent/infra/scripts/smoke_test.sh "$EB_URL"
