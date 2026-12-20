@@ -19,6 +19,11 @@ def reload_drf_settings() -> None:
     from rest_framework.settings import api_settings
     if hasattr(api_settings, "_user_settings"):
         delattr(api_settings, "_user_settings")
+    try:
+        from drf_spectacular.settings import spectacular_settings
+    except ImportError:
+        return
+    spectacular_settings.reload()
 
 
 def build_base_drf_settings(extra_auth: list[str] | None = None) -> dict[str, Any]:
