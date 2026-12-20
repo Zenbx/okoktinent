@@ -36,8 +36,11 @@ views:
 test-all:
 	for s in auth boutique paiement livraison notification; do \
 		echo "=== Testing $$s ==="; \
-		PYTHONPATH=shared:services/$$s USE_SQLITE_FOR_TESTS=1 python3 services/$$s/manage.py test --noinput || exit 1; \
+		(cd services/$$s && PYTHONPATH=../../shared:. USE_SQLITE_FOR_TESTS=1 DJANGO_ENV=test python3 manage.py test --noinput) || exit 1; \
 	done
+
+openapi-check:
+	./infra/scripts/check_openapi_contract.sh
 
 package-eb:
 	./infra/scripts/package_eb.sh

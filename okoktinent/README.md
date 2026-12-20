@@ -5,6 +5,8 @@ Implémentation backend conforme au dossier d'architecture et MLD **`v4.0`** (`d
 > **Périmètre actuel :** socle Docker + PostgreSQL 16 (5 schémas isolés + 4 vues RO `ia_readonly` sans PII) + Redis 7 (broker `AOF`/`noeviction` + cache `allkeys-lru`) + Nginx API Gateway + **5 microservices Django/DRF** (`auth`, `boutique`, `paiement`, `livraison`, `notification`) + suites de tests unitaires/intégration locales.
 > Le frontend Angular 17+, le module IA (lecture seule uniquement sur les 4 vues RO) ainsi que le déploiement et les tests sur instance **EC2** sont exclus de cette étape.
 
+> **Nouveau sur le projet (backend, tests, intégration ou frontend) ?** Lire d'abord [`HANDOVER_DEV.md`](../HANDOVER_DEV.md) : adresses du projet et de Jenkins, accès, procédure Git par microservice, déploiement, tests à écrire et actions à ne pas faire. Il ne contient aucun secret.
+
 ## Arborescence
 
 ```text
