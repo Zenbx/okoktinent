@@ -1,0 +1,145 @@
+#!/usr/bin/env bash
+# Elastic Beanstalk AL2023 predeploy hook : génère/préserve .env sécurisé et clés JWT RS256.
+set -euo pipefail
+
+APP_DIR="/var/app/staging"
+CUR_DIR="/var/app/current"
+cd "$APP_DIR"
+
+mkdir -p "$APP_DIR/infra/keys"
+
+# 1. Préserver les clés RSA existantes lors des redéploiements, sinon en générer
+if [ -f "$CUR_DIR/infra/keys/jwt_private.pem" ] && [ -f "$CUR_DIR/infra/keys/jwt_public.pem" ]; then
+    cp "$CUR_DIR/infra/keys/jwt_private.pem" "$APP_DIR/infra/keys/jwt_private.pem"
+    cp "$CUR_DIR/infra/keys/jwt_public.pem" "$APP_DIR/infra/keys/jwt_public.pem"
+else
+    openssl genrsa -out "$APP_DIR/infra/keys/jwt_private.pem" 2048
+    openssl rsa -in "$APP_DIR/infra/keys/jwt_private.pem" -pubout -out "$APP_DIR/infra/keys/jwt_public.pem"
+fi
+chmod 644 "$APP_DIR/infra/keys/jwt_private.pem" "$APP_DIR/infra/keys/jwt_public.pem"
+
+# 2. Construire .env en préservant les secrets initiaux (PostgreSQL/Redis) et en appliquant les variables EB
+python3 - <<'PY'
+import json
+import os
+import secrets
+import subprocess
+from pathlib import Path
+
+app_dir = Path("/var/app/staging")
+cur_env_file = Path("/var/app/current/.env")
+target_env_file = app_dir / ".env"
+
+env_map: dict[str, str] = {}
+
+def parse_env_file(path: Path) -> dict[str, str]:
+    data: dict[str, str] = {}
+    if not path.exists():
+        return data
+    for raw in path.read_text(encoding="utf-8").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        k, v = line.split("=", 1)
+        data[k.strip()] = v.strip()
+    return data
+
+# Base depuis .env existant (redéploiement sans casser la BDD déjà initialisée)
+env_map.update(parse_env_file(cur_env_file))
+
+# Surcharges depuis la console Elastic Beanstalk (get-config environment)
+try:
+    out = subprocess.check_output(["/opt/elasticbeanstalk/bin/get-config", "environment"], text=True, timeout=5)
+    eb_vars = json.loads(out)
+    for k, v in eb_vars.items():
+        if v is not None and str(v) != "":
+            env_map[str(k)] = str(v)
+except Exception:
+    pass
+
+had_seed_password = bool(env_map.get("SEED_ADMIN_PASSWORD")) and not env_map["SEED_ADMIN_PASSWORD"].startswith("CHANGE_ME")
+had_bootstrap_key = bool(env_map.get("BOOTSTRAP_APP_KEY")) and not env_map["BOOTSTRAP_APP_KEY"].startswith("CHANGE_ME")
+first_seed_creation = not (had_seed_password and had_bootstrap_key)
+
+def ensure_secret(key: str, nbytes: int = 24) -> None:
+    cur = env_map.get(key, "")
+    if not cur or cur.startswith("CHANGE_ME"):
+        env_map[key] = secrets.token_hex(nbytes)
+
+defaults = {
+    "NGINX_HOST_PORT": "80",
+    "NGINX_HTTPS_PORT": "443",
+    "HTTPS_ENABLED": "true",
+    "TLS_MODE": "selfsigned",
+    "CORS_ALLOW_ORIGIN": "*",
+    "APP_KEY_REQUIRED_ON_LOGIN": "true",
+    "SEED_ADMIN_TELEPHONE": "+237600000000",
+    "SEED_ADMIN_NOM": "Administrateur",
+    "POSTGRES_DB": "okoktinent",
+    "POSTGRES_USER": "postgres",
+    "POSTGRES_HOST": "postgres",
+    "POSTGRES_PORT": "5432",
+    "DJANGO_ENV": "production",
+    "DJANGO_DEBUG": "False",
+    "DJANGO_ALLOWED_HOSTS": ".elasticbeanstalk.com,.elb.amazonaws.com,localhost,127.0.0.1,nginx,auth,boutique,paiement,livraison,notification",
+    "PAYMENT_MODE": "SANDBOX",
+    "SMS_PROVIDER": "CONSOLE",
+    "SMS_SENDER_ID": "OkokTinent",
+}
+for k, v in defaults.items():
+    env_map.setdefault(k, v)
+
+for secret_key in (
+    "POSTGRES_PASSWORD",
+    "SVC_AUTH_DB_PASS",
+    "SVC_BOUTIQUE_DB_PASS",
+    "SVC_PAIEMENT_DB_PASS",
+    "SVC_LIVRAISON_DB_PASS",
+    "SVC_NOTIFICATION_DB_PASS",
+    "IA_READONLY_DB_PASS",
+    "REDIS_BROKER_PASSWORD",
+    "REDIS_CACHE_PASSWORD",
+    "DJANGO_SECRET_KEY_AUTH",
+    "DJANGO_SECRET_KEY_BOUTIQUE",
+    "DJANGO_SECRET_KEY_PAIEMENT",
+    "DJANGO_SECRET_KEY_LIVRAISON",
+    "DJANGO_SECRET_KEY_NOTIFICATION",
+    "INTERNAL_SERVICE_TOKEN",
+    "MOMO_WEBHOOK_SECRET",
+    "OM_WEBHOOK_SECRET",
+    "SANDBOX_WEBHOOK_SECRET",
+):
+    ensure_secret(secret_key, 24)
+
+if not env_map.get("APP_KEY_PEPPER") or env_map["APP_KEY_PEPPER"].startswith("CHANGE_ME"):
+    env_map["APP_KEY_PEPPER"] = secrets.token_urlsafe(48)
+
+if not env_map.get("BOOTSTRAP_APP_KEY") or env_map["BOOTSTRAP_APP_KEY"].startswith("CHANGE_ME"):
+    env_map["BOOTSTRAP_APP_KEY"] = f"ok_app_{secrets.token_urlsafe(24)}"
+
+if not env_map.get("SEED_ADMIN_PASSWORD") or env_map["SEED_ADMIN_PASSWORD"].startswith("CHANGE_ME"):
+    env_map["SEED_ADMIN_PASSWORD"] = secrets.token_urlsafe(15)
+
+env_map["REDIS_BROKER_URL"] = f"redis://:{env_map['REDIS_BROKER_PASSWORD']}@redis-broker:6379/0"
+env_map["REDIS_CACHE_URL"] = f"redis://:{env_map['REDIS_CACHE_PASSWORD']}@redis-cache:6379/0"
+
+lines = [f"{k}={v}" for k, v in sorted(env_map.items())]
+target_env_file.write_text("\n".join(lines) + "\n", encoding="utf-8")
+os.chmod(target_env_file, 0o600)
+print(f"Generated {target_env_file} with {len(lines)} entries.")
+
+if first_seed_creation:
+    banner = (
+        "\n===== SEED CREDENTIALS (keep these - shown only once) =====\n"
+        f"SEED_ADMIN_TELEPHONE={env_map['SEED_ADMIN_TELEPHONE']}\n"
+        f"SEED_ADMIN_PASSWORD={env_map['SEED_ADMIN_PASSWORD']}\n"
+        f"BOOTSTRAP_APP_KEY={env_map['BOOTSTRAP_APP_KEY']}\n"
+        "===========================================================\n"
+    )
+    print(banner, flush=True)
+    try:
+        with open("/var/log/eb-engine.log", "a", encoding="utf-8") as logf:
+            logf.write(banner)
+    except Exception:
+        pass
+PY

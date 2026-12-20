@@ -1,13 +1,15 @@
-.PHONY: help keys up down logs migrate views test-all lint
+.PHONY: help keys up down logs migrate views test-all lint package-eb smoke-test
 
 help:
-	@echo "OkokTinent v4.0 — Cibles locales (hors déploiement EC2)"
-	@echo "  make keys       Générer la paire RSA 2048 locale (JWT RS256)"
-	@echo "  make up         Démarrer toute la pile locale (Docker Compose)"
-	@echo "  make migrate    Exécuter les migrations des 5 microservices"
-	@echo "  make views      Créer les 4 vues RO sans PII pour ia_readonly"
-	@echo "  make test-all   Exécuter les tests locaux des 5 microservices"
-	@echo "  make down       Arrêter les conteneurs locaux"
+	@echo "OkokTinent v4.1 — Cibles locales & Elastic Beanstalk"
+	@echo "  make keys         Générer la paire RSA 2048 locale (JWT RS256)"
+	@echo "  make up           Démarrer toute la pile locale (Docker Compose)"
+	@echo "  make migrate      Exécuter les migrations des 5 microservices"
+	@echo "  make views        Créer les 4 vues RO sans PII pour ia_readonly"
+	@echo "  make test-all     Exécuter les tests locaux des 5 microservices"
+	@echo "  make package-eb   Créer okoktinent-eb-bundle.zip pour AWS Elastic Beanstalk"
+	@echo "  make smoke-test   Tester une URL déployée (URL=http://localhost:8080)"
+	@echo "  make down         Arrêter les conteneurs locaux"
 
 keys:
 	./infra/scripts/gen_keys.sh
@@ -36,3 +38,9 @@ test-all:
 		echo "=== Testing $$s ==="; \
 		PYTHONPATH=shared:services/$$s USE_SQLITE_FOR_TESTS=1 python3 services/$$s/manage.py test --noinput || exit 1; \
 	done
+
+package-eb:
+	./infra/scripts/package_eb.sh
+
+smoke-test:
+	./infra/scripts/smoke_test.sh $(or $(URL),http://localhost:8080)

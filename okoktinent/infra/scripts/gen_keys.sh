@@ -17,7 +17,7 @@ open('$OUT_DIR/jwt_public.pem','wb').write(key.public_key().public_bytes(seriali
     if [ ! -f "$OUT_DIR/jwt_public.pem" ] && command -v openssl >/dev/null 2>&1; then
         openssl rsa -in "$OUT_DIR/jwt_private.pem" -pubout -out "$OUT_DIR/jwt_public.pem" 2>/dev/null
     fi
-    chmod 600 "$OUT_DIR/jwt_private.pem"
+    chmod 644 "$OUT_DIR/jwt_private.pem"
     chmod 644 "$OUT_DIR/jwt_public.pem"
     echo "Clés RS256 générées dans $OUT_DIR"
 else
