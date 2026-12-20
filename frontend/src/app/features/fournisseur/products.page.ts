@@ -1,0 +1,104 @@
+import { Component, inject, signal } from '@angular/core';
+import { FormsModule } from '@angular/forms';
+import { RouterLink } from '@angular/router';
+import { dishPhoto } from '../../core/dish';
+import { ApiFacade } from '../../core/api.facade';
+import { detailOf } from '../../core/errors';
+import { fcfa } from '../../core/money';
+import { Produit } from '../../core/models';
+import { ToastService } from '../../core/toast.service';
+
+@Component({
+  selector: 'app-fourn-products-page',
+  imports: [FormsModule, RouterLink],
+  template: `
+    <main class="page-desk">
+      <div class="page-head">
+        <div class="between">
+          <div>
+            <p class="kicker">Cuisine</p>
+            <h1>Mes produits</h1>
+            <p class="muted">Prix, stocks et publication des plats du campus.</p>
+          </div>
+          <a routerLink="/fournisseur/proposer" class="btn">Proposer</a>
+        </div>
+      </div>
+      <div class="grid-3" style="margin-bottom:16px">
+        <article class="card kpi"><span class="tiny">Références</span><strong>{{ produits().length }}</strong></article>
+        <article class="card kpi"><span class="tiny">Publiés</span><strong>{{ count('PUBLIE') }}</strong></article>
+        <article class="card kpi"><span class="tiny">Stock bas</span><strong>{{ bas() }}</strong></article>
+      </div>
+      <div class="prod-grid">
+        @for (p of produits(); track p.id_produit) {
+          <article class="card">
+            <div class="media-row">
+              <img [src]="dishPhoto(p.nom)" [alt]="p.nom" />
+              <div class="between" style="width:100%">
+                <strong>{{ p.nom }}</strong>
+                <span class="chip" [class.warn]="p.stock_disponible <= p.stock_seuil_critique">{{ p.statut_publication }}</span>
+              </div>
+            </div>
+            <p class="tiny">{{ fcfa(p.prix_fcfa) }} · stock {{ p.stock_disponible }} · {{ p.poids_net_g }} g</p>
+            <p class="tiny">{{ p.composition }}</p>
+            <div class="grid-2">
+              <div class="field"><label>Prix</label><input type="number" [(ngModel)]="p.prix_fcfa" /></div>
+              <div class="field"><label>Stock</label><input type="number" [(ngModel)]="p.stock_disponible" /></div>
+            </div>
+            <div class="row wrap">
+              <button class="btn" type="button" (click)="save(p)">Enregistrer</button>
+              <button class="btn-danger" type="button" (click)="remove(p.id_produit)">Retirer</button>
+            </div>
+          </article>
+        }
+      </div>
+    </main>
+  `,
+})
+export class FournisseurProductsPage {
+  private readonly api = inject(ApiFacade);
+  private readonly toast = inject(ToastService);
+  readonly produits = signal<Produit[]>([]);
+  readonly fcfa = fcfa;
+  readonly dishPhoto = dishPhoto;
+
+  count(statut: string): number {
+    return this.produits().filter((p) => p.statut_publication === statut).length;
+  }
+
+  bas(): number {
+    return this.produits().filter((p) => p.stock_disponible <= p.stock_seuil_critique).length;
+  }
+
+  constructor() {
+    void this.load();
+  }
+
+  private async load(): Promise<void> {
+    this.produits.set((await this.api.produits()).data);
+  }
+
+  async save(p: Produit): Promise<void> {
+    try {
+      await this.api.sauverProduit({
+        id_produit: p.id_produit,
+        prix_fcfa: p.prix_fcfa,
+        stock_disponible: Number(p.stock_disponible),
+        version: p.version,
+        nom: p.nom,
+      }, p.id_produit);
+      this.toast.show('Produit mis à jour.');
+      await this.load();
+    } catch (err) {
+      this.toast.show(detailOf(err));
+    }
+  }
+
+  async remove(id: string): Promise<void> {
+    try {
+      await this.api.retirerProduit(id);
+      await this.load();
+    } catch (err) {
+      this.toast.show(detailOf(err));
+    }
+  }
+}

@@ -1,0 +1,104 @@
+import { Component, OnDestroy, inject, signal } from '@angular/core';
+import { RouterLink } from '@angular/router';
+import { ApiFacade } from '../../core/api.facade';
+import { detailOf } from '../../core/errors';
+import { Livraison } from '../../core/models';
+import { ToastService } from '../../core/toast.service';
+import { IconComponent } from '../../shared/icon.component';
+import { MapComponent } from '../../shared/map.component';
+
+@Component({
+  selector: 'app-active-page',
+  imports: [RouterLink, IconComponent, MapComponent],
+  template: `
+    <main class="page">
+      <div class="page-head">
+        <p class="kicker">Livraison</p>
+        <h1>Course en cours</h1>
+      </div>
+      @if (!course()) {
+        <section class="card">
+          <h2>Aucune course active</h2>
+          <p class="muted">Acceptez une course disponible pour afficher la carte, l’appel client et la remise PIN.</p>
+          <div class="actions" style="margin-top:12px">
+            <a routerLink="/livreur/courses" class="btn">Voir les courses</a>
+            <a routerLink="/livreur/historique" class="btn-ghost">Historique</a>
+          </div>
+        </section>
+        <section class="card" style="margin-top:16px">
+          <h2>Courses ouvertes</h2>
+          @if (!ouvertes().length) { <p class="muted">Rien à prendre pour le moment.</p> }
+          @for (c of ouvertes(); track c.id_livraison) {
+            <div class="between" style="padding:10px 0; border-bottom:1px solid var(--line)">
+              <div>
+                <strong>{{ c.reference_commande }}</strong>
+                <p class="tiny">{{ c.nom_destinataire }} · {{ c.quartier }} · {{ c.adresse }}</p>
+              </div>
+              <a routerLink="/livreur/courses" class="tiny">Accepter</a>
+            </div>
+          }
+        </section>
+      } @else {
+        <article class="card stack">
+          <div class="between">
+            <strong>{{ course()!.reference_commande }}</strong>
+            <span class="chip">{{ course()!.statut_livraison }}</span>
+          </div>
+          <p>{{ course()!.nom_destinataire }} · {{ course()!.adresse }}</p>
+          <a class="btn-ghost btn" [href]="'tel:' + course()!.tel_destinataire"><app-icon name="phone" /> Appeler</a>
+          <app-map />
+          @if (course()!.statut_livraison === 'ASSIGNEE') {
+            <button class="btn" type="button" (click)="start()">Démarrer la tournée</button>
+          }
+          <div class="row wrap">
+            <a routerLink="/livreur/remise" class="btn">Remise</a>
+            <a routerLink="/livreur/incident" class="btn-danger">Incident</a>
+            <a routerLink="/livreur/tournee" class="btn-ghost btn">Tournée</a>
+          </div>
+        </article>
+      }
+    </main>
+  `,
+})
+export class ActiveCoursePage implements OnDestroy {
+  private readonly api = inject(ApiFacade);
+  private readonly toast = inject(ToastService);
+  readonly course = signal<Livraison | null>(null);
+  readonly ouvertes = signal<Livraison[]>([]);
+  private gps?: ReturnType<typeof setInterval>;
+
+  constructor() {
+    void this.load();
+    this.gps = setInterval(() => void this.ping(), 30000);
+  }
+
+  ngOnDestroy(): void {
+    if (this.gps) clearInterval(this.gps);
+  }
+
+  private async load(): Promise<void> {
+    this.course.set(await this.api.courseActive());
+    if (!this.course()) this.ouvertes.set((await this.api.coursesDisponibles()).data);
+  }
+
+  async start(): Promise<void> {
+    const c = this.course();
+    if (!c) return;
+    try {
+      await this.api.demarrerCourse(c.id_livraison);
+      await this.load();
+    } catch (err) {
+      this.toast.show(detailOf(err));
+    }
+  }
+
+  private async ping(): Promise<void> {
+    const c = this.course();
+    if (!c || c.statut_livraison !== 'EN_COURS') return;
+    try {
+      await this.api.envoyerPosition(c.id_livraison, 3.8667, 11.5167);
+    } catch {
+      /* le prochain cycle réessaie */
+    }
+  }
+}
