@@ -225,6 +225,8 @@ Le job Jenkins `okoktinent` est un pipeline « depuis le dépôt » : branche `m
 
 Déploiement ciblé : Jenkins envoie une commande SSM à l'instance, qui télécharge l'archive du commit sur GitHub (dépôt public), remplace **seulement** `services/<nom>/`, fait `docker compose build <nom>` puis `up -d --no-deps --force-recreate <nom>`, attend l'état `healthy` et lance les migrations de ce service. Il n'y a pas de retour arrière automatique : en cas d'échec, l'ancien conteneur a été remplacé, il faut corriger et repousser (voir 9).
 
+Validé en réel le 20/12/2026 (build 5, push sur `master` ne touchant que `services/notification/`) : plan `notification`, seuls `notification-1` et `notif-worker-1` ont été recréés ; les autres conteneurs et la version Elastic Beanstalk n'ont pas bougé.
+
 Paramètre **`SERVICE`** (Build with Parameters) : `auto` (par défaut) = détection ; `full` = tout le projet ; un nom de service = redéployer ce seul service, même sans changement.
 
 ### 7.2 Si le déclenchement automatique ne part pas
