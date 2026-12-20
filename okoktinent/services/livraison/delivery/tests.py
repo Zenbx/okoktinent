@@ -151,3 +151,25 @@ class LivraisonTests(APITestCase):
         )
         self.assertEqual(self.client.patch(f"/api/v1/zones/{zone.id_zone}", {"tarifFcfa": 1200, "active": False}, format="json").status_code, 200)
         self.assertEqual(len(self.client.get("/api/v1/zones?inclureInactives=true").data["data"]), 1)
+
+
+class OpenApiContractTests(APITestCase):
+    """Garde-fou : chaque opération d'écriture documente son corps, chaque opération a un résumé clair."""
+
+    def test_schema_contract(self):
+        import re
+
+        from drf_spectacular.generators import SchemaGenerator
+
+        schema = SchemaGenerator().get_schema(request=None, public=True)
+        self.assertTrue(schema["paths"])
+        for path, methods in schema["paths"].items():
+            for method, op in methods.items():
+                if method not in {"get", "post", "put", "patch", "delete"}:
+                    continue
+                where = f"{method.upper()} {path}"
+                self.assertTrue(op.get("summary"), f"summary manquant: {where}")
+                texts = f"{op.get('summary', '')} {op.get('description', '')}"
+                self.assertIsNone(re.search(r"\b(UC|B)-\d", texts), f"code interne dans la doc: {where}")
+                if method in {"post", "put", "patch"} and not path.endswith("/accepter"):
+                    self.assertIn("requestBody", op, f"requestBody manquant: {where}")

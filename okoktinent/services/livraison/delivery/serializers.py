@@ -70,7 +70,7 @@ class LivreurMeSerializer(serializers.ModelSerializer):
 
 
 class LivraisonDisponibleSerializer(serializers.ModelSerializer):
-    """Liste des courses disponibles avant acceptation : pas de téléphone client (B-09)."""
+    """Liste des courses disponibles avant acceptation : pas de téléphone client."""
 
     nom_zone = serializers.CharField(source="zone.nom_zone", read_only=True)
 
@@ -176,3 +176,93 @@ class IncidentSerializer(serializers.ModelSerializer):
             "repas_isole",
             "date_signalement",
         ]
+
+
+class CreneauCreateSerializer(serializers.Serializer):
+    heureDebut = serializers.CharField(help_text="Heure de début du créneau au format HH:MM, par exemple 12:00.")
+    heureFin = serializers.CharField(help_text="Heure de fin du créneau au format HH:MM, par exemple 14:00.")
+    capaciteMax = serializers.IntegerField(
+        required=False, min_value=1, default=20, help_text="Nombre maximal de livraisons acceptées sur ce créneau."
+    )
+    jourSemaine = serializers.IntegerField(
+        required=False, min_value=0, max_value=6, help_text="Jour de la semaine (0 = lundi, 6 = dimanche) pour un créneau récurrent."
+    )
+    dateSpecifique = serializers.DateField(
+        required=False, help_text="Date précise (AAAA-MM-JJ) pour un créneau exceptionnel. Obligatoire si jourSemaine est absent."
+    )
+
+
+class CreneauUpdateSerializer(serializers.Serializer):
+    heureDebut = serializers.CharField(required=False, help_text="Nouvelle heure de début (HH:MM).")
+    heureFin = serializers.CharField(required=False, help_text="Nouvelle heure de fin (HH:MM).")
+    capaciteMax = serializers.IntegerField(
+        required=False, min_value=1, help_text="Nouvelle capacité. Ne peut pas être inférieure aux réservations en cours."
+    )
+    statutCreneau = serializers.ChoiceField(
+        required=False,
+        choices=["ACTIF", "INACTIF"],
+        help_text="ACTIF ou INACTIF. Un créneau ayant des réservations en cours ne peut pas être désactivé.",
+    )
+
+
+class ZoneCreateSerializer(serializers.Serializer):
+    nomZone = serializers.CharField(help_text="Nom unique de la zone de livraison, par exemple Yaoundé Centre.")
+    tarifFcfa = serializers.IntegerField(min_value=1, help_text="Frais de livraison de la zone, en francs CFA.")
+    dureeMaxMin = serializers.IntegerField(
+        required=False, min_value=1, default=45, help_text="Durée maximale d'une livraison dans la zone, en minutes."
+    )
+    maxArrets = serializers.IntegerField(
+        required=False, min_value=1, default=2, help_text="Nombre maximal d'arrêts autorisés dans une même tournée."
+    )
+
+
+class ZoneUpdateSerializer(serializers.Serializer):
+    nomZone = serializers.CharField(required=False, help_text="Nouveau nom de la zone (doit rester unique).")
+    tarifFcfa = serializers.IntegerField(required=False, min_value=1, help_text="Nouveau tarif en francs CFA.")
+    dureeMaxMin = serializers.IntegerField(required=False, min_value=1, help_text="Nouvelle durée maximale en minutes.")
+    maxArrets = serializers.IntegerField(required=False, min_value=1, help_text="Nouveau nombre maximal d'arrêts.")
+    active = serializers.BooleanField(required=False, help_text="Active ou désactive la zone.")
+
+
+class LivreurDisponibiliteSerializer(serializers.Serializer):
+    disponibilite = serializers.BooleanField(
+        help_text="true pour recevoir de nouvelles courses, false pour se mettre indisponible (impossible pendant une course active)."
+    )
+
+
+class IncidentDecisionSerializer(serializers.Serializer):
+    decisionAdmin = serializers.ChoiceField(
+        choices=["EN_ANALYSE", "REMPLACEMENT", "REMBOURSEMENT", "AVOIR", "CLOTURE", "SANS_SUITE"],
+        help_text="Décision prise par l'administration sur l'incident.",
+    )
+    commentaireAdmin = serializers.CharField(required=False, allow_blank=True, help_text="Commentaire libre justifiant la décision.")
+
+
+class PositionGpsInputSerializer(serializers.Serializer):
+    latitude = serializers.DecimalField(max_digits=10, decimal_places=7, help_text="Latitude actuelle du livreur, par exemple 3.8480.")
+    longitude = serializers.DecimalField(max_digits=10, decimal_places=7, help_text="Longitude actuelle du livreur, par exemple 11.5021.")
+
+
+class LivraisonTerminerSerializer(serializers.Serializer):
+    tempArriveeC = serializers.DecimalField(
+        max_digits=5, decimal_places=1, help_text="Température du repas mesurée à l'arrivée, en degrés Celsius (au moins 60 pour la chaîne du chaud)."
+    )
+    integriteScelle = serializers.BooleanField(required=False, default=True, help_text="true si le scellé du colis est intact.")
+    codeRemise = serializers.CharField(help_text="Code PIN communiqué par le client pour valider la remise.")
+
+
+class IncidentCreateSerializer(serializers.Serializer):
+    description = serializers.CharField(help_text="Description de l'incident rencontré pendant la livraison.")
+    typeIncident = serializers.ChoiceField(
+        required=False,
+        default="RETARD",
+        choices=["RETARD", "CLIENT_ABSENT", "COLIS_ENDOMMAGE", "NON_CONFORMITE_CHAINE_CHAUD", "AUTRE"],
+        help_text="Catégorie de l'incident.",
+    )
+    repasIsole = serializers.BooleanField(
+        required=False, default=False, help_text="true si le repas est perdu ou inutilisable, ce qui déclenche un remboursement."
+    )
+
+
+class LivraisonAnnulerSerializer(serializers.Serializer):
+    motifAnnulation = serializers.CharField(required=False, allow_blank=True, help_text="Motif de l'annulation de la livraison.")
