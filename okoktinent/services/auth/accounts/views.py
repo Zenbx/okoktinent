@@ -375,7 +375,7 @@ class UsersListView(APIView):
         description='Liste paginée de tous les comptes (clients et personnel), filtrable par rôle, statut ou texte libre (nom, téléphone). Réservé aux administrateurs. Erreurs : 401, 403.',
         responses={200: ProfileOutSerializer(many=True)},
         tags=[T_ADM],
-        parameters=_params(*_query('role','Filtrer par code de rôle (ex. CLIENT, ADMIN).'), _query('statut','Filtrer par statut de compte (ex. ACTIF, SUSPENDU).'), _query('q','Recherche libre sur le nom, le prénom ou le téléphone.'), *_PAGE()),
+        parameters=_params(_query('role','Filtrer par code de rôle (ex. CLIENT, ADMIN).'), _query('statut','Filtrer par statut de compte (ex. ACTIF, SUSPENDU).'), _query('q','Recherche libre sur le nom, le prénom ou le téléphone.'), *_PAGE()),
     )
     def get(self, request):
         qs = CompteUtilisateur.objects.select_related("role").all()
