@@ -42,6 +42,7 @@ from .models import (
     OffreMenu,
     OffreProduit,
     OffrePromotionnelle,
+    Panier,
     Produit,
     Supplement,
 )
@@ -841,14 +842,15 @@ class ProduitAvisView(APIView):
         if cmd.nom_visiteur:
             auteur_label = cmd.nom_visiteur.split()[0]
         try:
-            avis = Avis.objects.create(
-                produit_id=id_produit,
-                commande=cmd,
-                id_client_ref=request.user.id,
-                auteur_nom=auteur_label,
-                note=note,
-                commentaire=str(request.data.get("commentaire", "")),
-            )
+            with transaction.atomic():
+                avis = Avis.objects.create(
+                    produit_id=id_produit,
+                    commande=cmd,
+                    id_client_ref=request.user.id,
+                    auteur_nom=auteur_label,
+                    note=note,
+                    commentaire=str(request.data.get("commentaire", "")),
+                )
         except IntegrityError as exc:
             raise ConflictProblem("Vous avez déjà déposé un avis pour ce produit sur cette commande.") from exc
         return Response(AvisSerializer(avis).data, status=status.HTTP_201_CREATED)
