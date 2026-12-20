@@ -1,4 +1,4 @@
-"""REST views covering all Auth endpoints (1-to-1 with sequences/activities + UC-01/06/08)."""
+"""Vues REST du service d'authentification : inscription, connexion, profil, personnel et clés d'application."""
 from __future__ import annotations
 
 from django.db.models import Q
@@ -33,6 +33,33 @@ from .serializers import (
 )
 from .services import AuthService
 
+try:
+    from drf_spectacular.types import OpenApiTypes
+    from drf_spectacular.utils import OpenApiParameter
+except ImportError:  # drf-spectacular absent : le schema n'est pas genere
+    OpenApiTypes = OpenApiParameter = None
+
+
+def _query(name: str, description: str, enum: list[str] | None = None):
+    if OpenApiParameter is None:
+        return None
+    return OpenApiParameter(name, OpenApiTypes.STR, OpenApiParameter.QUERY, required=False, description=description, enum=enum)
+
+
+def _params(*items):
+    return [i for i in items if i is not None]
+
+
+_PAGE = lambda: _params(  # noqa: E731
+    OpenApiParameter("cursor", OpenApiTypes.STR, OpenApiParameter.QUERY, required=False, description="Curseur de pagination renvoyé par la réponse précédente.") if OpenApiParameter else None,
+    OpenApiParameter("limit", OpenApiTypes.INT, OpenApiParameter.QUERY, required=False, description="Nombre d'éléments par page (20 par défaut).") if OpenApiParameter else None,
+)
+
+T_PUB = "1. Authentification et compte"
+T_ME = "2. Mon profil"
+T_ADM = "3. Administration des comptes"
+T_KEY = "4. Clés d'application"
+
 
 def _client_ip(request) -> str:
     return request.META.get("HTTP_X_REAL_IP") or request.META.get("REMOTE_ADDR", "")
@@ -41,6 +68,13 @@ def _client_ip(request) -> str:
 class RegisterView(APIView):
     permission_classes = [AllowAny]
 
+    @safe_extend_schema(
+        summary='Créer un compte client',
+        description="Inscrit un nouveau client avec son téléphone et un mot de passe, puis envoie un code OTP par SMS pour valider le numéro. Le compte reste inactif tant que le code n'est pas confirmé. Erreurs : 409 si le téléphone existe déjà, 422 si les données sont invalides.",
+        request=RegisterSerializer,
+        responses={201: ProfileOutSerializer},
+        tags=[T_PUB],
+    )
     def post(self, request):
         ser = RegisterSerializer(data=request.data)
         ser.is_valid(raise_exception=True)
@@ -61,6 +95,13 @@ class RegisterView(APIView):
 class ResendOtpView(APIView):
     permission_classes = [AllowAny]
 
+    @safe_extend_schema(
+        summary='Renvoyer le code OTP',
+        description='Envoie un nouveau code de vérification par SMS au numéro indiqué. Utile si le code a expiré ou si trois essais ont échoué. Erreurs : 404 si le numéro est inconnu, 429 si trop de demandes.',
+        request=ResendOtpSerializer,
+        responses={200: OpenApiTypes.OBJECT},
+        tags=[T_PUB],
+    )
     def post(self, request):
         ser = ResendOtpSerializer(data=request.data)
         ser.is_valid(raise_exception=True)
@@ -71,6 +112,13 @@ class ResendOtpView(APIView):
 class VerifyOtpView(APIView):
     permission_classes = [AllowAny]
 
+    @safe_extend_schema(
+        summary='Valider le numéro de téléphone avec le code OTP',
+        description='Vérifie le code reçu par SMS et active le compte client. Après trois codes erronés, il faut demander un nouveau code. Erreurs : 400 code invalide ou expiré, 404 compte inconnu.',
+        request=VerifyOtpSerializer,
+        responses={200: ProfileOutSerializer},
+        tags=[T_PUB],
+    )
     def post(self, request):
         ser = VerifyOtpSerializer(data=request.data)
         ser.is_valid(raise_exception=True)
@@ -82,6 +130,13 @@ class VerifyOtpView(APIView):
 class LoginView(APIView):
     permission_classes = [AllowAny]
 
+    @safe_extend_schema(
+        summary='Se connecter',
+        description="Authentifie un utilisateur avec son téléphone et son mot de passe et retourne un jeton d'accès (JWT) et un jeton de rafraîchissement. Le jeton d'accès doit ensuite être saisi dans Authorize (BearerAuth). Une clé X-App-Key valide est exigée. Erreurs : 401 identifiants invalides, 403 compte non actif ou clé d'application manquante, 429 trop de tentatives.",
+        request=LoginSerializer,
+        responses={200: OpenApiTypes.OBJECT},
+        tags=[T_PUB],
+    )
     def post(self, request):
         ser = LoginSerializer(data=request.data)
         ser.is_valid(raise_exception=True)
@@ -93,6 +148,13 @@ class LoginView(APIView):
 class ChangePasswordView(APIView):
     permission_classes = [IsAuthenticated]
 
+    @safe_extend_schema(
+        summary='Changer son mot de passe',
+        description="Remplace le mot de passe de l'utilisateur connecté après vérification de l'ancien. Les sessions existantes sont invalidées et, pour un membre du personnel provisoire, le compte est activé. Erreurs : 400 ancien mot de passe incorrect ou identique au nouveau, 401 non connecté.",
+        request=ChangePasswordSerializer,
+        responses={200: ProfileOutSerializer},
+        tags=[T_PUB],
+    )
     def post(self, request):
         user = CompteUtilisateur.objects.select_related("role").filter(id_utilisateur=request.user.id).first()
         if not user:
@@ -113,6 +175,13 @@ class ChangePasswordView(APIView):
 class RefreshView(APIView):
     permission_classes = [AllowAny]
 
+    @safe_extend_schema(
+        summary="Renouveler le jeton d'accès",
+        description="Échange un jeton de rafraîchissement valide contre un nouveau jeton d'accès. Erreurs : 401 jeton expiré, révoqué ou session inactive depuis plus de 30 minutes.",
+        request=RefreshSerializer,
+        responses={200: OpenApiTypes.OBJECT},
+        tags=[T_PUB],
+    )
     def post(self, request):
         ser = RefreshSerializer(data=request.data)
         ser.is_valid(raise_exception=True)
@@ -126,6 +195,13 @@ class RefreshView(APIView):
 class LogoutView(APIView):
     permission_classes = [IsAuthenticated]
 
+    @safe_extend_schema(
+        summary='Se déconnecter',
+        description="Révoque le jeton d'accès courant et, si fourni, le jeton de rafraîchissement. Erreur : 401 si non connecté.",
+        request=LogoutSerializer,
+        responses={200: OpenApiTypes.OBJECT},
+        tags=[T_PUB],
+    )
     def post(self, request):
         ser = LogoutSerializer(data=request.data)
         ser.is_valid(raise_exception=True)
@@ -149,10 +225,23 @@ class UsersMeView(APIView):
             raise ForbiddenProblem(f"Compte {user.statut_compte}. Accès refusé.")
         return user
 
+    @safe_extend_schema(
+        summary='Consulter mon profil',
+        description="Retourne les informations du compte de l'utilisateur connecté. Erreurs : 401 non connecté, 403 compte suspendu ou supprimé, 404 compte introuvable.",
+        responses={200: ProfileOutSerializer},
+        tags=[T_ME],
+    )
     def get(self, request):
         user = self._get_user(request.user.id)
         return Response(ProfileOutSerializer(user).data, status=status.HTTP_200_OK)
 
+    @safe_extend_schema(
+        summary='Modifier mon profil',
+        description="Met à jour nom, prénom, adresse, langue ou téléphone. Le changement de téléphone déclenche l'envoi d'un code OTP au nouveau numéro et la réponse est alors 202. Erreurs : 401, 403, 409 téléphone déjà utilisé.",
+        request=ProfilePatchSerializer,
+        responses={200: ProfileOutSerializer, 202: OpenApiTypes.OBJECT},
+        tags=[T_ME],
+    )
     def patch(self, request):
         user = self._get_user(request.user.id)
         ser = ProfilePatchSerializer(data=request.data)
@@ -165,6 +254,13 @@ class UsersMeView(APIView):
             )
         return Response(ProfileOutSerializer(updated).data, status=status.HTTP_200_OK)
 
+    @safe_extend_schema(
+        summary='Supprimer mon compte',
+        description="Supprime le compte du client connecté après confirmation par mot de passe, à condition qu'il n'ait aucune commande en cours. Réservé au rôle CLIENT. Erreurs : 400 mot de passe incorrect, 403 rôle non autorisé, 409 commande en cours.",
+        request=DeleteAccountSerializer,
+        responses={200: OpenApiTypes.OBJECT},
+        tags=[T_ME],
+    )
     def delete(self, request):
         if request.user.role.upper() != "CLIENT":
             raise ForbiddenProblem("Seul un compte CLIENT peut demander sa suppression.")
@@ -185,6 +281,13 @@ class UsersMeView(APIView):
 class UsersStaffView(APIView):
     permission_classes = [require_roles("ADMIN")]
 
+    @safe_extend_schema(
+        summary='Lister le personnel',
+        description='Retourne les comptes du personnel (gérant, livreur, etc.), filtrables par rôle. Réservé aux administrateurs. Erreurs : 401, 403.',
+        responses={200: ProfileOutSerializer(many=True)},
+        tags=[T_ADM],
+        parameters=_params(_query('role','Filtrer par code de rôle (ex. GERANT, LIVREUR).')),
+    )
     def get(self, request):
         qs = CompteUtilisateur.objects.select_related("role").filter(role__code_role__in=["LIVREUR", "FOURNISSEUR"])
         role = request.query_params.get("role")
@@ -192,6 +295,13 @@ class UsersStaffView(APIView):
             qs = qs.filter(role__code_role=role.upper())
         return paginate_queryset_response(qs, request, ProfileOutSerializer)
 
+    @safe_extend_schema(
+        summary='Créer un compte de personnel',
+        description='Crée un compte pour un membre du personnel avec un mot de passe provisoire envoyé par SMS (valable 72 heures). Réservé aux administrateurs. Erreurs : 403, 409 téléphone déjà utilisé, 422 rôle ou données invalides.',
+        request=StaffCreateSerializer,
+        responses={201: ProfileOutSerializer},
+        tags=[T_ADM],
+    )
     def post(self, request):
         ser = StaffCreateSerializer(data=request.data)
         ser.is_valid(raise_exception=True)
@@ -216,6 +326,13 @@ class UsersStaffView(APIView):
 class StaffDetailView(APIView):
     permission_classes = [require_roles("ADMIN")]
 
+    @safe_extend_schema(
+        summary='Modifier un compte de personnel',
+        description="Met à jour les informations d'un membre du personnel (nom, prénom, téléphone, email, adresse). Réservé aux administrateurs. Erreurs : 403, 404 compte introuvable, 409 téléphone déjà utilisé.",
+        request=StaffUpdateSerializer,
+        responses={200: ProfileOutSerializer},
+        tags=[T_ADM],
+    )
     def patch(self, request, id_utilisateur: str):
         ser = StaffUpdateSerializer(data=request.data)
         ser.is_valid(raise_exception=True)
@@ -230,6 +347,13 @@ class StaffDetailView(APIView):
 class UserStatutView(APIView):
     permission_classes = [require_roles("ADMIN")]
 
+    @safe_extend_schema(
+        summary='Suspendre ou réactiver un compte',
+        description="Change le statut d'un compte : SUSPENDRE bloque la connexion, REACTIVER la rétablit. Réservé aux administrateurs. Erreurs : 403, 404, 409 transition non autorisée.",
+        request=StatutChangeSerializer,
+        responses={200: ProfileOutSerializer},
+        tags=[T_ADM],
+    )
     def post(self, request, id_utilisateur: str):
         ser = StatutChangeSerializer(data=request.data)
         ser.is_valid(raise_exception=True)
@@ -242,10 +366,17 @@ class UserStatutView(APIView):
 
 
 class UsersListView(APIView):
-    """B-15 : Liste paginée et recherche des comptes (clients, staff, etc.) pour ADMIN."""
+    """Liste paginée et recherche des comptes (clients, personnel) pour un administrateur."""
 
     permission_classes = [require_roles("ADMIN")]
 
+    @safe_extend_schema(
+        summary='Rechercher et lister les comptes',
+        description='Liste paginée de tous les comptes (clients et personnel), filtrable par rôle, statut ou texte libre (nom, téléphone). Réservé aux administrateurs. Erreurs : 401, 403.',
+        responses={200: ProfileOutSerializer(many=True)},
+        tags=[T_ADM],
+        parameters=_params(*_query('role','Filtrer par code de rôle (ex. CLIENT, ADMIN).'), _query('statut','Filtrer par statut de compte (ex. ACTIF, SUSPENDU).'), _query('q','Recherche libre sur le nom, le prénom ou le téléphone.'), *_PAGE()),
+    )
     def get(self, request):
         qs = CompteUtilisateur.objects.select_related("role").all()
         if role := request.query_params.get("role"):
@@ -258,10 +389,16 @@ class UsersListView(APIView):
 
 
 class UserDetailView(APIView):
-    """B-15 : Fiche utilisateur (sans mot de passe) pour ADMIN."""
+    """Fiche détaillée d'un compte (sans mot de passe) pour un administrateur."""
 
     permission_classes = [require_roles("ADMIN")]
 
+    @safe_extend_schema(
+        summary="Consulter la fiche d'un compte",
+        description="Retourne le détail d'un compte, sans mot de passe. Réservé aux administrateurs. Erreurs : 403, 404 compte introuvable.",
+        responses={200: ProfileOutSerializer},
+        tags=[T_ADM],
+    )
     def get(self, _request, id_utilisateur: str):
         user = CompteUtilisateur.objects.select_related("role").filter(id_utilisateur=id_utilisateur).first()
         if not user:
@@ -275,6 +412,12 @@ class InternalUserDetailView(APIView):
     authentication_classes = []
     permission_classes = [IsInternalService]
 
+    @safe_extend_schema(
+        summary='Récupérer un client (appel interne)',
+        description="Usage interne entre services : retourne nom, téléphone et adresse d'un client pour préremplir une commande.",
+        responses={200: OpenApiTypes.OBJECT},
+        tags=[T_ADM],
+    )
     def get(self, _request, id_utilisateur: str):
         user = CompteUtilisateur.objects.select_related("role").filter(id_utilisateur=id_utilisateur).first()
         if not user:
@@ -299,6 +442,12 @@ class InternalVerifyAppKeyView(APIView):
     authentication_classes = []
     permission_classes = [IsInternalService]
 
+    @safe_extend_schema(
+        summary="Vérifier une clé d'application (appel interne)",
+        description="Usage interne par la passerelle Nginx : valide l'en-tête X-App-Key. Répond 204 si la clé est valide, 401 sinon.",
+        responses={204: None},
+        tags=[T_KEY],
+    )
     def get(self, request):
         raw_key = request.headers.get("X-App-Key", "")
         AppKeyService.verify(raw_key)
