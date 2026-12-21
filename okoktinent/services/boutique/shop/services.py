@@ -23,6 +23,7 @@ from okok_common.exceptions import (
     require_uuid,
 )
 
+from . import ia
 from .models import (
     Commande,
     EvenementOutbox,
@@ -457,6 +458,8 @@ class BoutiqueService:
         HistoriqueStatutCommande.objects.create(
             commande=cmd, ancien_statut=ancien, nouveau_statut="ANNULEE", auteur_ref=actor_id
         )
+        if was_paid:
+            ia.queue_cancellation(cmd)
         EvenementOutbox.objects.create(
             type_evenement="COMMANDE_ANNULEE",
             charge_json={"id_commande": str(cmd.id_commande), "motif": motif, "liv_sync_code": liv_code},
@@ -489,6 +492,7 @@ class BoutiqueService:
         # La reservation de creneau devient definitive : sinon Livraison la rend apres le TTL de 15 min.
         if not confirm_slot_reservation(str(cmd.id_commande)):
             schedule_outbox_retry(OUTBOX_CRENEAU_A_CONFIRMER, {"id_commande": str(cmd.id_commande)})
+        ia.queue_sale(cmd)
         EvenementOutbox.objects.create(
             type_evenement="COMMANDE_CONFIRMEE",
             charge_json={"id_commande": str(cmd.id_commande), "ref_tx": ref_tx},

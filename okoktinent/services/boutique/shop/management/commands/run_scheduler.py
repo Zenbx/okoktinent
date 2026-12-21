@@ -14,6 +14,7 @@ import time
 from django.core.management.base import BaseCommand
 from django.db import close_old_connections
 
+from shop import ia
 from shop.services import BoutiqueService
 
 logger = logging.getLogger("okok.boutique.scheduler")
@@ -48,8 +49,12 @@ class Command(BaseCommand):
         try:
             expirees = BoutiqueService.expire_unpaid_orders()
             rejouees = BoutiqueService.replay_outbox()
-            if expirees or rejouees:
-                logger.info("Commandes expirees : %s, appels rejoues avec succes : %s", expirees, rejouees)
+            envoyes_ia = ia.push_ia_events()
+            if expirees or rejouees or envoyes_ia:
+                logger.info(
+                    "Commandes expirees : %s, appels rejoues avec succes : %s, evenements envoyes a l'IA : %s",
+                    expirees, rejouees, envoyes_ia,
+                )
         except Exception:
             # Une erreur (base indisponible...) ne doit pas tuer la boucle : on retente au passage suivant.
             logger.exception("Passage du scheduler Boutique en echec.")

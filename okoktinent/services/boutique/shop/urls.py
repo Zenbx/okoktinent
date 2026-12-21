@@ -19,6 +19,8 @@ from .views import (
     InternalVerifyPinView,
     MenuDetailView,
     MenuOptionsView,
+    IaCatalogueView,
+    IaRecommandationsView,
     MenusView,
     PanierLigneDetailView,
     PanierLignesView,
@@ -31,6 +33,8 @@ from .views import (
 
 urlpatterns = [
     path("menus", MenusView.as_view(), name="menus"),
+    path("ia/recommendations", IaRecommandationsView.as_view(), name="ia-recommendations"),
+    path("ia/catalogue", IaCatalogueView.as_view(), name="ia-catalogue"),
     path("menus/options", MenuOptionsView.as_view(), name="menus-options"),
     path("menus/<uuid:id_menu>", MenuDetailView.as_view(), name="menu-detail"),
     path("produits", ProduitsListCreateView.as_view(), name="produits"),
