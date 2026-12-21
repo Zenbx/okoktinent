@@ -1,0 +1,33 @@
+@startuml
+title Activité : POST /api/v1/produits/{id_produit}/avis (Publier un avis)
+skinparam shadowing false
+start
+:Vérifier la clé d'application (Nginx);
+if (clé valide ?) then (non)
+  :Répondre 401;
+  stop
+endif
+:Vérifier le jeton JWT et le rôle CLIENT;
+if (jeton valide et rôle CLIENT ?) then (non)
+  :Répondre 401 ou 403;
+  stop
+endif
+:Valider note (entier de 1 à 5) et idCommande (UUID);
+if (valeurs valides ?) then (non)
+  :Répondre 422;
+  stop
+endif
+:Chercher une commande du client,\nau statut LIVREE, contenant ce produit;
+if (commande trouvée ?) then (non)
+  :Répondre 403 "Seul un achat livré vérifié permet de déposer un avis.";
+  stop
+endif
+:Déterminer le nom d'auteur affiché;
+:Enregistrer l'avis dans une transaction;
+if (avis déjà déposé pour ce produit sur cette commande ?) then (oui)
+  :Répondre 409;
+  stop
+endif
+:Répondre 201 avec l'avis;
+stop
+@enduml

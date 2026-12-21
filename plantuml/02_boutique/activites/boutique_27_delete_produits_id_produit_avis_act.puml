@@ -1,0 +1,27 @@
+@startuml
+title Activité : DELETE /api/v1/produits/{id_produit}/avis (Supprimer un avis)
+skinparam shadowing false
+start
+:Vérifier la clé d'application (Nginx);
+if (clé valide ?) then (non)
+  :Répondre 401;
+  stop
+endif
+:Vérifier le jeton JWT et le rôle ADMIN;
+if (jeton valide et rôle ADMIN ?) then (non)
+  :Répondre 401 ou 403;
+  stop
+endif
+:Lire idAvis dans le corps ou dans la requête;
+if (idAvis est un UUID valide ?) then (non)
+  :Répondre 422;
+  stop
+endif
+:Supprimer l'avis correspondant au produit;
+if (un avis supprimé ?) then (non)
+  :Répondre 404 "Avis introuvable.";
+  stop
+endif
+:Répondre 200 {"ok": true};
+stop
+@enduml

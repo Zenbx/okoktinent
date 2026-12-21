@@ -1,0 +1,65 @@
+@startuml
+skinparam shadowing false
+skinparam sequenceMessageAlign left
+skinparam maxMessageSize 200
+title Séquence : POST /api/v1/paiements (Initier le paiement d'une commande)
+
+actor "Client ou visiteur" as C
+participant "Nginx\n(passerelle)" as N
+participant "Service Paiement" as P
+database "schema_paiement" as DB
+participant "Adaptateur opérateur" as A
+participant "Service Boutique\n(/internal)" as B
+
+C -> N : POST /api/v1/paiements\nX-App-Key, Idempotency-Key, Bearer (facultatif)\n{idCommande, montantFcfa, operateur, telPayeur}
+N -> N : auth_request : verifierCleApplication(cle: String): Boolean
+alt clé absente, invalide ou révoquée
+  N --> C : 401 Non autorisé
+else clé valide
+  N -> P : transmettre la requête
+  P -> P : exigerUuid(Idempotency-Key), exigerUuid(idCommande),\nexigerDecimal(montantFcfa)
+  alt champ manquant ou mal formé
+    P --> C : 422 Entité non traitable
+  else entrées valides
+    P -> DB : SELECT 1 FROM paiement WHERE cle_idempotence = :cle
+    alt clé déjà utilisée
+      P --> C : 409 Conflit (paiement déjà initié)
+    else première tentative
+      P -> P : verifierOperateur(operateur: String)\n(MTN_MOMO, ORANGE_MONEY, SANDBOX, ESPECES)
+      alt opérateur non autorisé
+        P --> C : 422 Entité non traitable
+      else opérateur autorisé
+        P -> B : GET /commandes/{idCommande}/payment-info\n(appel interne)
+        B --> P : 200 + infos commande, ou 404
+        alt commande introuvable (404)
+          P --> C : 404 Non trouvé
+        else commande trouvée (200)
+          alt statut différent de EN_ATTENTE_PAIEMENT ou réservation expirée
+            P --> C : 409 Conflit
+          else commande d'un autre client
+            P --> C : 403 Interdit
+          else montant différent du total de la commande
+            P --> C : 422 Entité non traitable
+          end
+        end
+        P -> DB : INSERT INTO paiement (statut EN_ATTENTE,\nreference_transaction, cle_idempotence)
+        P -> DB : INSERT INTO ecriture_comptable (type INITIATION)
+        alt opérateur ESPECES
+          P --> C : 201 Créé (paiement en attente d'encaissement)
+        else Mobile Money ou SANDBOX
+          P -> A : demanderPaiement(referenceTx: String,\nmontantFcfa: Decimal, telephone: String): ReponseOperateur
+          alt échec côté opérateur
+            P -> DB : UPDATE paiement SET statut ECHOUE, motif_echec
+            P --> C : 503 Service indisponible
+          else demande acceptée
+            A --> P : reference operateur
+            P -> DB : UPDATE paiement SET reference_operateur
+            P --> C : 202 Accepté (confirmation opérateur attendue)
+          end
+        end
+      end
+    end
+  end
+end
+note right of A : MTN MoMo et Orange Money sont simulés\n(aucun appel réseau réel). Le mode SANDBOX\nutilise l'adaptateur de test.
+@enduml

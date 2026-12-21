@@ -1,0 +1,43 @@
+@startuml
+skinparam shadowing false
+skinparam ActivityBackgroundColor #FFFFFF
+skinparam ActivityBorderColor #444444
+skinparam ArrowColor #444444
+title Activité : POST /api/v1/paiements/{id_paiement}/encaisser-especes (Encaisser un paiement en espèces)
+
+start
+:Recevoir la demande d'encaissement;
+if (Clé d'application valide ?) then (non)
+  :Répondre 401;
+  stop
+endif
+if (Jeton valide ?) then (non)
+  :Répondre 401;
+  stop
+endif
+if (Rôle LIVREUR ou ADMIN ?) then (non)
+  :Répondre 403;
+  stop
+endif
+:Verrouiller le paiement pour modification;
+if (Paiement trouvé ?) then (non)
+  :Répondre 404;
+  stop
+endif
+if (Mode espèces à la livraison\net statut EN_ATTENTE ?) then (non)
+  :Répondre 409;
+  stop
+endif
+:Passer le paiement à PAYE;
+:Écrire l'écriture comptable ENCAISSEMENT;
+:Créer la ligne d'outbox PAIEMENT_CONFIRME;
+:Notifier la boutique du paiement confirmé;
+if (Boutique a répondu 200 ?) then (oui)
+  :Marquer la ligne d'outbox comme publiée;
+else (non)
+  :Programmer une nouvelle tentative dans 60 s\n(ligne d'outbox conservée);
+endif
+:Publier l'événement PAIEMENT_RECU\nvers le service de notification;
+:Répondre 200 avec le paiement;
+stop
+@enduml

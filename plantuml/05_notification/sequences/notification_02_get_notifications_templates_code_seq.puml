@@ -1,0 +1,37 @@
+@startuml
+skinparam shadowing false
+skinparam sequenceMessageAlign left
+skinparam maxMessageSize 200
+title Séquence : GET /api/v1/notifications/templates/{code} (Consulter les modèles d'un événement)
+
+actor "Administrateur" as C
+participant "Nginx\n(passerelle)" as N
+participant "Service Notification" as S
+database "schema_notification" as DB
+participant "Redis" as R
+
+C -> N : GET /api/v1/notifications/templates/{code}\nX-App-Key, Authorization: Bearer
+N -> N : auth_request : verifierCleApplication(cle: String): Boolean
+alt clé absente, invalide ou révoquée
+  N --> C : 401 Non autorisé
+else clé valide
+  N -> S : transmettre la requête
+  S -> S : verifierJwtRs256(jeton: String): Principal
+  S -> R : estJetonRevoque(jti: String): Boolean
+  R --> S : booleen
+  alt jeton absent, invalide ou révoqué
+    S --> C : 401 Non autorisé
+  else rôle différent de ADMIN
+    S --> C : 403 Interdit
+  else administrateur
+    S -> S : validerCode(code: String): String\n(trim, majuscules, 1 à 50 caractères)
+    alt code vide ou trop long
+      S --> C : 422 Entité non traitable
+    else code valide
+      S -> DB : SELECT * FROM modele_notification\nWHERE code_evenement = :code
+      DB --> S : modèles (toutes langues et tous canaux)
+      S --> C : 200 OK (liste de modèles, éventuellement vide)
+    end
+  end
+end
+@enduml

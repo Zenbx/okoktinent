@@ -1,0 +1,51 @@
+@startuml
+title Activité : POST /api/v1/auth/login (se connecter)
+skinparam shadowing false
+skinparam defaultFontName SansSerif
+start
+:Requête HTTPS reçue par la passerelle Nginx;
+if (Débit dans la limite de la zone auth_limit ?) then (non)
+  #pink:Réponse 429 (trop de requêtes);
+  stop
+endif
+if (En-tête X-App-Key présent, valide et non révoqué ?) then (non)
+  #pink:Réponse 401 (clé d'application refusée);
+  stop
+endif
+if (Corps valide (téléphone, mot de passe) ?) then (non)
+  #pink:Réponse 422;
+  stop
+endif
+if (Compte trouvé ?) then (non)
+  :Journaliser LOGIN_FAILED_UNKNOWN;
+  #pink:Réponse 401 (identifiants invalides);
+  stop
+endif
+if (Compte non bloqué ?) then (non)
+  #pink:Réponse 429 (compte temporairement bloqué);
+  stop
+endif
+if (Mot de passe correct ?) then (non)
+  :Incrémenter les échecs et journaliser LOGIN_FAILED;
+  if (5 échecs consécutifs ?) then (oui)
+    :Bloquer le compte 15 minutes;
+    #pink:Réponse 429;
+  else (non)
+    #pink:Réponse 401;
+  endif
+  stop
+endif
+if (Mot de passe provisoire non expiré ?) then (non)
+  #pink:Réponse 401 (identifiants provisoires expirés);
+  stop
+endif
+if (Compte ACTIF, ou personnel provisoire à activer ?) then (non)
+  #pink:Réponse 403 (compte non actif);
+  stop
+endif
+:Remettre à zéro les échecs et le blocage;
+:Signer les jetons d'accès et de rafraîchissement (RS256);
+:Enregistrer le jeton de rafraîchissement et journaliser LOGIN_SUCCESS;
+:Réponse 200 avec les jetons;
+stop
+@enduml

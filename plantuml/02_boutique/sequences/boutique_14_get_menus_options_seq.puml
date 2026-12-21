@@ -1,0 +1,27 @@
+@startuml
+title Séquence : GET /api/v1/menus/options (Lister les accompagnements et suppléments)
+skinparam shadowing false
+skinparam maxMessageSize 160
+skinparam sequenceMessageAlign left
+skinparam defaultFontName SansSerif
+actor "Visiteur ou Administrateur" as C
+participant "Nginx\n(passerelle)" as N
+participant "Service auth" as A
+participant "Service boutique" as S
+database "schema_boutique\n(PostgreSQL)" as DB
+
+C -> N : GET /api/v1/menus/options\n(X-App-Key, sans jeton requis)
+note over N : limit_req api_limit : 429 si le débit est dépassé
+N -> A : verifierCleApplication(X-App-Key: String): Boolean\n[auth_request GET /internal/app-keys/verify]
+alt clé manquante, invalide ou révoquée
+  A --> N : 401
+  N --> C : 401 Unauthorized (RFC 7807)
+else clé valide
+  A --> N : 200
+  N -> S : transmet la requête\n(X-Correlation-ID)
+  S -> DB : accompagnementsActifs(): List<Accompagnement>
+  S -> DB : tousLesSuppléments(): List<Supplement>
+  S --> N : 200 accompagnements et suppléments
+  N --> C : 200 accompagnements et suppléments
+end
+@enduml

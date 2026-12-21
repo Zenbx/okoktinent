@@ -1,0 +1,17 @@
+@startuml
+title Activité : GET /api/v1/promotions (Lister les promotions)
+skinparam shadowing false
+start
+:Vérifier la clé d'application (Nginx);
+if (clé valide ?) then (non)
+  :Répondre 401;
+  stop
+endif
+:Sélectionner les offres promotionnelles;
+if (statut fourni ?) then (oui)
+  :Filtrer sur ce statut (mis en majuscules);
+endif
+:Paginer par curseur (limit 20 par défaut, 100 maximum);
+:Répondre 200 avec data et next_cursor;
+stop
+@enduml

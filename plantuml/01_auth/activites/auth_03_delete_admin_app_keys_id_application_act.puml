@@ -1,0 +1,33 @@
+@startuml
+title Activité : DELETE /api/v1/admin/app-keys/{id_application} (révoquer une clé d'application)
+skinparam shadowing false
+skinparam defaultFontName SansSerif
+start
+:Requête HTTPS reçue par la passerelle Nginx;
+if (Débit dans la limite de la zone api_limit ?) then (non)
+  #pink:Réponse 429 (trop de requêtes);
+  stop
+endif
+note right : Route exemptée de X-App-Key, protégée par le jeton JWT ADMIN
+if (Jeton JWT RS256 valide, non expiré et non révoqué ?) then (non)
+  #pink:Réponse 401 (jeton refusé);
+  stop
+endif
+if (Rôle du jeton : ADMIN ?) then (non)
+  #pink:Réponse 403 (rôle insuffisant);
+  stop
+endif
+if (Clé trouvée par son identifiant ?) then (non)
+  #pink:Réponse 404;
+  stop
+endif
+if (Clé encore active ?) then (oui)
+  :Marquer la clé inactive et enregistrer la date de révocation;
+  :Journaliser REVOCATION_CLE_APP;
+else (non)
+  :Aucune écriture en base (opération idempotente);
+endif
+:Remplacer l'entrée du cache Redis par l'état revoked;
+:Réponse 204;
+stop
+@enduml

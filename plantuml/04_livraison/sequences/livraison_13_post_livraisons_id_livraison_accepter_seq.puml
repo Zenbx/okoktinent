@@ -1,0 +1,58 @@
+@startuml
+title Séquence : POST /api/v1/livraisons/{id_livraison}/accepter (Accepter une course)
+skinparam shadowing false
+skinparam sequenceMessageAlign left
+skinparam maxMessageSize 230
+skinparam defaultFontName SansSerif
+hide footbox
+actor "Livreur" as C
+participant "Nginx" as N
+participant "auth" as A
+participant "livraison" as L
+database "schema_livraison" as DB
+queue "Redis" as R
+
+C -> N : POST /api/v1/livraisons/{id_livraison}/accepter\nX-App-Key, Authorization: Bearer <JWT>
+N -> A : verifierCleApplication(xAppKey: String): Boolean
+alt clé d'application absente ou invalide
+  A --> N : 401
+  N --> C : 401 Non autorisé
+end
+N -> N : limiterDebit(zone: api_limit (120 requêtes/min, rafale 40), ip: String)
+alt débit dépassé
+  N --> C : 429 Trop de requêtes
+end
+N -> L : transmettre la requête (X-Correlation-ID)
+L -> L : decoderJwtRS256(jeton: String, clePublique: String): Claims
+L -> R : verifierRevocationJeton(jti: String, idUtilisateur: String): Boolean
+alt jeton absent, invalide, expiré ou révoqué
+  L --> C : 401 Non autorisé (problème RFC 7807)
+else Redis injoignable (méthode d'écriture, refus par précaution)
+  L --> C : 503 Service d'autorisation indisponible
+end
+L -> L : exigerRole(roles: LIVREUR)
+alt rôle non autorisé
+  L --> C : 403 Accès refusé
+end
+L -> DB : BEGIN (transaction)
+L -> DB : SELECT Livreur WHERE id_utilisateur_ref = idUtilisateur FOR UPDATE
+alt livreur absent, non ACTIF ou indisponible
+  L --> C : 403 Livreur suspendu ou indisponible
+end
+L -> DB : SELECT Livraison WHERE livreur = livreur AND statut_livraison IN (ASSIGNEE, EN_COURS, INCIDENT)
+alt le livreur a déjà une course active
+  L --> C : 409 Une seule course active autorisée
+end
+L -> DB : SELECT Livraison WHERE id_livraison = idLivraison
+alt livraison inexistante
+  L --> C : 404 Livraison introuvable
+end
+L -> DB : UPDATE Livraison SET livreur, statut_livraison = 'ASSIGNEE', version = version + 1\nWHERE statut_livraison = 'DISPONIBLE' AND livreur IS NULL
+alt aucune ligne mise à jour (course déjà prise ou annulée)
+  L --> C : 409 Cette course a déjà été acceptée ou annulée
+end
+L -> DB : INSERT EvenementOutbox(COURSE_ASSIGNEE)
+L -> DB : COMMIT
+L -> R : XADD events:notification (COURSE_ASSIGNEE, canal SMS, client)
+L --> C : 200 Course assignée
+@enduml

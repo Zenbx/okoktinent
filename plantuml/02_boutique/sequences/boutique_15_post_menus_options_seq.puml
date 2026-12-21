@@ -1,0 +1,54 @@
+@startuml
+title Séquence : POST /api/v1/menus/options (Créer un accompagnement ou un supplément)
+skinparam shadowing false
+skinparam maxMessageSize 160
+skinparam sequenceMessageAlign left
+skinparam defaultFontName SansSerif
+actor "Administrateur" as C
+participant "Nginx\n(passerelle)" as N
+participant "Service auth" as A
+participant "Service boutique" as S
+database "schema_boutique\n(PostgreSQL)" as DB
+queue "Redis" as R
+
+C -> N : POST /api/v1/menus/options\n(X-App-Key, Authorization: Bearer)
+note over N : limit_req api_limit : 429 si le débit est dépassé
+N -> A : verifierCleApplication(X-App-Key: String): Boolean\n[auth_request GET /internal/app-keys/verify]
+alt clé manquante, invalide ou révoquée
+  A --> N : 401
+  N --> C : 401 Unauthorized (RFC 7807)
+else clé valide
+  A --> N : 200
+  N -> S : transmet la requête\n(X-Correlation-ID)
+  S -> S : verifierJetonRS256(jeton: String): Claims\n(émetteur, exp, sub, role, jti, type access)
+  S -> R : estJtiRevoque(jti: String): Boolean
+  alt jeton absent, invalide, expiré ou révoqué
+    S --> N : 401 Unauthorized (RFC 7807)
+    N --> C : 401 Unauthorized
+  end
+  alt rôle hors ADMIN
+    S --> N : 403 Forbidden (RFC 7807)
+    N --> C : 403 Forbidden
+  end
+  S -> S : lireCorps(type, nom, ...)
+  alt nom vide
+    S --> N : 422 Nom requis
+  end
+  alt type = ACCOMPAGNEMENT
+    S -> S : require_int(poidsNetG: Int, min 1): Int
+    S -> DB : créerAccompagnement(nom, poids_net_g): Accompagnement
+    S --> N : 201 accompagnement
+    N --> C : 201
+  else type = SUPPLEMENT
+    S -> S : require_decimal(prixFcfa: Decimal, > 0)
+    S -> S : require_int(qteMaxParPlat: Int, min 1): Int
+    S -> DB : créerSupplément(nom, unité, prix_fcfa, qte_max_par_plat): Supplement
+    S --> N : 201 supplément
+    N --> C : 201
+  else autre valeur ou absent
+    S --> N : 422 Champ type requis (ACCOMPAGNEMENT ou SUPPLEMENT)
+    N --> C : 422
+  end
+
+end
+@enduml

@@ -1,0 +1,19 @@
+@startuml
+title Activité : GET /api/v1/commandes/suivi (Suivre une commande en tant que visiteur)
+skinparam shadowing false
+skinparam defaultFontName SansSerif
+skinparam ActivityBackgroundColor #F7F7F7
+
+start
+if (Référence et téléphone fournis ?) then (non)
+  :Réponse 404 : commande introuvable;
+  stop
+endif
+:Chercher la commande par référence (sans casse)\net téléphone exact;
+if (Commande trouvée ?) then (non)
+  :Réponse 404 : commande introuvable;
+  stop
+endif
+:Réponse 200 avec la commande;
+stop
+@enduml

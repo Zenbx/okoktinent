@@ -1,0 +1,38 @@
+@startuml
+title Activité : GET /api/v1/creneaux (Lister les créneaux de livraison)
+skinparam shadowing false
+skinparam defaultFontName SansSerif
+skinparam ActivityBackgroundColor #F7F7F7
+skinparam ActivityBorderColor #444444
+start
+:Vérifier la clé d'application (X-App-Key);
+if (clé valide ?) then (non)
+  :Répondre 401 Non autorisé;
+  stop
+endif
+:Appliquer la limitation de débit;
+if (débit respecté ?) then (non)
+  :Répondre 429 Trop de requêtes;
+  stop
+endif
+:Lire inclureInactifs et dateCible;
+if (inclureInactifs = true ?) then (oui)
+  if (appelant administrateur ?) then (non)
+    :Répondre 403 Paramètre réservé à l'administrateur;
+    stop
+  endif
+  :Sélectionner tous les créneaux;
+else (non)
+  :Sélectionner les créneaux au statut ACTIF;
+endif
+if (dateCible fourni ?) then (oui)
+  if (format AAAA-MM-JJ valide ?) then (non)
+    :Répondre 422 dateCible invalide;
+    stop
+  endif
+  :Garder les créneaux datés ce jour\net les créneaux récurrents de ce jour de semaine;
+endif
+:Paginer (curseur opaque, limite 20 par défaut, 100 maximum);
+:Répondre 200 avec la liste et les places restantes;
+stop
+@enduml

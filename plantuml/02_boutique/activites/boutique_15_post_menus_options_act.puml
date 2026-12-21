@@ -1,0 +1,30 @@
+@startuml
+title Activité : POST /api/v1/menus/options (Créer un accompagnement ou un supplément)
+skinparam shadowing false
+skinparam defaultFontName SansSerif
+skinparam ActivityBackgroundColor #F7F7F7
+
+start
+:Lire le jeton et le rôle;
+if (Rôle ADMIN ?) then (non)
+  :Réponse 401 ou 403;
+  stop
+endif
+if (Nom renseigné ?) then (non)
+  :Réponse 422;
+  stop
+endif
+if (Type ?) then (ACCOMPAGNEMENT)
+  :Valider poidsNetG (entier >= 1, 150 par défaut);
+  :Créer l'accompagnement;
+elseif (SUPPLEMENT) then
+  :Valider prixFcfa (nombre strictement positif);
+  :Valider qteMaxParPlat (entier >= 1, 3 par défaut);
+  :Créer le supplément (unité "portion" par défaut);
+else (autre)
+  :Réponse 422 : type requis;
+  stop
+endif
+:Réponse 201 avec l'objet créé;
+stop
+@enduml

@@ -1,0 +1,29 @@
+@startuml
+title Activité : GET /api/v1/users/me (consulter mon profil)
+skinparam shadowing false
+skinparam defaultFontName SansSerif
+start
+:Requête HTTPS reçue par la passerelle Nginx;
+if (Débit dans la limite de la zone api_limit ?) then (non)
+  #pink:Réponse 429 (trop de requêtes);
+  stop
+endif
+if (En-tête X-App-Key présent, valide et non révoqué ?) then (non)
+  #pink:Réponse 401 (clé d'application refusée);
+  stop
+endif
+if (Jeton JWT RS256 valide, non expiré et non révoqué ?) then (non)
+  #pink:Réponse 401 (jeton refusé);
+  stop
+endif
+if (Compte retrouvé ?) then (non)
+  #pink:Réponse 404;
+  stop
+endif
+if (Compte au statut ACTIF ?) then (non)
+  #pink:Réponse 403;
+  stop
+endif
+:Réponse 200 avec le profil;
+stop
+@enduml

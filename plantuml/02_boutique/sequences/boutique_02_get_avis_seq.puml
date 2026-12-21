@@ -1,0 +1,53 @@
+@startuml
+title Séquence : GET /api/v1/avis (Modérer et consulter les avis)
+skinparam shadowing false
+skinparam maxMessageSize 160
+skinparam sequenceMessageAlign left
+skinparam defaultFontName SansSerif
+actor "Fournisseur ou Administrateur" as C
+participant "Nginx\n(passerelle)" as N
+participant "Service auth" as A
+participant "Service boutique" as S
+database "schema_boutique\n(PostgreSQL)" as DB
+queue "Redis" as R
+
+C -> N : GET /api/v1/avis\n(X-App-Key, Authorization: Bearer)
+note over N : limit_req api_limit : 429 si le débit est dépassé
+N -> A : verifierCleApplication(X-App-Key: String): Boolean\n[auth_request GET /internal/app-keys/verify]
+alt clé manquante, invalide ou révoquée
+  A --> N : 401
+  N --> C : 401 Unauthorized (RFC 7807)
+else clé valide
+  A --> N : 200
+  N -> S : transmet la requête\n(X-Correlation-ID)
+  S -> S : verifierJetonRS256(jeton: String): Claims\n(émetteur, exp, sub, role, jti, type access)
+  S -> R : estJtiRevoque(jti: String): Boolean
+  alt jeton absent, invalide, expiré ou révoqué
+    S --> N : 401 Unauthorized (RFC 7807)
+    N --> C : 401 Unauthorized
+  end
+  alt rôle hors FOURNISSEUR, ADMIN
+    S --> N : 403 Forbidden (RFC 7807)
+    N --> C : 403 Forbidden
+  end
+  alt rôle FOURNISSEUR
+    S -> DB : avisDesProduitsDuFournisseur(id_utilisateur: UUID): QuerySet
+  else rôle ADMIN
+    opt paramètre fournisseur fourni
+      S -> S : require_uuid(fournisseur: String): UUID
+      note right : 422 si l'UUID est invalide
+      S -> DB : filtrerParFournisseur(id_fournisseur: UUID)
+    end
+  end
+  opt paramètre produit fourni
+    S -> S : require_uuid(produit: String): UUID
+    S -> DB : filtrerParProduit(id_produit: UUID)
+  end
+  opt paramètre statut fourni
+    S -> DB : filtrerParStatutModeration(statut: String)
+  end
+  S -> DB : lirePage(cursor: String, limit: Int <= 100): List<Avis>
+  S --> N : 200 page d'avis (items, curseur suivant)
+  N --> C : 200 page d'avis (items, curseur suivant)
+end
+@enduml

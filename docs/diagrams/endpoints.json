@@ -1,0 +1,2558 @@
+{
+ "auth": [
+  {
+   "method": "GET",
+   "path": "/api/v1/admin/app-keys",
+   "operation_id": "admin_app_keys_list",
+   "summary": "Lister les clés d'application",
+   "description": "Administration des clés d'application X-App-Key (ADMIN uniquement).",
+   "tags": [
+    "Admin - Clés d'application"
+   ],
+   "security": [
+    {
+     "BearerAuth": [],
+     "AppKeyAuth": []
+    }
+   ],
+   "parameters": [],
+   "request_schema": null,
+   "responses": [
+    "200"
+   ],
+   "id": "auth_01"
+  },
+  {
+   "method": "POST",
+   "path": "/api/v1/admin/app-keys",
+   "operation_id": "admin_app_keys_create",
+   "summary": "Générer une nouvelle clé d'application X-App-Key",
+   "description": "Retourne la clé en clair une seule et unique fois lors de sa création.",
+   "tags": [
+    "Admin - Clés d'application"
+   ],
+   "security": [
+    {
+     "BearerAuth": [],
+     "AppKeyAuth": []
+    }
+   ],
+   "parameters": [],
+   "request_schema": "AppKeyCreateRequest",
+   "responses": [
+    "201"
+   ],
+   "id": "auth_02"
+  },
+  {
+   "method": "DELETE",
+   "path": "/api/v1/admin/app-keys/{id_application}",
+   "operation_id": "admin_app_keys_destroy",
+   "summary": "Révoquer une clé d'application X-App-Key",
+   "description": "Révocation immédiate d'une clé d'application X-App-Key (ADMIN uniquement).",
+   "tags": [
+    "Admin - Clés d'application"
+   ],
+   "security": [
+    {
+     "BearerAuth": [],
+     "AppKeyAuth": []
+    }
+   ],
+   "parameters": [
+    {
+     "name": "id_application",
+     "in": "path",
+     "required": true
+    }
+   ],
+   "request_schema": null,
+   "responses": [
+    "204"
+   ],
+   "id": "auth_03"
+  },
+  {
+   "method": "POST",
+   "path": "/api/v1/admin/app-keys/{id_application}/rotate",
+   "operation_id": "admin_app_keys_rotate_create",
+   "summary": "Régénérer (rotation) une clé d'application X-App-Key",
+   "description": "Invalide immédiatement l'ancienne clé en cache Redis et retourne la nouvelle clé une fois.",
+   "tags": [
+    "Admin - Clés d'application"
+   ],
+   "security": [
+    {
+     "BearerAuth": [],
+     "AppKeyAuth": []
+    }
+   ],
+   "parameters": [
+    {
+     "name": "id_application",
+     "in": "path",
+     "required": true
+    }
+   ],
+   "request_schema": null,
+   "responses": [
+    "200"
+   ],
+   "id": "auth_04"
+  },
+  {
+   "method": "POST",
+   "path": "/api/v1/auth/change-password",
+   "operation_id": "auth_change_password_create",
+   "summary": "Changer son mot de passe",
+   "description": "Remplace le mot de passe de l'utilisateur connecté après vérification de l'ancien. Les sessions existantes sont invalidées et, pour un membre du personnel provisoire, le compte est activé. Erreurs : 400 ancien mot de passe incorrect ou identique au nouveau, 401 non connecté.",
+   "tags": [
+    "1. Authentification et compte"
+   ],
+   "security": [
+    {
+     "BearerAuth": [],
+     "AppKeyAuth": []
+    }
+   ],
+   "parameters": [],
+   "request_schema": "ChangePasswordRequest",
+   "responses": [
+    "200"
+   ],
+   "id": "auth_05"
+  },
+  {
+   "method": "POST",
+   "path": "/api/v1/auth/login",
+   "operation_id": "auth_login_create",
+   "summary": "Se connecter",
+   "description": "Authentifie un utilisateur avec son téléphone et son mot de passe et retourne un jeton d'accès (JWT) et un jeton de rafraîchissement. Le jeton d'accès doit ensuite être saisi dans Authorize (BearerAuth). Une clé X-App-Key valide est exigée. Erreurs : 401 identifiants invalides, 403 compte non actif ou clé d'application manquante, 429 trop de tentatives.",
+   "tags": [
+    "1. Authentification et compte"
+   ],
+   "security": [
+    {
+     "BearerAuth": [],
+     "AppKeyAuth": []
+    },
+    {
+     "AppKeyAuth": []
+    }
+   ],
+   "parameters": [],
+   "request_schema": "LoginRequest",
+   "responses": [
+    "200"
+   ],
+   "id": "auth_06"
+  },
+  {
+   "method": "POST",
+   "path": "/api/v1/auth/logout",
+   "operation_id": "auth_logout_create",
+   "summary": "Se déconnecter",
+   "description": "Révoque le jeton d'accès courant et, si fourni, le jeton de rafraîchissement. Erreur : 401 si non connecté.",
+   "tags": [
+    "1. Authentification et compte"
+   ],
+   "security": [
+    {
+     "BearerAuth": [],
+     "AppKeyAuth": []
+    }
+   ],
+   "parameters": [],
+   "request_schema": "LogoutRequest",
+   "responses": [
+    "200"
+   ],
+   "id": "auth_07"
+  },
+  {
+   "method": "POST",
+   "path": "/api/v1/auth/refresh",
+   "operation_id": "auth_refresh_create",
+   "summary": "Renouveler le jeton d'accès",
+   "description": "Échange un jeton de rafraîchissement valide contre un nouveau jeton d'accès. Erreurs : 401 jeton expiré, révoqué ou session inactive depuis plus de 30 minutes.",
+   "tags": [
+    "1. Authentification et compte"
+   ],
+   "security": [
+    {
+     "BearerAuth": [],
+     "AppKeyAuth": []
+    },
+    {
+     "AppKeyAuth": []
+    }
+   ],
+   "parameters": [],
+   "request_schema": "RefreshRequest",
+   "responses": [
+    "200"
+   ],
+   "id": "auth_08"
+  },
+  {
+   "method": "POST",
+   "path": "/api/v1/auth/register",
+   "operation_id": "auth_register_create",
+   "summary": "Créer un compte client",
+   "description": "Inscrit un nouveau client avec son téléphone et un mot de passe, puis envoie un code OTP par SMS pour valider le numéro. Le compte reste inactif tant que le code n'est pas confirmé. Erreurs : 409 si le téléphone existe déjà, 422 si les données sont invalides.",
+   "tags": [
+    "1. Authentification et compte"
+   ],
+   "security": [
+    {
+     "BearerAuth": [],
+     "AppKeyAuth": []
+    },
+    {
+     "AppKeyAuth": []
+    }
+   ],
+   "parameters": [],
+   "request_schema": "RegisterRequest",
+   "responses": [
+    "201"
+   ],
+   "id": "auth_09"
+  },
+  {
+   "method": "POST",
+   "path": "/api/v1/auth/resend-otp",
+   "operation_id": "auth_resend_otp_create",
+   "summary": "Renvoyer le code OTP",
+   "description": "Envoie un nouveau code de vérification par SMS au numéro indiqué. Utile si le code a expiré ou si trois essais ont échoué. Erreurs : 404 si le numéro est inconnu, 429 si trop de demandes.",
+   "tags": [
+    "1. Authentification et compte"
+   ],
+   "security": [
+    {
+     "BearerAuth": [],
+     "AppKeyAuth": []
+    },
+    {
+     "AppKeyAuth": []
+    }
+   ],
+   "parameters": [],
+   "request_schema": "ResendOtpRequest",
+   "responses": [
+    "200"
+   ],
+   "id": "auth_10"
+  },
+  {
+   "method": "POST",
+   "path": "/api/v1/auth/verify-otp",
+   "operation_id": "auth_verify_otp_create",
+   "summary": "Valider le numéro de téléphone avec le code OTP",
+   "description": "Vérifie le code reçu par SMS et active le compte client. Après trois codes erronés, il faut demander un nouveau code. Erreurs : 400 code invalide ou expiré, 404 compte inconnu.",
+   "tags": [
+    "1. Authentification et compte"
+   ],
+   "security": [
+    {
+     "BearerAuth": [],
+     "AppKeyAuth": []
+    },
+    {
+     "AppKeyAuth": []
+    }
+   ],
+   "parameters": [],
+   "request_schema": "VerifyOtpRequest",
+   "responses": [
+    "200"
+   ],
+   "id": "auth_11"
+  },
+  {
+   "method": "GET",
+   "path": "/api/v1/users",
+   "operation_id": "users_list",
+   "summary": "Rechercher et lister les comptes",
+   "description": "Liste paginée de tous les comptes (clients et personnel), filtrable par rôle, statut ou texte libre (nom, téléphone). Réservé aux administrateurs. Erreurs : 401, 403.",
+   "tags": [
+    "3. Administration des comptes"
+   ],
+   "security": [
+    {
+     "BearerAuth": [],
+     "AppKeyAuth": []
+    }
+   ],
+   "parameters": [
+    {
+     "name": "cursor",
+     "in": "query",
+     "required": false
+    },
+    {
+     "name": "limit",
+     "in": "query",
+     "required": false
+    },
+    {
+     "name": "q",
+     "in": "query",
+     "required": false
+    },
+    {
+     "name": "role",
+     "in": "query",
+     "required": false
+    },
+    {
+     "name": "statut",
+     "in": "query",
+     "required": false
+    }
+   ],
+   "request_schema": null,
+   "responses": [
+    "200"
+   ],
+   "id": "auth_12"
+  },
+  {
+   "method": "DELETE",
+   "path": "/api/v1/users/me",
+   "operation_id": "users_me_destroy",
+   "summary": "Supprimer mon compte",
+   "description": "Supprime le compte du client connecté après confirmation par mot de passe, à condition qu'il n'ait aucune commande en cours. Réservé au rôle CLIENT. Erreurs : 400 mot de passe incorrect, 403 rôle non autorisé, 409 commande en cours.",
+   "tags": [
+    "2. Mon profil"
+   ],
+   "security": [
+    {
+     "BearerAuth": [],
+     "AppKeyAuth": []
+    }
+   ],
+   "parameters": [],
+   "request_schema": null,
+   "responses": [
+    "200"
+   ],
+   "id": "auth_13"
+  },
+  {
+   "method": "GET",
+   "path": "/api/v1/users/me",
+   "operation_id": "users_me_retrieve",
+   "summary": "Consulter mon profil",
+   "description": "Retourne les informations du compte de l'utilisateur connecté. Erreurs : 401 non connecté, 403 compte suspendu ou supprimé, 404 compte introuvable.",
+   "tags": [
+    "2. Mon profil"
+   ],
+   "security": [
+    {
+     "BearerAuth": [],
+     "AppKeyAuth": []
+    }
+   ],
+   "parameters": [],
+   "request_schema": null,
+   "responses": [
+    "200"
+   ],
+   "id": "auth_14"
+  },
+  {
+   "method": "PATCH",
+   "path": "/api/v1/users/me",
+   "operation_id": "users_me_partial_update",
+   "summary": "Modifier mon profil",
+   "description": "Met à jour nom, prénom, adresse, langue ou téléphone. Le changement de téléphone déclenche l'envoi d'un code OTP au nouveau numéro et la réponse est alors 202. Erreurs : 401, 403, 409 téléphone déjà utilisé.",
+   "tags": [
+    "2. Mon profil"
+   ],
+   "security": [
+    {
+     "BearerAuth": [],
+     "AppKeyAuth": []
+    }
+   ],
+   "parameters": [],
+   "request_schema": "PatchedProfilePatchRequest",
+   "responses": [
+    "200",
+    "202"
+   ],
+   "id": "auth_15"
+  },
+  {
+   "method": "GET",
+   "path": "/api/v1/users/staff",
+   "operation_id": "users_staff_list",
+   "summary": "Lister le personnel",
+   "description": "Retourne les comptes du personnel (gérant, livreur, etc.), filtrables par rôle. Réservé aux administrateurs. Erreurs : 401, 403.",
+   "tags": [
+    "3. Administration des comptes"
+   ],
+   "security": [
+    {
+     "BearerAuth": [],
+     "AppKeyAuth": []
+    }
+   ],
+   "parameters": [
+    {
+     "name": "role",
+     "in": "query",
+     "required": false
+    }
+   ],
+   "request_schema": null,
+   "responses": [
+    "200"
+   ],
+   "id": "auth_16"
+  },
+  {
+   "method": "POST",
+   "path": "/api/v1/users/staff",
+   "operation_id": "users_staff_create",
+   "summary": "Créer un compte de personnel",
+   "description": "Crée un compte pour un membre du personnel avec un mot de passe provisoire envoyé par SMS (valable 72 heures). Réservé aux administrateurs. Erreurs : 403, 409 téléphone déjà utilisé, 422 rôle ou données invalides.",
+   "tags": [
+    "3. Administration des comptes"
+   ],
+   "security": [
+    {
+     "BearerAuth": [],
+     "AppKeyAuth": []
+    }
+   ],
+   "parameters": [],
+   "request_schema": "StaffCreateRequest",
+   "responses": [
+    "201"
+   ],
+   "id": "auth_17"
+  },
+  {
+   "method": "PATCH",
+   "path": "/api/v1/users/staff/{id_utilisateur}",
+   "operation_id": "users_staff_partial_update",
+   "summary": "Modifier un compte de personnel",
+   "description": "Met à jour les informations d'un membre du personnel (nom, prénom, téléphone, email, adresse). Réservé aux administrateurs. Erreurs : 403, 404 compte introuvable, 409 téléphone déjà utilisé.",
+   "tags": [
+    "3. Administration des comptes"
+   ],
+   "security": [
+    {
+     "BearerAuth": [],
+     "AppKeyAuth": []
+    }
+   ],
+   "parameters": [
+    {
+     "name": "id_utilisateur",
+     "in": "path",
+     "required": true
+    }
+   ],
+   "request_schema": "PatchedStaffUpdateRequest",
+   "responses": [
+    "200"
+   ],
+   "id": "auth_18"
+  },
+  {
+   "method": "GET",
+   "path": "/api/v1/users/{id_utilisateur}",
+   "operation_id": "users_retrieve",
+   "summary": "Consulter la fiche d'un compte",
+   "description": "Retourne le détail d'un compte, sans mot de passe. Réservé aux administrateurs. Erreurs : 403, 404 compte introuvable.",
+   "tags": [
+    "3. Administration des comptes"
+   ],
+   "security": [
+    {
+     "BearerAuth": [],
+     "AppKeyAuth": []
+    }
+   ],
+   "parameters": [
+    {
+     "name": "id_utilisateur",
+     "in": "path",
+     "required": true
+    }
+   ],
+   "request_schema": null,
+   "responses": [
+    "200"
+   ],
+   "id": "auth_19"
+  },
+  {
+   "method": "POST",
+   "path": "/api/v1/users/{id_utilisateur}/statut",
+   "operation_id": "users_statut_create",
+   "summary": "Suspendre ou réactiver un compte",
+   "description": "Change le statut d'un compte : SUSPENDRE bloque la connexion, REACTIVER la rétablit. Réservé aux administrateurs. Erreurs : 403, 404, 409 transition non autorisée.",
+   "tags": [
+    "3. Administration des comptes"
+   ],
+   "security": [
+    {
+     "BearerAuth": [],
+     "AppKeyAuth": []
+    }
+   ],
+   "parameters": [
+    {
+     "name": "id_utilisateur",
+     "in": "path",
+     "required": true
+    }
+   ],
+   "request_schema": "StatutChangeRequest",
+   "responses": [
+    "200"
+   ],
+   "id": "auth_20"
+  }
+ ],
+ "boutique": [
+  {
+   "method": "GET",
+   "path": "/api/v1/admin/tableau-de-bord",
+   "operation_id": "admin_tableau_de_bord_retrieve",
+   "summary": "Tableau de bord administrateur",
+   "description": "Chiffre d'affaires du jour et total, commandes par statut, produits en stock bas, livraisons en cours, incidents ouverts et dernieres commandes.",
+   "tags": [
+    "Boutique - Tableaux de bord"
+   ],
+   "security": [
+    {
+     "BearerAuth": [],
+     "AppKeyAuth": []
+    }
+   ],
+   "parameters": [
+    {
+     "name": "date",
+     "in": "query",
+     "required": false
+    }
+   ],
+   "request_schema": null,
+   "responses": [
+    "200"
+   ],
+   "id": "boutique_01"
+  },
+  {
+   "method": "GET",
+   "path": "/api/v1/avis",
+   "operation_id": "avis_list",
+   "summary": "Moderer et consulter les avis",
+   "description": "Liste paginee des avis : ceux de ses produits pour un fournisseur, tous pour un administrateur.",
+   "tags": [
+    "Boutique - Avis clients"
+   ],
+   "security": [
+    {
+     "BearerAuth": [],
+     "AppKeyAuth": []
+    }
+   ],
+   "parameters": [
+    {
+     "name": "fournisseur",
+     "in": "query",
+     "required": false
+    },
+    {
+     "name": "page",
+     "in": "query",
+     "required": false
+    },
+    {
+     "name": "produit",
+     "in": "query",
+     "required": false
+    },
+    {
+     "name": "size",
+     "in": "query",
+     "required": false
+    },
+    {
+     "name": "statut",
+     "in": "query",
+     "required": false
+    }
+   ],
+   "request_schema": null,
+   "responses": [
+    "200"
+   ],
+   "id": "boutique_02"
+  },
+  {
+   "method": "GET",
+   "path": "/api/v1/commandes",
+   "operation_id": "commandes_list",
+   "summary": "Lister les commandes",
+   "description": "Liste paginee des commandes visibles : toutes pour un administrateur, celles contenant ses produits pour un fournisseur (telephone masque), les siennes pour un client.",
+   "tags": [
+    "Boutique - Commandes"
+   ],
+   "security": [
+    {
+     "BearerAuth": [],
+     "AppKeyAuth": []
+    }
+   ],
+   "parameters": [
+    {
+     "name": "page",
+     "in": "query",
+     "required": false
+    },
+    {
+     "name": "size",
+     "in": "query",
+     "required": false
+    },
+    {
+     "name": "statut",
+     "in": "query",
+     "required": false
+    }
+   ],
+   "request_schema": null,
+   "responses": [
+    "200"
+   ],
+   "id": "boutique_03"
+  },
+  {
+   "method": "POST",
+   "path": "/api/v1/commandes",
+   "operation_id": "commandes_create",
+   "summary": "Passer une commande",
+   "description": "Cree une commande a partir du panier courant. L'en-tete Idempotency-Key est obligatoire : rejouer la meme cle ne cree pas de doublon. Le canal VENTE_DIRECTE est reserve aux fournisseurs et administrateurs.",
+   "tags": [
+    "Boutique - Commandes"
+   ],
+   "security": [
+    {
+     "BearerAuth": [],
+     "AppKeyAuth": []
+    },
+    {
+     "AppKeyAuth": []
+    }
+   ],
+   "parameters": [
+    {
+     "name": "Idempotency-Key",
+     "in": "header",
+     "required": true
+    },
+    {
+     "name": "X-Visitor-Token",
+     "in": "header",
+     "required": false
+    }
+   ],
+   "request_schema": "CommandeCreateInRequest",
+   "responses": [
+    "201"
+   ],
+   "id": "boutique_04"
+  },
+  {
+   "method": "GET",
+   "path": "/api/v1/commandes/suivi",
+   "operation_id": "commandes_suivi_retrieve",
+   "summary": "Suivre une commande en tant que visiteur",
+   "description": "Permet a un visiteur de retrouver sa commande a partir de sa reference et du telephone saisi a la commande.",
+   "tags": [
+    "Boutique - Commandes"
+   ],
+   "security": [
+    {
+     "BearerAuth": [],
+     "AppKeyAuth": []
+    },
+    {
+     "AppKeyAuth": []
+    }
+   ],
+   "parameters": [
+    {
+     "name": "reference",
+     "in": "query",
+     "required": false
+    },
+    {
+     "name": "telephone",
+     "in": "query",
+     "required": false
+    }
+   ],
+   "request_schema": null,
+   "responses": [
+    "200"
+   ],
+   "id": "boutique_05"
+  },
+  {
+   "method": "GET",
+   "path": "/api/v1/commandes/{id_commande}",
+   "operation_id": "commandes_retrieve",
+   "summary": "Consulter une commande",
+   "description": "Retourne le detail d'une commande avec ses lignes et son historique de statuts, si l'appelant y a droit.",
+   "tags": [
+    "Boutique - Commandes"
+   ],
+   "security": [
+    {
+     "BearerAuth": [],
+     "AppKeyAuth": []
+    },
+    {
+     "AppKeyAuth": []
+    }
+   ],
+   "parameters": [
+    {
+     "name": "X-Visitor-Token",
+     "in": "header",
+     "required": false
+    },
+    {
+     "name": "id_commande",
+     "in": "path",
+     "required": true
+    }
+   ],
+   "request_schema": null,
+   "responses": [
+    "200"
+   ],
+   "id": "boutique_06"
+  },
+  {
+   "method": "POST",
+   "path": "/api/v1/commandes/{id_commande}/annuler",
+   "operation_id": "commandes_annuler_create",
+   "summary": "Annuler une commande",
+   "description": "Annule une commande (client proprietaire ou administrateur) tant qu'elle n'est pas en livraison. Un motif peut etre fourni.",
+   "tags": [
+    "Boutique - Commandes"
+   ],
+   "security": [
+    {
+     "BearerAuth": [],
+     "AppKeyAuth": []
+    }
+   ],
+   "parameters": [
+    {
+     "name": "id_commande",
+     "in": "path",
+     "required": true
+    }
+   ],
+   "request_schema": "CommandeAnnulerInRequest",
+   "responses": [
+    "200"
+   ],
+   "id": "boutique_07"
+  },
+  {
+   "method": "GET",
+   "path": "/api/v1/commandes/{id_commande}/livraison",
+   "operation_id": "commandes_livraison_retrieve",
+   "summary": "Retrouver la livraison d'une commande",
+   "description": "Retourne la livraison associee a la commande, ou un identifiant de livraison nul si elle n'est pas encore creee.",
+   "tags": [
+    "Boutique - Commandes"
+   ],
+   "security": [
+    {
+     "BearerAuth": [],
+     "AppKeyAuth": []
+    },
+    {
+     "AppKeyAuth": []
+    }
+   ],
+   "parameters": [
+    {
+     "name": "X-Visitor-Token",
+     "in": "header",
+     "required": false
+    },
+    {
+     "name": "id_commande",
+     "in": "path",
+     "required": true
+    }
+   ],
+   "request_schema": null,
+   "responses": [
+    "200"
+   ],
+   "id": "boutique_08"
+  },
+  {
+   "method": "GET",
+   "path": "/api/v1/commandes/{id_commande}/paiement",
+   "operation_id": "commandes_paiement_retrieve",
+   "summary": "Retrouver le paiement d'une commande",
+   "description": "Retourne le paiement rattache a la commande. Reserve au client proprietaire, a l'administrateur et au livreur assigne a la livraison.",
+   "tags": [
+    "Boutique - Commandes"
+   ],
+   "security": [
+    {
+     "BearerAuth": [],
+     "AppKeyAuth": []
+    }
+   ],
+   "parameters": [
+    {
+     "name": "id_commande",
+     "in": "path",
+     "required": true
+    }
+   ],
+   "request_schema": null,
+   "responses": [
+    "200"
+   ],
+   "id": "boutique_09"
+  },
+  {
+   "method": "PATCH",
+   "path": "/api/v1/commandes/{id_commande}/preparation",
+   "operation_id": "commandes_preparation_partial_update",
+   "summary": "Faire avancer la preparation d'une commande",
+   "description": "Passe une commande confirmee a EN_PREPARATION ou PRETE (fournisseur concerne ou administrateur). Les autres transitions sont refusees avec une erreur 409.",
+   "tags": [
+    "Boutique - Commandes"
+   ],
+   "security": [
+    {
+     "BearerAuth": [],
+     "AppKeyAuth": []
+    }
+   ],
+   "parameters": [
+    {
+     "name": "id_commande",
+     "in": "path",
+     "required": true
+    }
+   ],
+   "request_schema": "PatchedCommandePreparationInRequest",
+   "responses": [
+    "200"
+   ],
+   "id": "boutique_10"
+  },
+  {
+   "method": "GET",
+   "path": "/api/v1/fournisseur/tableau-de-bord",
+   "operation_id": "fournisseur_tableau_de_bord_retrieve",
+   "summary": "Tableau de bord fournisseur",
+   "description": "Chiffre d'affaires du fournisseur, commandes par statut, produits en stock bas et dernieres commandes.",
+   "tags": [
+    "Boutique - Tableaux de bord"
+   ],
+   "security": [
+    {
+     "BearerAuth": [],
+     "AppKeyAuth": []
+    }
+   ],
+   "parameters": [],
+   "request_schema": null,
+   "responses": [
+    "200"
+   ],
+   "id": "boutique_11"
+  },
+  {
+   "method": "GET",
+   "path": "/api/v1/menus",
+   "operation_id": "menus_list",
+   "summary": "Lister les menus",
+   "description": "Retourne la liste paginee des menus du catalogue avec leurs accompagnements et supplements actifs. Accessible a tous. Par defaut seuls les menus actifs sont renvoyes.",
+   "tags": [
+    "Boutique - Catalogue (menus, produits, promotions)"
+   ],
+   "security": [
+    {
+     "BearerAuth": [],
+     "AppKeyAuth": []
+    },
+    {
+     "AppKeyAuth": []
+    }
+   ],
+   "parameters": [
+    {
+     "name": "categorie",
+     "in": "query",
+     "required": false
+    },
+    {
+     "name": "inclureInactifs",
+     "in": "query",
+     "required": false
+    },
+    {
+     "name": "page",
+     "in": "query",
+     "required": false
+    },
+    {
+     "name": "size",
+     "in": "query",
+     "required": false
+    }
+   ],
+   "request_schema": null,
+   "responses": [
+    "200"
+   ],
+   "id": "boutique_12"
+  },
+  {
+   "method": "POST",
+   "path": "/api/v1/menus",
+   "operation_id": "menus_create",
+   "summary": "Creer un menu",
+   "description": "Cree un menu du catalogue (administrateur uniquement). Le nom doit etre unique. Un menu de categorie PLAT_CUISINE doit referencer au moins un accompagnement.",
+   "tags": [
+    "Boutique - Catalogue (menus, produits, promotions)"
+   ],
+   "security": [
+    {
+     "BearerAuth": [],
+     "AppKeyAuth": []
+    }
+   ],
+   "parameters": [],
+   "request_schema": "MenuCreateInRequest",
+   "responses": [
+    "201"
+   ],
+   "id": "boutique_13"
+  },
+  {
+   "method": "GET",
+   "path": "/api/v1/menus/options",
+   "operation_id": "menus_options_list",
+   "summary": "Lister les accompagnements et supplements",
+   "description": "Retourne tous les accompagnements et supplements disponibles pour composer les menus. Accessible a tous.",
+   "tags": [
+    "Boutique - Catalogue (menus, produits, promotions)"
+   ],
+   "security": [
+    {
+     "BearerAuth": [],
+     "AppKeyAuth": []
+    },
+    {
+     "AppKeyAuth": []
+    }
+   ],
+   "parameters": [],
+   "request_schema": null,
+   "responses": [
+    "200"
+   ],
+   "id": "boutique_14"
+  },
+  {
+   "method": "POST",
+   "path": "/api/v1/menus/options",
+   "operation_id": "menus_options_create",
+   "summary": "Creer un accompagnement ou un supplement",
+   "description": "Ajoute une option au catalogue selon le champ type (ACCOMPAGNEMENT ou SUPPLEMENT). Administrateur uniquement.",
+   "tags": [
+    "Boutique - Catalogue (menus, produits, promotions)"
+   ],
+   "security": [
+    {
+     "BearerAuth": [],
+     "AppKeyAuth": []
+    }
+   ],
+   "parameters": [],
+   "request_schema": "MenuOptionCreateInRequest",
+   "responses": [
+    "201"
+   ],
+   "id": "boutique_15"
+  },
+  {
+   "method": "DELETE",
+   "path": "/api/v1/menus/{id_menu}",
+   "operation_id": "menus_destroy",
+   "summary": "Supprimer un menu",
+   "description": "Supprime un menu (administrateur). Refuse avec une erreur 409 si un produit actif lui est encore rattache.",
+   "tags": [
+    "Boutique - Catalogue (menus, produits, promotions)"
+   ],
+   "security": [
+    {
+     "BearerAuth": [],
+     "AppKeyAuth": []
+    }
+   ],
+   "parameters": [
+    {
+     "name": "id_menu",
+     "in": "path",
+     "required": true
+    }
+   ],
+   "request_schema": null,
+   "responses": [
+    "204"
+   ],
+   "id": "boutique_16"
+  },
+  {
+   "method": "PATCH",
+   "path": "/api/v1/menus/{id_menu}",
+   "operation_id": "menus_partial_update",
+   "summary": "Modifier un menu",
+   "description": "Met a jour partiellement un menu : nom, categorie, description, image, statut, accompagnements, supplements. Administrateur uniquement.",
+   "tags": [
+    "Boutique - Catalogue (menus, produits, promotions)"
+   ],
+   "security": [
+    {
+     "BearerAuth": [],
+     "AppKeyAuth": []
+    }
+   ],
+   "parameters": [
+    {
+     "name": "id_menu",
+     "in": "path",
+     "required": true
+    }
+   ],
+   "request_schema": "PatchedMenuUpdateInRequest",
+   "responses": [
+    "200"
+   ],
+   "id": "boutique_17"
+  },
+  {
+   "method": "GET",
+   "path": "/api/v1/panier/lignes",
+   "operation_id": "panier_lignes_retrieve",
+   "summary": "Consulter son panier",
+   "description": "Retourne le panier courant (client connecte ou visiteur identifie par X-Visitor-Token) avec ses lignes et son total.",
+   "tags": [
+    "Boutique - Panier"
+   ],
+   "security": [
+    {
+     "BearerAuth": [],
+     "AppKeyAuth": []
+    },
+    {
+     "AppKeyAuth": []
+    }
+   ],
+   "parameters": [
+    {
+     "name": "X-Visitor-Token",
+     "in": "header",
+     "required": false
+    }
+   ],
+   "request_schema": null,
+   "responses": [
+    "200"
+   ],
+   "id": "boutique_18"
+  },
+  {
+   "method": "POST",
+   "path": "/api/v1/panier/lignes",
+   "operation_id": "panier_lignes_create",
+   "summary": "Ajouter un produit au panier",
+   "description": "Ajoute un produit publie au panier. Si la meme combinaison produit, accompagnement et supplements existe deja, la quantite est cumulee. Refuse (409) si le stock est insuffisant.",
+   "tags": [
+    "Boutique - Panier"
+   ],
+   "security": [
+    {
+     "BearerAuth": [],
+     "AppKeyAuth": []
+    },
+    {
+     "AppKeyAuth": []
+    }
+   ],
+   "parameters": [
+    {
+     "name": "X-Visitor-Token",
+     "in": "header",
+     "required": false
+    }
+   ],
+   "request_schema": "PanierLigneCreateInRequest",
+   "responses": [
+    "201"
+   ],
+   "id": "boutique_19"
+  },
+  {
+   "method": "DELETE",
+   "path": "/api/v1/panier/lignes/{id_ligne}",
+   "operation_id": "panier_lignes_destroy",
+   "summary": "Retirer une ligne du panier",
+   "description": "Supprime une ligne du panier.",
+   "tags": [
+    "Boutique - Panier"
+   ],
+   "security": [
+    {
+     "BearerAuth": [],
+     "AppKeyAuth": []
+    },
+    {
+     "AppKeyAuth": []
+    }
+   ],
+   "parameters": [
+    {
+     "name": "X-Visitor-Token",
+     "in": "header",
+     "required": false
+    },
+    {
+     "name": "id_ligne",
+     "in": "path",
+     "required": true
+    }
+   ],
+   "request_schema": null,
+   "responses": [
+    "200"
+   ],
+   "id": "boutique_20"
+  },
+  {
+   "method": "PATCH",
+   "path": "/api/v1/panier/lignes/{id_ligne}",
+   "operation_id": "panier_lignes_partial_update",
+   "summary": "Modifier la quantite d'une ligne du panier",
+   "description": "Fixe la quantite exacte (1 ou plus) d'une ligne du panier.",
+   "tags": [
+    "Boutique - Panier"
+   ],
+   "security": [
+    {
+     "BearerAuth": [],
+     "AppKeyAuth": []
+    },
+    {
+     "AppKeyAuth": []
+    }
+   ],
+   "parameters": [
+    {
+     "name": "X-Visitor-Token",
+     "in": "header",
+     "required": false
+    },
+    {
+     "name": "id_ligne",
+     "in": "path",
+     "required": true
+    }
+   ],
+   "request_schema": "PatchedPanierLigneUpdateInRequest",
+   "responses": [
+    "200"
+   ],
+   "id": "boutique_21"
+  },
+  {
+   "method": "GET",
+   "path": "/api/v1/produits",
+   "operation_id": "produits_list",
+   "summary": "Lister les produits",
+   "description": "Liste paginee des produits publies. Avec mine=true, un fournisseur voit tous ses produits (brouillons inclus) et un administrateur voit tout ; cela exige d'etre connecte.",
+   "tags": [
+    "Boutique - Catalogue (menus, produits, promotions)"
+   ],
+   "security": [
+    {
+     "BearerAuth": [],
+     "AppKeyAuth": []
+    },
+    {
+     "AppKeyAuth": []
+    }
+   ],
+   "parameters": [
+    {
+     "name": "categorie",
+     "in": "query",
+     "required": false
+    },
+    {
+     "name": "disponible",
+     "in": "query",
+     "required": false
+    },
+    {
+     "name": "mine",
+     "in": "query",
+     "required": false
+    },
+    {
+     "name": "page",
+     "in": "query",
+     "required": false
+    },
+    {
+     "name": "size",
+     "in": "query",
+     "required": false
+    }
+   ],
+   "request_schema": null,
+   "responses": [
+    "200"
+   ],
+   "id": "boutique_22"
+  },
+  {
+   "method": "POST",
+   "path": "/api/v1/produits",
+   "operation_id": "produits_create",
+   "summary": "Creer un produit",
+   "description": "Cree un produit rattache a un menu actif (fournisseur ou administrateur). Le nom doit etre unique parmi les produits actifs du fournisseur. Le produit est publie si le stock est positif, sauf si statutPublication vaut BROUILLON.",
+   "tags": [
+    "Boutique - Catalogue (menus, produits, promotions)"
+   ],
+   "security": [
+    {
+     "BearerAuth": [],
+     "AppKeyAuth": []
+    }
+   ],
+   "parameters": [],
+   "request_schema": "ProduitCreateInRequest",
+   "responses": [
+    "201"
+   ],
+   "id": "boutique_23"
+  },
+  {
+   "method": "DELETE",
+   "path": "/api/v1/produits/{id_produit}",
+   "operation_id": "produits_destroy",
+   "summary": "Retirer un produit",
+   "description": "Retire un produit du catalogue (suppression logique). Fournisseur proprietaire ou administrateur.",
+   "tags": [
+    "Boutique - Catalogue (menus, produits, promotions)"
+   ],
+   "security": [
+    {
+     "BearerAuth": [],
+     "AppKeyAuth": []
+    }
+   ],
+   "parameters": [
+    {
+     "name": "id_produit",
+     "in": "path",
+     "required": true
+    }
+   ],
+   "request_schema": null,
+   "responses": [
+    "204"
+   ],
+   "id": "boutique_24"
+  },
+  {
+   "method": "GET",
+   "path": "/api/v1/produits/{id_produit}",
+   "operation_id": "produits_retrieve",
+   "summary": "Consulter un produit",
+   "description": "Retourne la fiche complete d'un produit, avec ses accompagnements et supplements.",
+   "tags": [
+    "Boutique - Catalogue (menus, produits, promotions)"
+   ],
+   "security": [
+    {
+     "BearerAuth": [],
+     "AppKeyAuth": []
+    },
+    {
+     "AppKeyAuth": []
+    }
+   ],
+   "parameters": [
+    {
+     "name": "id_produit",
+     "in": "path",
+     "required": true
+    }
+   ],
+   "request_schema": null,
+   "responses": [
+    "200"
+   ],
+   "id": "boutique_25"
+  },
+  {
+   "method": "PATCH",
+   "path": "/api/v1/produits/{id_produit}",
+   "operation_id": "produits_partial_update",
+   "summary": "Modifier un produit",
+   "description": "Met a jour partiellement un produit (prix, stock, description, statut de publication...). Fournisseur proprietaire ou administrateur. Fournir version pour detecter les modifications concurrentes.",
+   "tags": [
+    "Boutique - Catalogue (menus, produits, promotions)"
+   ],
+   "security": [
+    {
+     "BearerAuth": [],
+     "AppKeyAuth": []
+    }
+   ],
+   "parameters": [
+    {
+     "name": "id_produit",
+     "in": "path",
+     "required": true
+    }
+   ],
+   "request_schema": "PatchedProduitUpdateInRequest",
+   "responses": [
+    "200"
+   ],
+   "id": "boutique_26"
+  },
+  {
+   "method": "DELETE",
+   "path": "/api/v1/produits/{id_produit}/avis",
+   "operation_id": "produits_avis_destroy",
+   "summary": "Supprimer un avis",
+   "description": "Supprime un avis (administrateur). L'identifiant idAvis peut etre fourni dans le corps ou en parametre de requete.",
+   "tags": [
+    "Boutique - Avis clients"
+   ],
+   "security": [
+    {
+     "BearerAuth": [],
+     "AppKeyAuth": []
+    }
+   ],
+   "parameters": [
+    {
+     "name": "idAvis",
+     "in": "query",
+     "required": false
+    },
+    {
+     "name": "id_produit",
+     "in": "path",
+     "required": true
+    }
+   ],
+   "request_schema": null,
+   "responses": [
+    "204"
+   ],
+   "id": "boutique_27"
+  },
+  {
+   "method": "GET",
+   "path": "/api/v1/produits/{id_produit}/avis",
+   "operation_id": "produits_avis_list",
+   "summary": "Lister les avis d'un produit",
+   "description": "Retourne les avis approuves du produit, avec la note moyenne et le nombre total d'avis.",
+   "tags": [
+    "Boutique - Avis clients"
+   ],
+   "security": [
+    {
+     "BearerAuth": [],
+     "AppKeyAuth": []
+    },
+    {
+     "AppKeyAuth": []
+    }
+   ],
+   "parameters": [
+    {
+     "name": "id_produit",
+     "in": "path",
+     "required": true
+    },
+    {
+     "name": "page",
+     "in": "query",
+     "required": false
+    },
+    {
+     "name": "size",
+     "in": "query",
+     "required": false
+    }
+   ],
+   "request_schema": null,
+   "responses": [
+    "200"
+   ],
+   "id": "boutique_28"
+  },
+  {
+   "method": "POST",
+   "path": "/api/v1/produits/{id_produit}/avis",
+   "operation_id": "produits_avis_create",
+   "summary": "Publier un avis",
+   "description": "Un client note un produit de 1 a 5 apres une commande livree. L'avis est soumis a moderation.",
+   "tags": [
+    "Boutique - Avis clients"
+   ],
+   "security": [
+    {
+     "BearerAuth": [],
+     "AppKeyAuth": []
+    }
+   ],
+   "parameters": [
+    {
+     "name": "id_produit",
+     "in": "path",
+     "required": true
+    }
+   ],
+   "request_schema": "AvisCreateInRequest",
+   "responses": [
+    "201"
+   ],
+   "id": "boutique_29"
+  },
+  {
+   "method": "GET",
+   "path": "/api/v1/promotions",
+   "operation_id": "promotions_list",
+   "summary": "Lister les promotions",
+   "description": "Liste paginee des offres promotionnelles.",
+   "tags": [
+    "Boutique - Catalogue (menus, produits, promotions)"
+   ],
+   "security": [
+    {
+     "BearerAuth": [],
+     "AppKeyAuth": []
+    },
+    {
+     "AppKeyAuth": []
+    }
+   ],
+   "parameters": [
+    {
+     "name": "page",
+     "in": "query",
+     "required": false
+    },
+    {
+     "name": "size",
+     "in": "query",
+     "required": false
+    },
+    {
+     "name": "statut",
+     "in": "query",
+     "required": false
+    }
+   ],
+   "request_schema": null,
+   "responses": [
+    "200"
+   ],
+   "id": "boutique_30"
+  },
+  {
+   "method": "POST",
+   "path": "/api/v1/promotions",
+   "operation_id": "promotions_create",
+   "summary": "Creer une promotion",
+   "description": "Cree une offre de reduction (pourcentage ou montant fixe) applicable a des produits ou menus, jusqu'a une date de fin. Administrateur uniquement.",
+   "tags": [
+    "Boutique - Catalogue (menus, produits, promotions)"
+   ],
+   "security": [
+    {
+     "BearerAuth": [],
+     "AppKeyAuth": []
+    }
+   ],
+   "parameters": [],
+   "request_schema": "PromotionCreateInRequest",
+   "responses": [
+    "201"
+   ],
+   "id": "boutique_31"
+  },
+  {
+   "method": "DELETE",
+   "path": "/api/v1/promotions/{id_offre}",
+   "operation_id": "promotions_destroy",
+   "summary": "Supprimer une promotion",
+   "description": "Supprime une offre promotionnelle. Administrateur uniquement.",
+   "tags": [
+    "Boutique - Catalogue (menus, produits, promotions)"
+   ],
+   "security": [
+    {
+     "BearerAuth": [],
+     "AppKeyAuth": []
+    }
+   ],
+   "parameters": [
+    {
+     "name": "id_offre",
+     "in": "path",
+     "required": true
+    }
+   ],
+   "request_schema": null,
+   "responses": [
+    "204"
+   ],
+   "id": "boutique_32"
+  }
+ ],
+ "paiement": [
+  {
+   "method": "GET",
+   "path": "/api/v1/paiements",
+   "operation_id": "paiements_list",
+   "summary": "Lister tous les paiements",
+   "description": "Retourne la liste paginée de tous les paiements de la plateforme. Réservé aux administrateurs. Les résultats peuvent être filtrés par statut du paiement et par opérateur.",
+   "tags": [
+    "Paiements"
+   ],
+   "security": [
+    {
+     "BearerAuth": [],
+     "AppKeyAuth": []
+    }
+   ],
+   "parameters": [
+    {
+     "name": "operateur",
+     "in": "query",
+     "required": false
+    },
+    {
+     "name": "statut",
+     "in": "query",
+     "required": false
+    }
+   ],
+   "request_schema": null,
+   "responses": [
+    "200",
+    "401",
+    "403"
+   ],
+   "id": "paiement_01"
+  },
+  {
+   "method": "POST",
+   "path": "/api/v1/paiements",
+   "operation_id": "paiements_create",
+   "summary": "Initier le paiement d'une commande",
+   "description": "Démarre le paiement d'une commande par Mobile Money (MTN MoMo, Orange Money), en espèces ou en mode test. Une clé d'idempotence est obligatoire (en-tête Idempotency-Key ou champ idempotencyKey) pour éviter les doubles débits. Retourne 202 lorsque la confirmation de l'opérateur est attendue, et 201 lorsque le paiement est enregistré immédiatement (espèces).",
+   "tags": [
+    "Paiements"
+   ],
+   "security": [
+    {
+     "BearerAuth": [],
+     "AppKeyAuth": []
+    },
+    {
+     "AppKeyAuth": []
+    }
+   ],
+   "parameters": [
+    {
+     "name": "Idempotency-Key",
+     "in": "header",
+     "required": false
+    }
+   ],
+   "request_schema": "PaiementInitierRequest",
+   "responses": [
+    "201",
+    "202",
+    "409",
+    "422"
+   ],
+   "id": "paiement_02"
+  },
+  {
+   "method": "GET",
+   "path": "/api/v1/paiements/{id_paiement}",
+   "operation_id": "paiements_retrieve",
+   "summary": "Consulter un paiement",
+   "description": "Retourne le détail d'un paiement. Un client connecté ne peut voir que ses propres paiements, un administrateur les voit tous. Un visiteur non connecté peut le consulter en indiquant le numéro de téléphone du payeur ou du destinataire de la commande.",
+   "tags": [
+    "Paiements"
+   ],
+   "security": [
+    {
+     "BearerAuth": [],
+     "AppKeyAuth": []
+    },
+    {
+     "AppKeyAuth": []
+    }
+   ],
+   "parameters": [
+    {
+     "name": "id_paiement",
+     "in": "path",
+     "required": true
+    },
+    {
+     "name": "telephone",
+     "in": "query",
+     "required": false
+    }
+   ],
+   "request_schema": null,
+   "responses": [
+    "200",
+    "403",
+    "404"
+   ],
+   "id": "paiement_03"
+  },
+  {
+   "method": "POST",
+   "path": "/api/v1/paiements/{id_paiement}/encaisser-especes",
+   "operation_id": "paiements_encaisser_especes_create",
+   "summary": "Encaisser un paiement en espèces",
+   "description": "Confirme l'encaissement en espèces d'un paiement à la livraison. Réservé aux livreurs et aux administrateurs. Aucun corps de requête n'est nécessaire.",
+   "tags": [
+    "Paiements"
+   ],
+   "security": [
+    {
+     "BearerAuth": [],
+     "AppKeyAuth": []
+    }
+   ],
+   "parameters": [
+    {
+     "name": "id_paiement",
+     "in": "path",
+     "required": true
+    }
+   ],
+   "request_schema": null,
+   "responses": [
+    "200",
+    "403",
+    "404",
+    "409"
+   ],
+   "id": "paiement_04"
+  },
+  {
+   "method": "POST",
+   "path": "/api/v1/paiements/{id_paiement}/rembourser",
+   "operation_id": "paiements_rembourser_create",
+   "summary": "Rembourser un paiement (administrateur)",
+   "description": "Déclenche le remboursement total ou partiel d'un paiement déjà réglé. Réservé aux administrateurs. Retourne 200 si le remboursement est effectué immédiatement et 202 s'il est en attente de traitement par l'opérateur.",
+   "tags": [
+    "Paiements"
+   ],
+   "security": [
+    {
+     "BearerAuth": [],
+     "AppKeyAuth": []
+    }
+   ],
+   "parameters": [
+    {
+     "name": "id_paiement",
+     "in": "path",
+     "required": true
+    }
+   ],
+   "request_schema": "RemboursementAdminRequest",
+   "responses": [
+    "200",
+    "202",
+    "403",
+    "404",
+    "409",
+    "422"
+   ],
+   "id": "paiement_05"
+  },
+  {
+   "method": "POST",
+   "path": "/api/v1/webhooks/momo",
+   "operation_id": "webhooks_momo_create",
+   "summary": "Recevoir une notification de paiement d'un opérateur",
+   "description": "Point d'entrée appelé par l'opérateur Mobile Money pour confirmer ou refuser un paiement. Le corps est authentifié par une signature HMAC (en-têtes X-Signature-HMAC et X-Webhook-Timestamp) et n'utilise pas de clé d'application. Ne pas appeler manuellement.",
+   "tags": [
+    "Webhooks opérateurs"
+   ],
+   "security": [
+    {}
+   ],
+   "parameters": [
+    {
+     "name": "X-Signature-HMAC",
+     "in": "header",
+     "required": false
+    },
+    {
+     "name": "X-Webhook-Timestamp",
+     "in": "header",
+     "required": false
+    }
+   ],
+   "request_schema": "WebhookOperateurRequest",
+   "responses": [
+    "200",
+    "401",
+    "404"
+   ],
+   "id": "paiement_06"
+  },
+  {
+   "method": "POST",
+   "path": "/api/v1/webhooks/om",
+   "operation_id": "webhooks_om_create",
+   "summary": "Recevoir une notification de paiement d'un opérateur",
+   "description": "Point d'entrée appelé par l'opérateur Mobile Money pour confirmer ou refuser un paiement. Le corps est authentifié par une signature HMAC (en-têtes X-Signature-HMAC et X-Webhook-Timestamp) et n'utilise pas de clé d'application. Ne pas appeler manuellement.",
+   "tags": [
+    "Webhooks opérateurs"
+   ],
+   "security": [
+    {}
+   ],
+   "parameters": [
+    {
+     "name": "X-Signature-HMAC",
+     "in": "header",
+     "required": false
+    },
+    {
+     "name": "X-Webhook-Timestamp",
+     "in": "header",
+     "required": false
+    }
+   ],
+   "request_schema": "WebhookOperateurRequest",
+   "responses": [
+    "200",
+    "401",
+    "404"
+   ],
+   "id": "paiement_07"
+  }
+ ],
+ "livraison": [
+  {
+   "method": "GET",
+   "path": "/api/v1/creneaux",
+   "operation_id": "creneaux_list",
+   "summary": "Lister les créneaux de livraison",
+   "description": "Retourne les créneaux horaires de livraison. Par défaut seuls les créneaux actifs sont renvoyés ; un filtre par date permet de voir les créneaux disponibles un jour donné. Les créneaux inactifs ne sont visibles que si inclureInactifs vaut true (réservé à l'administration).",
+   "tags": [
+    "Livraison - Créneaux et zones (administration)"
+   ],
+   "security": [
+    {
+     "BearerAuth": [],
+     "AppKeyAuth": []
+    },
+    {
+     "AppKeyAuth": []
+    }
+   ],
+   "parameters": [
+    {
+     "name": "dateCible",
+     "in": "query",
+     "required": false
+    },
+    {
+     "name": "inclureInactifs",
+     "in": "query",
+     "required": false
+    }
+   ],
+   "request_schema": null,
+   "responses": [
+    "200"
+   ],
+   "id": "livraison_01"
+  },
+  {
+   "method": "POST",
+   "path": "/api/v1/creneaux",
+   "operation_id": "creneaux_create",
+   "summary": "Créer un créneau de livraison",
+   "description": "Crée un créneau horaire récurrent (jour de la semaine) ou exceptionnel (date précise) avec sa capacité maximale. Refusé si le créneau chevauche un créneau existant. Réservé à l'administrateur.",
+   "tags": [
+    "Livraison - Créneaux et zones (administration)"
+   ],
+   "security": [
+    {
+     "BearerAuth": [],
+     "AppKeyAuth": []
+    }
+   ],
+   "parameters": [],
+   "request_schema": "CreneauCreateRequest",
+   "responses": [
+    "201"
+   ],
+   "id": "livraison_02"
+  },
+  {
+   "method": "PATCH",
+   "path": "/api/v1/creneaux/{id_creneau}",
+   "operation_id": "creneaux_partial_update",
+   "summary": "Modifier un créneau de livraison",
+   "description": "Modifie les horaires, la capacité ou le statut (ACTIF/INACTIF) d'un créneau. La capacité ne peut pas descendre sous les réservations en cours et un créneau réservé ne peut pas être désactivé. Réservé à l'administrateur.",
+   "tags": [
+    "Livraison - Créneaux et zones (administration)"
+   ],
+   "security": [
+    {
+     "BearerAuth": [],
+     "AppKeyAuth": []
+    }
+   ],
+   "parameters": [
+    {
+     "name": "id_creneau",
+     "in": "path",
+     "required": true
+    }
+   ],
+   "request_schema": "PatchedCreneauUpdateRequest",
+   "responses": [
+    "200"
+   ],
+   "id": "livraison_03"
+  },
+  {
+   "method": "GET",
+   "path": "/api/v1/incidents",
+   "operation_id": "incidents_list",
+   "summary": "Lister les incidents de livraison",
+   "description": "Retourne, de façon paginée, les incidents signalés pendant les livraisons, filtrables par décision de l'administration.",
+   "tags": [
+    "Livraison - Pilotage administration"
+   ],
+   "security": [
+    {
+     "BearerAuth": [],
+     "AppKeyAuth": []
+    }
+   ],
+   "parameters": [
+    {
+     "name": "statut",
+     "in": "query",
+     "required": false
+    }
+   ],
+   "request_schema": null,
+   "responses": [
+    "200"
+   ],
+   "id": "livraison_04"
+  },
+  {
+   "method": "PATCH",
+   "path": "/api/v1/incidents/{id_incident}",
+   "operation_id": "incidents_partial_update",
+   "summary": "Enregistrer la décision sur un incident",
+   "description": "Enregistre la décision prise par l'administration sur un incident (remplacement, remboursement, avoir, clôture...) avec un commentaire facultatif.",
+   "tags": [
+    "Livraison - Pilotage administration"
+   ],
+   "security": [
+    {
+     "BearerAuth": [],
+     "AppKeyAuth": []
+    }
+   ],
+   "parameters": [
+    {
+     "name": "id_incident",
+     "in": "path",
+     "required": true
+    }
+   ],
+   "request_schema": "PatchedIncidentDecisionRequest",
+   "responses": [
+    "200"
+   ],
+   "id": "livraison_05"
+  },
+  {
+   "method": "GET",
+   "path": "/api/v1/livraisons",
+   "operation_id": "livraisons_list",
+   "summary": "Lister toutes les livraisons",
+   "description": "Retourne, de façon paginée, l'ensemble des livraisons avec filtres par statut, zone et date. Réservé aux administrateurs et superviseurs.",
+   "tags": [
+    "Livraison - Pilotage administration"
+   ],
+   "security": [
+    {
+     "BearerAuth": [],
+     "AppKeyAuth": []
+    }
+   ],
+   "parameters": [
+    {
+     "name": "date",
+     "in": "query",
+     "required": false
+    },
+    {
+     "name": "statut",
+     "in": "query",
+     "required": false
+    },
+    {
+     "name": "zone",
+     "in": "query",
+     "required": false
+    }
+   ],
+   "request_schema": null,
+   "responses": [
+    "200"
+   ],
+   "id": "livraison_06"
+  },
+  {
+   "method": "GET",
+   "path": "/api/v1/livraisons/active",
+   "operation_id": "livraisons_active_retrieve",
+   "summary": "Consulter ma course en cours",
+   "description": "Retourne la course actuellement assignée au livreur connecté, ou un objet avec data nul s'il n'en a aucune.",
+   "tags": [
+    "Livraison - Espace livreur"
+   ],
+   "security": [
+    {
+     "BearerAuth": [],
+     "AppKeyAuth": []
+    }
+   ],
+   "parameters": [],
+   "request_schema": null,
+   "responses": [
+    "200"
+   ],
+   "id": "livraison_07"
+  },
+  {
+   "method": "GET",
+   "path": "/api/v1/livraisons/disponibles",
+   "operation_id": "livraisons_disponibles_list",
+   "summary": "Lister les courses disponibles",
+   "description": "Retourne, de façon paginée, les livraisons non encore attribuées que le livreur peut accepter. Les coordonnées du client ne sont pas affichées avant l'acceptation. Refusé si le livreur est suspendu ou indisponible.",
+   "tags": [
+    "Livraison - Espace livreur"
+   ],
+   "security": [
+    {
+     "BearerAuth": [],
+     "AppKeyAuth": []
+    }
+   ],
+   "parameters": [],
+   "request_schema": null,
+   "responses": [
+    "200"
+   ],
+   "id": "livraison_08"
+  },
+  {
+   "method": "GET",
+   "path": "/api/v1/livraisons/historique",
+   "operation_id": "livraisons_historique_list",
+   "summary": "Consulter mon historique de courses",
+   "description": "Retourne, de façon paginée, les courses terminées ou annulées du livreur connecté.",
+   "tags": [
+    "Livraison - Espace livreur"
+   ],
+   "security": [
+    {
+     "BearerAuth": [],
+     "AppKeyAuth": []
+    }
+   ],
+   "parameters": [],
+   "request_schema": null,
+   "responses": [
+    "200"
+   ],
+   "id": "livraison_09"
+  },
+  {
+   "method": "GET",
+   "path": "/api/v1/livraisons/suivi",
+   "operation_id": "livraisons_suivi_retrieve",
+   "summary": "Suivre une livraison (par référence)",
+   "description": "Suivi public d'une livraison à partir de la référence de commande et du téléphone du client, sans avoir besoin de connaître l'identifiant technique.",
+   "tags": [
+    "Livraison - Suivi client"
+   ],
+   "security": [
+    {
+     "BearerAuth": [],
+     "AppKeyAuth": []
+    },
+    {
+     "AppKeyAuth": []
+    }
+   ],
+   "parameters": [
+    {
+     "name": "reference",
+     "in": "query",
+     "required": true
+    },
+    {
+     "name": "telephone",
+     "in": "query",
+     "required": true
+    }
+   ],
+   "request_schema": null,
+   "responses": [
+    "200"
+   ],
+   "id": "livraison_10"
+  },
+  {
+   "method": "GET",
+   "path": "/api/v1/livraisons/tournee",
+   "operation_id": "livraisons_tournee_list",
+   "summary": "Consulter ma tournée du jour",
+   "description": "Retourne la tournée du livreur connecté pour une date donnée (aujourd'hui par défaut), éventuellement limitée à un créneau.",
+   "tags": [
+    "Livraison - Espace livreur"
+   ],
+   "security": [
+    {
+     "BearerAuth": [],
+     "AppKeyAuth": []
+    }
+   ],
+   "parameters": [
+    {
+     "name": "creneau",
+     "in": "query",
+     "required": false
+    },
+    {
+     "name": "date",
+     "in": "query",
+     "required": false
+    }
+   ],
+   "request_schema": null,
+   "responses": [
+    "200"
+   ],
+   "id": "livraison_11"
+  },
+  {
+   "method": "GET",
+   "path": "/api/v1/livraisons/{id_livraison}",
+   "operation_id": "livraisons_retrieve",
+   "summary": "Consulter le détail d'une livraison",
+   "description": "Retourne toutes les informations d'une livraison, avec sa dernière position GPS connue. Réservé aux administrateurs et superviseurs.",
+   "tags": [
+    "Livraison - Pilotage administration"
+   ],
+   "security": [
+    {
+     "BearerAuth": [],
+     "AppKeyAuth": []
+    }
+   ],
+   "parameters": [
+    {
+     "name": "id_livraison",
+     "in": "path",
+     "required": true
+    }
+   ],
+   "request_schema": null,
+   "responses": [
+    "200"
+   ],
+   "id": "livraison_12"
+  },
+  {
+   "method": "POST",
+   "path": "/api/v1/livraisons/{id_livraison}/accepter",
+   "operation_id": "livraisons_accepter_create",
+   "summary": "Accepter une course",
+   "description": "Le livreur connecté prend en charge une livraison disponible. La livraison lui est alors assignée et ses coordonnées de contact deviennent visibles.",
+   "tags": [
+    "Livraison - Espace livreur"
+   ],
+   "security": [
+    {
+     "BearerAuth": [],
+     "AppKeyAuth": []
+    }
+   ],
+   "parameters": [
+    {
+     "name": "id_livraison",
+     "in": "path",
+     "required": true
+    }
+   ],
+   "request_schema": null,
+   "responses": [
+    "200"
+   ],
+   "id": "livraison_13"
+  },
+  {
+   "method": "POST",
+   "path": "/api/v1/livraisons/{id_livraison}/annuler",
+   "operation_id": "livraisons_annuler_create",
+   "summary": "Annuler une livraison",
+   "description": "Annule une livraison. Un livreur ne peut annuler que sa propre course ; l'administrateur peut annuler n'importe laquelle. Un motif peut être indiqué.",
+   "tags": [
+    "Livraison - Espace livreur"
+   ],
+   "security": [
+    {
+     "BearerAuth": [],
+     "AppKeyAuth": []
+    }
+   ],
+   "parameters": [
+    {
+     "name": "id_livraison",
+     "in": "path",
+     "required": true
+    }
+   ],
+   "request_schema": "LivraisonAnnulerRequest",
+   "responses": [
+    "200"
+   ],
+   "id": "livraison_14"
+  },
+  {
+   "method": "POST",
+   "path": "/api/v1/livraisons/{id_livraison}/incidents",
+   "operation_id": "livraisons_incidents_create",
+   "summary": "Signaler un incident de livraison",
+   "description": "Déclare un incident (retard, client absent, colis endommagé, chaîne du chaud rompue...). La livraison passe en statut INCIDENT ; si le repas est perdu, un remboursement est demandé au service de paiement.",
+   "tags": [
+    "Livraison - Espace livreur"
+   ],
+   "security": [
+    {
+     "BearerAuth": [],
+     "AppKeyAuth": []
+    }
+   ],
+   "parameters": [
+    {
+     "name": "id_livraison",
+     "in": "path",
+     "required": true
+    }
+   ],
+   "request_schema": "IncidentCreateRequest",
+   "responses": [
+    "201"
+   ],
+   "id": "livraison_15"
+  },
+  {
+   "method": "POST",
+   "path": "/api/v1/livraisons/{id_livraison}/position",
+   "operation_id": "livraisons_position_create",
+   "summary": "Envoyer ma position GPS",
+   "description": "Enregistre la position actuelle du livreur pendant une course, pour le suivi en temps réel par le client et l'administration.",
+   "tags": [
+    "Livraison - Espace livreur"
+   ],
+   "security": [
+    {
+     "BearerAuth": [],
+     "AppKeyAuth": []
+    }
+   ],
+   "parameters": [
+    {
+     "name": "id_livraison",
+     "in": "path",
+     "required": true
+    }
+   ],
+   "request_schema": "PositionGpsInputRequest",
+   "responses": [
+    "200"
+   ],
+   "id": "livraison_16"
+  },
+  {
+   "method": "GET",
+   "path": "/api/v1/livraisons/{id_livraison}/suivi",
+   "operation_id": "livraisons_suivi_retrieve_2",
+   "summary": "Suivre une livraison (par identifiant)",
+   "description": "Suivi public d'une livraison, sans connexion. Le numéro de référence de la commande et le téléphone du client doivent être fournis pour prouver l'identité du demandeur.",
+   "tags": [
+    "Livraison - Suivi client"
+   ],
+   "security": [
+    {
+     "BearerAuth": [],
+     "AppKeyAuth": []
+    },
+    {
+     "AppKeyAuth": []
+    }
+   ],
+   "parameters": [
+    {
+     "name": "id_livraison",
+     "in": "path",
+     "required": true
+    },
+    {
+     "name": "reference",
+     "in": "query",
+     "required": false
+    },
+    {
+     "name": "telephone",
+     "in": "query",
+     "required": false
+    }
+   ],
+   "request_schema": null,
+   "responses": [
+    "200"
+   ],
+   "id": "livraison_17"
+  },
+  {
+   "method": "POST",
+   "path": "/api/v1/livraisons/{id_livraison}/terminer",
+   "operation_id": "livraisons_terminer_create",
+   "summary": "Terminer une livraison",
+   "description": "Clôture la course après remise au client : le livreur saisit le code PIN du client, la température à l'arrivée (60 °C minimum pour la chaîne du chaud) et l'état du scellé.",
+   "tags": [
+    "Livraison - Espace livreur"
+   ],
+   "security": [
+    {
+     "BearerAuth": [],
+     "AppKeyAuth": []
+    }
+   ],
+   "parameters": [
+    {
+     "name": "id_livraison",
+     "in": "path",
+     "required": true
+    }
+   ],
+   "request_schema": "LivraisonTerminerRequest",
+   "responses": [
+    "200"
+   ],
+   "id": "livraison_18"
+  },
+  {
+   "method": "GET",
+   "path": "/api/v1/livreurs/me",
+   "operation_id": "livreurs_me_retrieve",
+   "summary": "Consulter mon profil livreur",
+   "description": "Retourne le profil du livreur connecté : zone principale, véhicule, statut et disponibilité.",
+   "tags": [
+    "Livraison - Espace livreur"
+   ],
+   "security": [
+    {
+     "BearerAuth": [],
+     "AppKeyAuth": []
+    }
+   ],
+   "parameters": [],
+   "request_schema": null,
+   "responses": [
+    "200"
+   ],
+   "id": "livraison_19"
+  },
+  {
+   "method": "PATCH",
+   "path": "/api/v1/livreurs/me",
+   "operation_id": "livreurs_me_partial_update",
+   "summary": "Changer ma disponibilité",
+   "description": "Permet au livreur connecté de se déclarer disponible ou indisponible. Il ne peut pas se mettre indisponible tant qu'une course est assignée, en cours ou en incident.",
+   "tags": [
+    "Livraison - Espace livreur"
+   ],
+   "security": [
+    {
+     "BearerAuth": [],
+     "AppKeyAuth": []
+    }
+   ],
+   "parameters": [],
+   "request_schema": "PatchedLivreurDisponibiliteRequest",
+   "responses": [
+    "200"
+   ],
+   "id": "livraison_20"
+  },
+  {
+   "method": "GET",
+   "path": "/api/v1/zones",
+   "operation_id": "zones_list",
+   "summary": "Lister les zones de livraison",
+   "description": "Retourne les zones de livraison avec leur tarif, leur durée maximale et le nombre d'arrêts autorisés. Les zones désactivées ne sont affichées que si inclureInactives vaut true.",
+   "tags": [
+    "Livraison - Créneaux et zones (administration)"
+   ],
+   "security": [
+    {
+     "BearerAuth": [],
+     "AppKeyAuth": []
+    },
+    {
+     "AppKeyAuth": []
+    }
+   ],
+   "parameters": [
+    {
+     "name": "inclureInactives",
+     "in": "query",
+     "required": false
+    }
+   ],
+   "request_schema": null,
+   "responses": [
+    "200"
+   ],
+   "id": "livraison_21"
+  },
+  {
+   "method": "POST",
+   "path": "/api/v1/zones",
+   "operation_id": "zones_create",
+   "summary": "Créer une zone de livraison",
+   "description": "Ajoute une zone de livraison avec son tarif en francs CFA. Le nom de la zone doit être unique. Réservé à l'administrateur.",
+   "tags": [
+    "Livraison - Créneaux et zones (administration)"
+   ],
+   "security": [
+    {
+     "BearerAuth": [],
+     "AppKeyAuth": []
+    }
+   ],
+   "parameters": [],
+   "request_schema": "ZoneCreateRequest",
+   "responses": [
+    "201"
+   ],
+   "id": "livraison_22"
+  },
+  {
+   "method": "PATCH",
+   "path": "/api/v1/zones/{id_zone}",
+   "operation_id": "zones_partial_update",
+   "summary": "Modifier une zone de livraison",
+   "description": "Met à jour le nom, le tarif, la durée maximale, le nombre d'arrêts ou l'état actif d'une zone. Le nom doit rester unique. Réservé à l'administrateur.",
+   "tags": [
+    "Livraison - Créneaux et zones (administration)"
+   ],
+   "security": [
+    {
+     "BearerAuth": [],
+     "AppKeyAuth": []
+    }
+   ],
+   "parameters": [
+    {
+     "name": "id_zone",
+     "in": "path",
+     "required": true
+    }
+   ],
+   "request_schema": "PatchedZoneUpdateRequest",
+   "responses": [
+    "200"
+   ],
+   "id": "livraison_23"
+  }
+ ],
+ "notification": [
+  {
+   "method": "GET",
+   "path": "/api/v1/notifications",
+   "operation_id": "notifications_list",
+   "summary": "Lister mes notifications",
+   "description": "Retourne la boîte de réception (notifications in-app) de l'utilisateur connecté, de la plus récente à la plus ancienne. Les SMS à usage sensible (codes OTP, PIN) ne sont jamais affichés ici.",
+   "tags": [
+    "Notifications"
+   ],
+   "security": [
+    {
+     "BearerAuth": [],
+     "AppKeyAuth": []
+    }
+   ],
+   "parameters": [
+    {
+     "name": "nonLues",
+     "in": "query",
+     "required": false
+    }
+   ],
+   "request_schema": null,
+   "responses": [
+    "200",
+    "401"
+   ],
+   "id": "notification_01"
+  },
+  {
+   "method": "GET",
+   "path": "/api/v1/notifications/templates/{code}",
+   "operation_id": "notifications_templates_list",
+   "summary": "Consulter les modèles d'un événement",
+   "description": "Retourne les modèles de message (par langue et par canal) associés à un code d'événement, par exemple COMMANDE_CONFIRMEE. Réservé aux administrateurs.",
+   "tags": [
+    "Modèles de notification"
+   ],
+   "security": [
+    {
+     "BearerAuth": [],
+     "AppKeyAuth": []
+    }
+   ],
+   "parameters": [
+    {
+     "name": "code",
+     "in": "path",
+     "required": true
+    }
+   ],
+   "request_schema": null,
+   "responses": [
+    "200",
+    "401",
+    "403",
+    "422"
+   ],
+   "id": "notification_02"
+  },
+  {
+   "method": "PUT",
+   "path": "/api/v1/notifications/templates/{code}",
+   "operation_id": "notifications_templates_update",
+   "summary": "Créer ou modifier un modèle de notification",
+   "description": "Crée ou remplace le modèle de message d'un événement pour une langue et un canal donnés. Le corps du modèle accepte des variables entre accolades, par exemple {prenom}. Réservé aux administrateurs.",
+   "tags": [
+    "Modèles de notification"
+   ],
+   "security": [
+    {
+     "BearerAuth": [],
+     "AppKeyAuth": []
+    }
+   ],
+   "parameters": [
+    {
+     "name": "code",
+     "in": "path",
+     "required": true
+    }
+   ],
+   "request_schema": "ModeleUpdateRequest",
+   "responses": [
+    "200",
+    "401",
+    "403",
+    "422"
+   ],
+   "id": "notification_03"
+  },
+  {
+   "method": "PATCH",
+   "path": "/api/v1/notifications/{id_notification}/lire",
+   "operation_id": "notifications_lire_partial_update",
+   "summary": "Marquer une notification comme lue",
+   "description": "Passe une notification de l'utilisateur connecté à l'état lu. Aucun corps de requête n'est nécessaire. Retourne 403 si la notification appartient à un autre utilisateur.",
+   "tags": [
+    "Notifications"
+   ],
+   "security": [
+    {
+     "BearerAuth": [],
+     "AppKeyAuth": []
+    }
+   ],
+   "parameters": [
+    {
+     "name": "id_notification",
+     "in": "path",
+     "required": true
+    }
+   ],
+   "request_schema": null,
+   "responses": [
+    "200",
+    "401",
+    "403",
+    "404"
+   ],
+   "id": "notification_04"
+  }
+ ]
+}

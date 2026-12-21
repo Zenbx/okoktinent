@@ -1,0 +1,29 @@
+@startuml
+title Activité : DELETE /api/v1/produits/{id_produit} (Retirer un produit)
+skinparam shadowing false
+start
+:Vérifier la clé d'application (Nginx);
+if (clé valide ?) then (non)
+  :Répondre 401;
+  stop
+endif
+:Vérifier le jeton JWT et le rôle FOURNISSEUR ou ADMIN;
+if (autorisé ?) then (non)
+  :Répondre 401 ou 403;
+  stop
+endif
+:Ouvrir une transaction et verrouiller le produit actif;
+if (produit trouvé ?) then (non)
+  :Répondre 404 "Produit introuvable.";
+  stop
+endif
+if (propriétaire du produit ou ADMIN ?) then (non)
+  :Répondre 403 "Ce produit appartient à un autre fournisseur.";
+  stop
+endif
+:Retirer le produit de tous les paniers;
+:Passer le statut du produit à RETIRE (suppression logique);
+:Valider la transaction;
+:Répondre 200 {"ok": true};
+stop
+@enduml

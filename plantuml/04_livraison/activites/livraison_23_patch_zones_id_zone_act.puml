@@ -1,0 +1,53 @@
+@startuml
+title Activité : PATCH /api/v1/zones/{id_zone} (Modifier une zone de livraison)
+skinparam shadowing false
+skinparam defaultFontName SansSerif
+skinparam ActivityBackgroundColor #F7F7F7
+skinparam ActivityBorderColor #444444
+start
+:Vérifier la clé d'application (X-App-Key);
+if (clé valide ?) then (non)
+  :Répondre 401 Non autorisé;
+  stop
+endif
+:Appliquer la limitation de débit;
+if (débit respecté ?) then (non)
+  :Répondre 429 Trop de requêtes;
+  stop
+endif
+:Décoder le jeton JWT RS256 et contrôler la révocation;
+if (jeton valide et non révoqué ?) then (non)
+  :Répondre 401 Non autorisé;
+  stop
+endif
+:Contrôler le rôle (ADMIN);
+if (rôle autorisé ?) then (non)
+  :Répondre 403 Accès refusé;
+  stop
+endif
+:Rechercher la zone par identifiant;
+if (zone trouvée ?) then (non)
+  :Répondre 404 Zone de livraison introuvable;
+  stop
+endif
+if (nomZone fourni ?) then (oui)
+  if (nom non vide ?) then (non)
+    :Répondre 422 nomZone ne peut pas être vide;
+    stop
+  endif
+  if (aucune autre zone ne porte ce nom ?) then (non)
+    :Répondre 409 Une autre zone porte déjà ce nom;
+    stop
+  endif
+  :Appliquer le nouveau nom;
+endif
+:Appliquer tarifFcfa, dureeMaxMin et maxArrets s'ils sont fournis (entiers >= 1);
+:Appliquer active s'il est fourni (booléen strict);
+if (valeurs valides ?) then (non)
+  :Répondre 422 Champ invalide;
+  stop
+endif
+:Enregistrer la zone;
+:Répondre 200 avec la zone mise à jour;
+stop
+@enduml

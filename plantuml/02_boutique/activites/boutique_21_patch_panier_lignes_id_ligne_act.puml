@@ -1,0 +1,30 @@
+@startuml
+title Activité : PATCH /api/v1/panier/lignes/{id_ligne} (Modifier la quantité d'une ligne du panier)
+skinparam shadowing false
+start
+:Vérifier la clé d'application (Nginx);
+if (clé valide ?) then (non)
+  :Répondre 401;
+  stop
+endif
+:Ouvrir une transaction;
+:Résoudre le panier du client ou du visiteur et le verrouiller;
+:Chercher la ligne dans ce panier (verrouillée);
+if (ligne trouvée ?) then (non)
+  :Répondre 404 "Ligne de panier introuvable.";
+  stop
+endif
+:Valider quantite (entier >= 1);
+if (quantite valide ?) then (non)
+  :Répondre 422;
+  stop
+endif
+if (produit PUBLIE et quantite <= stock disponible ?) then (non)
+  :Répondre 409 "Stock disponible insuffisant pour cette quantité.";
+  stop
+endif
+:Fixer la quantité exacte de la ligne;
+:Valider la transaction;
+:Répondre 200 avec le panier complet;
+stop
+@enduml

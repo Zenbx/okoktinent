@@ -1,0 +1,62 @@
+@startuml
+skinparam shadowing false
+skinparam ActivityBackgroundColor #FFFFFF
+skinparam ActivityBorderColor #444444
+skinparam ArrowColor #444444
+title Activité : POST /api/v1/webhooks/momo (Recevoir une notification de paiement MTN Mobile Money)
+
+start
+:Recevoir la notification de l'opérateur MTN Mobile Money;
+:Lire le secret de signature de l'opérateur\n(variable d'environnement, valeur de test hors production);
+if (Horodatage numérique\net écart inférieur à 5 minutes ?) then (non)
+  :Répondre 401;
+  stop
+endif
+:Recalculer la signature HMAC SHA-256\nsur « horodatage.corps brut »;
+if (Signature reçue identique (comparaison à temps constant) ?) then (non)
+  :Répondre 401;
+  stop
+endif
+if (Corps JSON objet avec idEvenementOperateur ?) then (non)
+  :Répondre 422;
+  stop
+endif
+if (Événement déjà traité ?) then (oui)
+  :Répondre 409;
+  stop
+endif
+:Verrouiller le paiement de la référence de transaction;
+if (Transaction trouvée ?) then (non)
+  :Répondre 404;
+  stop
+endif
+if (Opérateur cohérent avec la transaction ?) then (non)
+  :Répondre 409;
+  stop
+endif
+if (Transaction encore EN_ATTENTE ?) then (non)
+  :Répondre 409;
+  stop
+endif
+if (Montant reçu lisible ?) then (non)
+  :Répondre 422;
+  stop
+endif
+if (Montant reçu égal au montant initié ?) then (non)
+  :Répondre 409;
+  stop
+endif
+if (Statut reçu égal à SUCCES ?) then (oui)
+  :Passer le paiement à PAYE;
+  :Écrire l'écriture comptable ENCAISSEMENT;
+  :Créer la ligne d'outbox PAIEMENT_CONFIRME;
+  :Notifier la boutique du paiement confirmé;
+  :Publier PAIEMENT_RECU vers la notification;
+else (non)
+  :Passer le paiement à ECHOUE avec le motif;
+  :Créer la ligne d'outbox PAIEMENT_ECHOUE;
+  :Publier PAIEMENT_ECHOUE vers la notification;
+endif
+:Répondre 200 avec le paiement;
+stop
+@enduml

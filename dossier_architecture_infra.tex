@@ -13,6 +13,11 @@
 \usepackage{tabularx}
 \usepackage{longtable}
 \usepackage{booktabs}
+\usepackage{fvextra}
+\usepackage{calc}
+\providecommand{\tightlist}{\setlength{\itemsep}{0pt}\setlength{\parskip}{0pt}}
+\providecommand{\pandocbounded}[1]{#1}
+\hfuzz=2pt\emergencystretch=3em
 \usepackage{titlesec}
 \usepackage{fancyhdr}
 \usepackage{float}
@@ -36,7 +41,7 @@
     colorlinks=true,
     linkcolor=TealTitle,
     urlcolor=OkokGreen,
-    pdftitle={Dossier d'Architecture Technique, Infrastructure, Packages, MLD et Cahier de Developpement Backend - OkokTinent v4.1},
+    pdftitle={Dossier d'Architecture Technique, Infrastructure, Packages, MLD et Cahier de Developpement Backend - OkokTinent v4.2},
     pdfauthor={Projet OkokTinent - ENSPY 5GI}
 }
 
@@ -68,7 +73,7 @@
 \pagestyle{fancy}
 \fancyhf{}
 \renewcommand{\chaptermark}[1]{\markboth{Ch. \thechapter\ --- #1}{}}
-\fancyhead[L]{\small\sffamily\color{gray} OkokTinent $\cdot$ Infra \& D\'eveloppement v4.1}
+\fancyhead[L]{\small\sffamily\color{gray} OkokTinent $\cdot$ Infra \& D\'eveloppement v4.2}
 \fancyhead[R]{\small\sffamily\color{gray} \nouppercase{\leftmark}}
 \fancyfoot[C]{\small\thepage}
 \setlength{\headheight}{14pt}
@@ -141,7 +146,7 @@
     \hline
     Projet & OkokTinent --- Boutique en ligne de l'okok (Pilote ENSPY Yaound\'e) \\
     \hline
-    Version et date & \texttt{v4.1} $\cdot$ 19 d\'ecembre 2026 \\
+    Version et date & \texttt{v4.2} $\cdot$ 21 d\'ecembre 2026 \\
     \hline
     \'Etat & \textbf{Socle backend impl\'ement\'e dans \texttt{okoktinent/} (5 microservices Django/DRF + Docker + Nginx + Postgres/Redis) ; hors Frontend Angular, Module IA et EC2} \\
     \hline
@@ -156,10 +161,11 @@
     \begin{notebox}{\`Evolutions structurantes de la version \texttt{v4.0}}
     \begin{itemize}[leftmargin=1.4em, itemsep=2.5pt]
         \item \textbf{Module IA en lecture seule BD uniquement :} OkokTinent \textbf{ne consomme aucun service du Module IA} dans la version actuelle (aucun routage Nginx ni appel HTTP/Redis vers l'IA). Le module IA acc\`ede exclusivement \`a \textbf{4 vues PostgreSQL en lecture seule sans PII} via le r\^ole SQL \texttt{ia\_readonly} sur \texttt{data\_net :5432}.
-        \item \textbf{1 endpoint = 1 diagramme de s\'equence + 1 diagramme d'activit\'e :} couverture \textbf{1-pour-1} des \textbf{59 endpoints REST/internes} des 5 microservices c\oe ur + \textbf{1 flux asynchrone Redis/Celery} + \textbf{1 flux lecture seule IA}, soit \textbf{61 s\'equences + 61 activit\'es = 122 diagrammes comportementaux}.
+        \item \textbf{1 endpoint = 1 diagramme de s\'equence + 1 diagramme d'activit\'e :} couverture \textbf{1-pour-1} des \textbf{86 endpoints REST publics} des 5 microservices c\oe ur + \textbf{1 flux asynchrone Redis/Celery} + \textbf{1 flux lecture seule IA}, soit \textbf{61 s\'equences + 61 activit\'es = 122 diagrammes comportementaux}.
         \item \textbf{Communications entre packages inter-modules (\S 3.4 et Ch. 4--9) :} cartographie globale (\texttt{02\_communication\_packages.png}), matrice compl\`ete \texttt{Module::Package $\rightarrow$ Module::Package} et diagrammes \texttt{*\_01\_packages.png} enrichis des collaborateurs externes.
         \item \textbf{Continuit\'e \texttt{v3.1} conserv\'ee :} catalogue HTTP/RFC 7807 (\S 1.3), MLD Crow's Foot + \'ecriture relationnelle Merise, \texttt{reservation\_creneau}, reprise \texttt{evenement\_outbox}, unicit\'e composite \texttt{avis}, \texttt{canal\_vente} et z\'ero SQL dans les diagrammes.
         \item \textbf{Cahier de d\'eveloppement backend (Ch. 11) :} impl\'ementation livr\'ee dans \texttt{okoktinent/} (biblioth\`eque partag\'ee \texttt{okok\_common}, 5 services DRF, \texttt{docker-compose.yml}, \texttt{nginx.conf}, \texttt{init.sql} + \texttt{create\_ia\_views.sql}, suites de tests locales). Frontend Angular et d\'eploiement/tests EC2 exclus de cette livraison.
+        \item \textbf{Mise \`a jour v4.2 (21 d\'ecembre 2026) :} les diagrammes de s\'equence et d'activit\'e des \textbf{86 endpoints publics} (Auth 20, Boutique 32, Paiement 7, Livraison 23, Notification 4) ont \'et\'e red\'ecrits depuis le code en production, avec leurs sources PlantUML versionn\'ees (\texttt{plantuml/}) ; cl\'e d'application \texttt{X-App-Key}, HTTPS et CORS sont d\'ecrits en \S 2.5 ; le chapitre 9 d\'ecrit pas \`a pas le d\'eploiement AWS et la cha\^ine Jenkins ; les \'ecarts connus entre la conception et le code sont list\'es en \S 2.6.
     \end{itemize}
     \end{notebox}
 
@@ -365,6 +371,32 @@ M\'edias, logs, rollback & --- / 400\,Mo & 7,0--9,0\,Go & Photos produits, rotat
 % ==============================================================================
 % CHAPITRE 3 : CLASSE GÉNÉRALE, MIGRATIONS DE CLÉS & COMMUNICATION INTER-MODULES
 % ==============================================================================
+\section{Acc\`es applicatif : cl\'e d'application, HTTPS et CORS (\'etat d\'eploy\'e)}
+
+Toute requ\^ete vers \texttt{/api/v1/*} doit porter l'en-t\^ete \texttt{X-App-Key}, sauf les rappels de paiement (\texttt{/api/v1/webhooks/*}), authentifi\'es par signature HMAC. Nginx interroge le service Auth (route interne de v\'erification des cl\'es d'application) avant de relayer la requ\^ete ; une cl\'e absente, inconnue ou r\'evoqu\'ee re\c coit une r\'eponse 401. Les cl\'es sont stock\'ees sous forme de condens\'e sal\'e par un secret (\texttt{APP\_KEY\_PEPPER}), jamais en clair. Un administrateur les cr\'ee, liste, r\'evoque et renouvelle via les quatre endpoints \texttt{/api/v1/admin/app-keys} ; une cl\'e d'amor\c cage est cr\'e\'ee au premier d\'emarrage pour permettre la premi\`ere connexion de l'administrateur.
+
+Nginx termine le protocole HTTPS sur le port 443. En l'absence de nom de domaine, un certificat auto-sign\'e est g\'en\'er\'e au d\'emarrage du conteneur ; les navigateurs affichent donc un avertissement tant qu'un certificat reconnu n'est pas install\'e. La politique CORS autorise actuellement toutes les origines (valeur \texttt{*}) : elle doit \^etre restreinte \`a l'adresse du frontend d\`es qu'elle est connue.
+
+\section{\'Ecarts connus entre la conception et le code d\'eploy\'e}
+
+Le tableau suivant liste, sans les masquer, les comportements d\'ecrits comme cibles dans ce dossier mais non complets dans le code au 21 d\'ecembre 2026. Les diagrammes par endpoint repr\'esentent le comportement r\'eel et portent une note lorsqu'ils s'\'ecartent de la conception.
+
+\begin{longtable}{|>{\raggedright\arraybackslash}p{4.2cm}|>{\raggedright\arraybackslash}p{9.6cm}|}
+\hline
+\rowcolor{TableHeader} \textbf{Sujet} & \textbf{\'Etat r\'eel} \\
+\hline
+\endhead
+Publication des \'ev\'enements & Les \'ev\'enements sont envoy\'es sur Redis ; une erreur Redis est ignor\'ee et la table d'envoi (\texttt{evenement\_outbox}) est \'ecrite mais jamais relue. Un \'ev\'enement peut donc \^etre perdu. \\ \hline
+Envoi de SMS & Seul le mode console est op\'erationnel (les codes sont journalis\'es) ; les connecteurs MTN et Orange sont des simulations. \\ \hline
+Paiements MTN MoMo et Orange Money & Adaptateurs simul\'es (bac \`a sable) ; aucun appel \`a un op\'erateur r\'eel. \\ \hline
+Expiration des r\'eservations de stock & La commande d'expiration existe mais n'est planifi\'ee nulle part : le stock r\'eserv\'e n'est pas lib\'er\'e automatiquement. \\ \hline
+Mot de passe oubli\'e & Non impl\'ement\'e (aucun endpoint). \\ \hline
+Pagination & Les listes lisent \texttt{cursor} et \texttt{limit} ; la documentation Swagger de certaines routes affiche encore \texttt{page} et \texttt{size}. \\ \hline
+Codes de r\'eponse & Quelques routes r\'epondent 200 l\`a o\`u le sch\'ema annonce 201 ou 204 (voir les notes des diagrammes Boutique). \\ \hline
+Sauvegarde PostgreSQL & Aucune sauvegarde automatique n'est en place sur l'instance d\'eploy\'ee. \\ \hline
+Routes internes & Les routes \texttt{/internal} existent mais aucun appel inter-services ne les utilise encore dans le d\^ep\^ot (par exemple cr\'eation de la livraison apr\`es paiement). \\ \hline
+\end{longtable}
+
 \chapter{Mod\`ele g\'en\'eral, migrations de cl\'es et communications entre packages}
 
 \section{Rappel unique du diagramme de classes m\'etier g\'en\'eral}
@@ -522,170 +554,278 @@ La figure~\ref{fig:comm-pkg} et le tableau ci-dessous identifient explicitement 
     \item \texttt{journal\_activite}(\pk{id\_journal}, \fk{id\_utilisateur} \textit{[NULL]}, type\_action, adresse\_ip, details\_json, horodatage)
 \end{itemize}}
 
-\section{Description des API REST (\texttt{Auth} --- 11 endpoints)}
+\section{Description des API REST (\texttt{Auth} --- 20 endpoints)}
 
-\begin{longtable}{|>{\raggedright\arraybackslash}p{1.5cm}|>{\raggedright\arraybackslash}p{4.0cm}|>{\raggedright\arraybackslash}p{2.3cm}|>{\raggedright\arraybackslash}p{4.7cm}|>{\raggedright\arraybackslash}p{2.6cm}|}
+\begin{longtable}{|>{\raggedright\arraybackslash}p{1.6cm}|>{\raggedright\arraybackslash}p{6.2cm}|>{\raggedright\arraybackslash}p{5.6cm}|>{\raggedright\arraybackslash}p{2.2cm}|}
 \hline
-\rowcolor{TableHeader} \textbf{M\'eth.} & \textbf{URI (\texttt{/api/v1})} & \textbf{R\^oles} & \textbf{Entr\'ees principales} & \textbf{Retours} \\
-\hline
-\endfirsthead
-\hline
-\rowcolor{TableHeader} \textbf{M\'eth.} & \textbf{URI (\texttt{/api/v1})} & \textbf{R\^oles} & \textbf{Entr\'ees principales} & \textbf{Retours} \\
+\rowcolor{TableHeader} \textbf{M\'eth.} & \textbf{URI} & \textbf{Fonction} & \textbf{Retours} \\
 \hline
 \endhead
-\texttt{POST} & \texttt{/auth/register} & Visiteur & \texttt{nom}, \texttt{telephone}, \texttt{email?}, \texttt{motDePasse} & \texttt{201, 409, 422, 429} \\ \hline
-\texttt{POST} & \texttt{/auth/verify-otp} & Visiteur & \texttt{telephone}, \texttt{codeOtp} & \texttt{200, 422, 429} \\ \hline
-\texttt{POST} & \texttt{/auth/login} & Tous & \texttt{telephone}, \texttt{motDePasse} & \texttt{200, 401, 403, 429} \\ \hline
-\texttt{POST} & \texttt{/auth/refresh} & Authentifi\'e & \texttt{refreshToken} & \texttt{200, 401} \\ \hline
-\texttt{POST} & \texttt{/auth/logout} & Authentifi\'e & \texttt{refreshToken} + Bearer JWT & \texttt{200, 401} \\ \hline
-\texttt{GET} & \texttt{/users/me} & Authentifi\'e & Bearer JWT & \texttt{200, 401} \\ \hline
-\texttt{PATCH} & \texttt{/users/me} & Authentifi\'e & \texttt{nom}, \texttt{telephone}, \texttt{languePreferee} & \texttt{200, 202, 409, 422} \\ \hline
-\texttt{DELETE} & \texttt{/users/me} & Client & \texttt{motDePasse}, \texttt{motif?} & \texttt{200, 401, 409, 429} \\ \hline
-\texttt{GET} & \texttt{/users/staff} & Admin & \texttt{role}, \texttt{cursor}, \texttt{limit} & \texttt{200, 401, 403} \\ \hline
-\texttt{POST} & \texttt{/users/staff} & Admin & \texttt{role}, \texttt{nom}, \texttt{telephone}, infos m\'etier & \texttt{201, 403, 409, 422} \\ \hline
-\texttt{POST} & \texttt{/users/\{id\}/statut} & Admin & \texttt{action} (\texttt{SUSPENDRE} $\mid$ \texttt{REACTIVER}) & \texttt{200, 403, 404} \\ \hline
-\caption{Endpoints REST du Microservice Auth (11 endpoints = 11 s\'equences + 11 activit\'es)}
+GET & \texttt{/\allowbreak api/\allowbreak v1/\allowbreak admin/\allowbreak app-keys} & Lister les clés d'application & 200 \\ \hline
+POST & \texttt{/\allowbreak api/\allowbreak v1/\allowbreak admin/\allowbreak app-keys} & Générer une nouvelle clé d'application X-App-Key & 201 \\ \hline
+DELETE & \texttt{/\allowbreak api/\allowbreak v1/\allowbreak admin/\allowbreak app-keys/\allowbreak \{id\_application\}} & Révoquer une clé d'application X-App-Key & 204 \\ \hline
+POST & \texttt{/\allowbreak api/\allowbreak v1/\allowbreak admin/\allowbreak app-keys/\allowbreak \{id\_application\}/\allowbreak rotate} & Régénérer (rotation) une clé d'application X-App-Key & 200 \\ \hline
+POST & \texttt{/\allowbreak api/\allowbreak v1/\allowbreak auth/\allowbreak change-password} & Changer son mot de passe & 200 \\ \hline
+POST & \texttt{/\allowbreak api/\allowbreak v1/\allowbreak auth/\allowbreak login} & Se connecter & 200 \\ \hline
+POST & \texttt{/\allowbreak api/\allowbreak v1/\allowbreak auth/\allowbreak logout} & Se déconnecter & 200 \\ \hline
+POST & \texttt{/\allowbreak api/\allowbreak v1/\allowbreak auth/\allowbreak refresh} & Renouveler le jeton d'accès & 200 \\ \hline
+POST & \texttt{/\allowbreak api/\allowbreak v1/\allowbreak auth/\allowbreak register} & Créer un compte client & 201 \\ \hline
+POST & \texttt{/\allowbreak api/\allowbreak v1/\allowbreak auth/\allowbreak resend-otp} & Renvoyer le code OTP & 200 \\ \hline
+POST & \texttt{/\allowbreak api/\allowbreak v1/\allowbreak auth/\allowbreak verify-otp} & Valider le numéro de téléphone avec le code OTP & 200 \\ \hline
+GET & \texttt{/\allowbreak api/\allowbreak v1/\allowbreak users} & Rechercher et lister les comptes & 200 \\ \hline
+DELETE & \texttt{/\allowbreak api/\allowbreak v1/\allowbreak users/\allowbreak me} & Supprimer mon compte & 200 \\ \hline
+GET & \texttt{/\allowbreak api/\allowbreak v1/\allowbreak users/\allowbreak me} & Consulter mon profil & 200 \\ \hline
+PATCH & \texttt{/\allowbreak api/\allowbreak v1/\allowbreak users/\allowbreak me} & Modifier mon profil & 200, 202 \\ \hline
+GET & \texttt{/\allowbreak api/\allowbreak v1/\allowbreak users/\allowbreak staff} & Lister le personnel & 200 \\ \hline
+POST & \texttt{/\allowbreak api/\allowbreak v1/\allowbreak users/\allowbreak staff} & Créer un compte de personnel & 201 \\ \hline
+PATCH & \texttt{/\allowbreak api/\allowbreak v1/\allowbreak users/\allowbreak staff/\allowbreak \{id\_utilisateur\}} & Modifier un compte de personnel & 200 \\ \hline
+GET & \texttt{/\allowbreak api/\allowbreak v1/\allowbreak users/\allowbreak \{id\_utilisateur\}} & Consulter la fiche d'un compte & 200 \\ \hline
+POST & \texttt{/\allowbreak api/\allowbreak v1/\allowbreak users/\allowbreak \{id\_utilisateur\}/\allowbreak statut} & Suspendre ou réactiver un compte & 200 \\ \hline
 \end{longtable}
 
-\clearpage
 \section{Diagrammes de s\'equence et d'activit\'e par endpoint (\texttt{Auth})}
 
-\subsubsection*{POST /\allowbreak api/\allowbreak v1/\allowbreak auth/\allowbreak register --- Inscription et envoi OTP}
+\subsubsection*{GET \texttt{/\allowbreak api/\allowbreak v1/\allowbreak admin/\allowbreak app-keys} --- Lister les clés d'application}
 \begin{figure}[H]
-    \centering
-    \includegraphics[width=\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/auth_01_post_register_seq.png}
-    \caption{S\'equence --- \texttt{POST /\allowbreak api/\allowbreak v1/\allowbreak auth/\allowbreak register}}
+\centering
+\includegraphics[width=\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/auth_01_get_admin_app_keys_seq.png}
+\caption{S\'equence --- GET \texttt{/\allowbreak api/\allowbreak v1/\allowbreak admin/\allowbreak app-keys}}
 \end{figure}
 \begin{figure}[H]
-    \centering
-    \includegraphics[width=0.74\textwidth,height=0.34\textheight,keepaspectratio]{diagrams/auth_01_post_register_act.png}
-    \caption{Activit\'e --- \texttt{POST /\allowbreak api/\allowbreak v1/\allowbreak auth/\allowbreak register}}
-\end{figure}
-\clearpage
-\subsubsection*{POST /\allowbreak api/\allowbreak v1/\allowbreak auth/\allowbreak verify-otp --- V\'erification OTP et activation}
-\begin{figure}[H]
-    \centering
-    \includegraphics[width=\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/auth_02_post_verify_otp_seq.png}
-    \caption{S\'equence --- \texttt{POST /\allowbreak api/\allowbreak v1/\allowbreak auth/\allowbreak verify-otp}}
-\end{figure}
-\begin{figure}[H]
-    \centering
-    \includegraphics[width=0.74\textwidth,height=0.34\textheight,keepaspectratio]{diagrams/auth_02_post_verify_otp_act.png}
-    \caption{Activit\'e --- \texttt{POST /\allowbreak api/\allowbreak v1/\allowbreak auth/\allowbreak verify-otp}}
+\centering
+\includegraphics[width=0.74\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/auth_01_get_admin_app_keys_act.png}
+\caption{Activit\'e --- GET \texttt{/\allowbreak api/\allowbreak v1/\allowbreak admin/\allowbreak app-keys}}
 \end{figure}
 \clearpage
-\subsubsection*{POST /\allowbreak api/\allowbreak v1/\allowbreak auth/\allowbreak login --- Connexion JWT RS256}
+\subsubsection*{POST \texttt{/\allowbreak api/\allowbreak v1/\allowbreak admin/\allowbreak app-keys} --- Générer une nouvelle clé d'application X-App-Key}
 \begin{figure}[H]
-    \centering
-    \includegraphics[width=\textwidth,height=0.44\textheight,keepaspectratio]{diagrams/auth_03_post_login_seq.png}
-    \caption{S\'equence --- \texttt{POST /\allowbreak api/\allowbreak v1/\allowbreak auth/\allowbreak login}}
+\centering
+\includegraphics[width=\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/auth_02_post_admin_app_keys_seq.png}
+\caption{S\'equence --- POST \texttt{/\allowbreak api/\allowbreak v1/\allowbreak admin/\allowbreak app-keys}}
 \end{figure}
 \begin{figure}[H]
-    \centering
-    \includegraphics[width=0.78\textwidth,height=0.40\textheight,keepaspectratio]{diagrams/auth_03_post_login_act.png}
-    \caption{Activit\'e --- \texttt{POST /\allowbreak api/\allowbreak v1/\allowbreak auth/\allowbreak login}}
-\end{figure}
-\clearpage
-\subsubsection*{POST /\allowbreak api/\allowbreak v1/\allowbreak auth/\allowbreak refresh --- Renouvellement de session}
-\begin{figure}[H]
-    \centering
-    \includegraphics[width=\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/auth_04_post_refresh_seq.png}
-    \caption{S\'equence --- \texttt{POST /\allowbreak api/\allowbreak v1/\allowbreak auth/\allowbreak refresh}}
-\end{figure}
-\begin{figure}[H]
-    \centering
-    \includegraphics[width=0.74\textwidth,height=0.34\textheight,keepaspectratio]{diagrams/auth_04_post_refresh_act.png}
-    \caption{Activit\'e --- \texttt{POST /\allowbreak api/\allowbreak v1/\allowbreak auth/\allowbreak refresh}}
+\centering
+\includegraphics[width=0.74\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/auth_02_post_admin_app_keys_act.png}
+\caption{Activit\'e --- POST \texttt{/\allowbreak api/\allowbreak v1/\allowbreak admin/\allowbreak app-keys}}
 \end{figure}
 \clearpage
-\subsubsection*{POST /\allowbreak api/\allowbreak v1/\allowbreak auth/\allowbreak logout --- D\'econnexion et r\'evocation Redis}
+\subsubsection*{DELETE \texttt{/\allowbreak api/\allowbreak v1/\allowbreak admin/\allowbreak app-keys/\allowbreak \{id\_application\}} --- Révoquer une clé d'application X-App-Key}
 \begin{figure}[H]
-    \centering
-    \includegraphics[width=\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/auth_05_post_logout_seq.png}
-    \caption{S\'equence --- \texttt{POST /\allowbreak api/\allowbreak v1/\allowbreak auth/\allowbreak logout}}
+\centering
+\includegraphics[width=\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/auth_03_delete_admin_app_keys_id_application_seq.png}
+\caption{S\'equence --- DELETE \texttt{/\allowbreak api/\allowbreak v1/\allowbreak admin/\allowbreak app-keys/\allowbreak \{id\_application\}}}
 \end{figure}
 \begin{figure}[H]
-    \centering
-    \includegraphics[width=0.74\textwidth,height=0.34\textheight,keepaspectratio]{diagrams/auth_05_post_logout_act.png}
-    \caption{Activit\'e --- \texttt{POST /\allowbreak api/\allowbreak v1/\allowbreak auth/\allowbreak logout}}
-\end{figure}
-\clearpage
-\subsubsection*{GET /\allowbreak api/\allowbreak v1/\allowbreak users/\allowbreak me --- Consulter mon profil}
-\begin{figure}[H]
-    \centering
-    \includegraphics[width=\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/auth_06_get_users_me_seq.png}
-    \caption{S\'equence --- \texttt{GET /\allowbreak api/\allowbreak v1/\allowbreak users/\allowbreak me}}
-\end{figure}
-\begin{figure}[H]
-    \centering
-    \includegraphics[width=0.74\textwidth,height=0.34\textheight,keepaspectratio]{diagrams/auth_06_get_users_me_act.png}
-    \caption{Activit\'e --- \texttt{GET /\allowbreak api/\allowbreak v1/\allowbreak users/\allowbreak me}}
+\centering
+\includegraphics[width=0.74\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/auth_03_delete_admin_app_keys_id_application_act.png}
+\caption{Activit\'e --- DELETE \texttt{/\allowbreak api/\allowbreak v1/\allowbreak admin/\allowbreak app-keys/\allowbreak \{id\_application\}}}
 \end{figure}
 \clearpage
-\subsubsection*{PATCH /\allowbreak api/\allowbreak v1/\allowbreak users/\allowbreak me --- Modifier mon profil (re-v\'erif OTP)}
+\subsubsection*{POST \texttt{/\allowbreak api/\allowbreak v1/\allowbreak admin/\allowbreak app-keys/\allowbreak \{id\_application\}/\allowbreak rotate} --- Régénérer (rotation) une clé d'application X-App-Key}
 \begin{figure}[H]
-    \centering
-    \includegraphics[width=\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/auth_07_patch_users_me_seq.png}
-    \caption{S\'equence --- \texttt{PATCH /\allowbreak api/\allowbreak v1/\allowbreak users/\allowbreak me}}
+\centering
+\includegraphics[width=\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/auth_04_post_admin_app_keys_id_application_rotate_seq.png}
+\caption{S\'equence --- POST \texttt{/\allowbreak api/\allowbreak v1/\allowbreak admin/\allowbreak app-keys/\allowbreak \{id\_application\}/\allowbreak rotate}}
 \end{figure}
 \begin{figure}[H]
-    \centering
-    \includegraphics[width=0.74\textwidth,height=0.34\textheight,keepaspectratio]{diagrams/auth_07_patch_users_me_act.png}
-    \caption{Activit\'e --- \texttt{PATCH /\allowbreak api/\allowbreak v1/\allowbreak users/\allowbreak me}}
-\end{figure}
-\clearpage
-\subsubsection*{DELETE /\allowbreak api/\allowbreak v1/\allowbreak users/\allowbreak me --- Suppression compte client}
-\begin{figure}[H]
-    \centering
-    \includegraphics[width=\textwidth,height=0.44\textheight,keepaspectratio]{diagrams/auth_08_delete_users_me_seq.png}
-    \caption{S\'equence --- \texttt{DELETE /\allowbreak api/\allowbreak v1/\allowbreak users/\allowbreak me}}
-\end{figure}
-\begin{figure}[H]
-    \centering
-    \includegraphics[width=0.78\textwidth,height=0.40\textheight,keepaspectratio]{diagrams/auth_08_delete_users_me_act.png}
-    \caption{Activit\'e --- \texttt{DELETE /\allowbreak api/\allowbreak v1/\allowbreak users/\allowbreak me}}
+\centering
+\includegraphics[width=0.74\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/auth_04_post_admin_app_keys_id_application_rotate_act.png}
+\caption{Activit\'e --- POST \texttt{/\allowbreak api/\allowbreak v1/\allowbreak admin/\allowbreak app-keys/\allowbreak \{id\_application\}/\allowbreak rotate}}
 \end{figure}
 \clearpage
-\subsubsection*{GET /\allowbreak api/\allowbreak v1/\allowbreak users/\allowbreak staff --- Lister les comptes staff}
+\subsubsection*{POST \texttt{/\allowbreak api/\allowbreak v1/\allowbreak auth/\allowbreak change-password} --- Changer son mot de passe}
 \begin{figure}[H]
-    \centering
-    \includegraphics[width=\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/auth_09_get_users_staff_seq.png}
-    \caption{S\'equence --- \texttt{GET /\allowbreak api/\allowbreak v1/\allowbreak users/\allowbreak staff}}
+\centering
+\includegraphics[width=\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/auth_05_post_auth_change_password_seq.png}
+\caption{S\'equence --- POST \texttt{/\allowbreak api/\allowbreak v1/\allowbreak auth/\allowbreak change-password}}
 \end{figure}
 \begin{figure}[H]
-    \centering
-    \includegraphics[width=0.74\textwidth,height=0.34\textheight,keepaspectratio]{diagrams/auth_09_get_users_staff_act.png}
-    \caption{Activit\'e --- \texttt{GET /\allowbreak api/\allowbreak v1/\allowbreak users/\allowbreak staff}}
-\end{figure}
-\clearpage
-\subsubsection*{POST /\allowbreak api/\allowbreak v1/\allowbreak users/\allowbreak staff --- Cr\'eer compte livreur / fournisseur}
-\begin{figure}[H]
-    \centering
-    \includegraphics[width=\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/auth_10_post_users_staff_seq.png}
-    \caption{S\'equence --- \texttt{POST /\allowbreak api/\allowbreak v1/\allowbreak users/\allowbreak staff}}
-\end{figure}
-\begin{figure}[H]
-    \centering
-    \includegraphics[width=0.74\textwidth,height=0.34\textheight,keepaspectratio]{diagrams/auth_10_post_users_staff_act.png}
-    \caption{Activit\'e --- \texttt{POST /\allowbreak api/\allowbreak v1/\allowbreak users/\allowbreak staff}}
+\centering
+\includegraphics[width=0.74\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/auth_05_post_auth_change_password_act.png}
+\caption{Activit\'e --- POST \texttt{/\allowbreak api/\allowbreak v1/\allowbreak auth/\allowbreak change-password}}
 \end{figure}
 \clearpage
-\subsubsection*{POST /\allowbreak api/\allowbreak v1/\allowbreak users/\allowbreak \{id\}/\allowbreak statut --- Suspendre / r\'eactiver un compte}
+\subsubsection*{POST \texttt{/\allowbreak api/\allowbreak v1/\allowbreak auth/\allowbreak login} --- Se connecter}
 \begin{figure}[H]
-    \centering
-    \includegraphics[width=\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/auth_11_post_users_statut_seq.png}
-    \caption{S\'equence --- \texttt{POST /\allowbreak api/\allowbreak v1/\allowbreak users/\allowbreak \{id\}/\allowbreak statut}}
+\centering
+\includegraphics[width=\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/auth_06_post_auth_login_seq.png}
+\caption{S\'equence --- POST \texttt{/\allowbreak api/\allowbreak v1/\allowbreak auth/\allowbreak login}}
 \end{figure}
 \begin{figure}[H]
-    \centering
-    \includegraphics[width=0.74\textwidth,height=0.34\textheight,keepaspectratio]{diagrams/auth_11_post_users_statut_act.png}
-    \caption{Activit\'e --- \texttt{POST /\allowbreak api/\allowbreak v1/\allowbreak users/\allowbreak \{id\}/\allowbreak statut}}
+\centering
+\includegraphics[width=0.74\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/auth_06_post_auth_login_act.png}
+\caption{Activit\'e --- POST \texttt{/\allowbreak api/\allowbreak v1/\allowbreak auth/\allowbreak login}}
+\end{figure}
+\clearpage
+\subsubsection*{POST \texttt{/\allowbreak api/\allowbreak v1/\allowbreak auth/\allowbreak logout} --- Se déconnecter}
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/auth_07_post_auth_logout_seq.png}
+\caption{S\'equence --- POST \texttt{/\allowbreak api/\allowbreak v1/\allowbreak auth/\allowbreak logout}}
+\end{figure}
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.74\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/auth_07_post_auth_logout_act.png}
+\caption{Activit\'e --- POST \texttt{/\allowbreak api/\allowbreak v1/\allowbreak auth/\allowbreak logout}}
+\end{figure}
+\clearpage
+\subsubsection*{POST \texttt{/\allowbreak api/\allowbreak v1/\allowbreak auth/\allowbreak refresh} --- Renouveler le jeton d'accès}
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/auth_08_post_auth_refresh_seq.png}
+\caption{S\'equence --- POST \texttt{/\allowbreak api/\allowbreak v1/\allowbreak auth/\allowbreak refresh}}
+\end{figure}
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.74\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/auth_08_post_auth_refresh_act.png}
+\caption{Activit\'e --- POST \texttt{/\allowbreak api/\allowbreak v1/\allowbreak auth/\allowbreak refresh}}
+\end{figure}
+\clearpage
+\subsubsection*{POST \texttt{/\allowbreak api/\allowbreak v1/\allowbreak auth/\allowbreak register} --- Créer un compte client}
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/auth_09_post_auth_register_seq.png}
+\caption{S\'equence --- POST \texttt{/\allowbreak api/\allowbreak v1/\allowbreak auth/\allowbreak register}}
+\end{figure}
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.74\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/auth_09_post_auth_register_act.png}
+\caption{Activit\'e --- POST \texttt{/\allowbreak api/\allowbreak v1/\allowbreak auth/\allowbreak register}}
+\end{figure}
+\clearpage
+\subsubsection*{POST \texttt{/\allowbreak api/\allowbreak v1/\allowbreak auth/\allowbreak resend-otp} --- Renvoyer le code OTP}
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/auth_10_post_auth_resend_otp_seq.png}
+\caption{S\'equence --- POST \texttt{/\allowbreak api/\allowbreak v1/\allowbreak auth/\allowbreak resend-otp}}
+\end{figure}
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.74\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/auth_10_post_auth_resend_otp_act.png}
+\caption{Activit\'e --- POST \texttt{/\allowbreak api/\allowbreak v1/\allowbreak auth/\allowbreak resend-otp}}
+\end{figure}
+\clearpage
+\subsubsection*{POST \texttt{/\allowbreak api/\allowbreak v1/\allowbreak auth/\allowbreak verify-otp} --- Valider le numéro de téléphone avec le code OTP}
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/auth_11_post_auth_verify_otp_seq.png}
+\caption{S\'equence --- POST \texttt{/\allowbreak api/\allowbreak v1/\allowbreak auth/\allowbreak verify-otp}}
+\end{figure}
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.74\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/auth_11_post_auth_verify_otp_act.png}
+\caption{Activit\'e --- POST \texttt{/\allowbreak api/\allowbreak v1/\allowbreak auth/\allowbreak verify-otp}}
+\end{figure}
+\clearpage
+\subsubsection*{GET \texttt{/\allowbreak api/\allowbreak v1/\allowbreak users} --- Rechercher et lister les comptes}
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/auth_12_get_users_seq.png}
+\caption{S\'equence --- GET \texttt{/\allowbreak api/\allowbreak v1/\allowbreak users}}
+\end{figure}
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.74\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/auth_12_get_users_act.png}
+\caption{Activit\'e --- GET \texttt{/\allowbreak api/\allowbreak v1/\allowbreak users}}
+\end{figure}
+\clearpage
+\subsubsection*{DELETE \texttt{/\allowbreak api/\allowbreak v1/\allowbreak users/\allowbreak me} --- Supprimer mon compte}
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/auth_13_delete_users_me_seq.png}
+\caption{S\'equence --- DELETE \texttt{/\allowbreak api/\allowbreak v1/\allowbreak users/\allowbreak me}}
+\end{figure}
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.74\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/auth_13_delete_users_me_act.png}
+\caption{Activit\'e --- DELETE \texttt{/\allowbreak api/\allowbreak v1/\allowbreak users/\allowbreak me}}
+\end{figure}
+\clearpage
+\subsubsection*{GET \texttt{/\allowbreak api/\allowbreak v1/\allowbreak users/\allowbreak me} --- Consulter mon profil}
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/auth_14_get_users_me_seq.png}
+\caption{S\'equence --- GET \texttt{/\allowbreak api/\allowbreak v1/\allowbreak users/\allowbreak me}}
+\end{figure}
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.74\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/auth_14_get_users_me_act.png}
+\caption{Activit\'e --- GET \texttt{/\allowbreak api/\allowbreak v1/\allowbreak users/\allowbreak me}}
+\end{figure}
+\clearpage
+\subsubsection*{PATCH \texttt{/\allowbreak api/\allowbreak v1/\allowbreak users/\allowbreak me} --- Modifier mon profil}
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/auth_15_patch_users_me_seq.png}
+\caption{S\'equence --- PATCH \texttt{/\allowbreak api/\allowbreak v1/\allowbreak users/\allowbreak me}}
+\end{figure}
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.74\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/auth_15_patch_users_me_act.png}
+\caption{Activit\'e --- PATCH \texttt{/\allowbreak api/\allowbreak v1/\allowbreak users/\allowbreak me}}
+\end{figure}
+\clearpage
+\subsubsection*{GET \texttt{/\allowbreak api/\allowbreak v1/\allowbreak users/\allowbreak staff} --- Lister le personnel}
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/auth_16_get_users_staff_seq.png}
+\caption{S\'equence --- GET \texttt{/\allowbreak api/\allowbreak v1/\allowbreak users/\allowbreak staff}}
+\end{figure}
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.74\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/auth_16_get_users_staff_act.png}
+\caption{Activit\'e --- GET \texttt{/\allowbreak api/\allowbreak v1/\allowbreak users/\allowbreak staff}}
+\end{figure}
+\clearpage
+\subsubsection*{POST \texttt{/\allowbreak api/\allowbreak v1/\allowbreak users/\allowbreak staff} --- Créer un compte de personnel}
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/auth_17_post_users_staff_seq.png}
+\caption{S\'equence --- POST \texttt{/\allowbreak api/\allowbreak v1/\allowbreak users/\allowbreak staff}}
+\end{figure}
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.74\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/auth_17_post_users_staff_act.png}
+\caption{Activit\'e --- POST \texttt{/\allowbreak api/\allowbreak v1/\allowbreak users/\allowbreak staff}}
+\end{figure}
+\clearpage
+\subsubsection*{PATCH \texttt{/\allowbreak api/\allowbreak v1/\allowbreak users/\allowbreak staff/\allowbreak \{id\_utilisateur\}} --- Modifier un compte de personnel}
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/auth_18_patch_users_staff_id_utilisateur_seq.png}
+\caption{S\'equence --- PATCH \texttt{/\allowbreak api/\allowbreak v1/\allowbreak users/\allowbreak staff/\allowbreak \{id\_utilisateur\}}}
+\end{figure}
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.74\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/auth_18_patch_users_staff_id_utilisateur_act.png}
+\caption{Activit\'e --- PATCH \texttt{/\allowbreak api/\allowbreak v1/\allowbreak users/\allowbreak staff/\allowbreak \{id\_utilisateur\}}}
+\end{figure}
+\clearpage
+\subsubsection*{GET \texttt{/\allowbreak api/\allowbreak v1/\allowbreak users/\allowbreak \{id\_utilisateur\}} --- Consulter la fiche d'un compte}
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/auth_19_get_users_id_utilisateur_seq.png}
+\caption{S\'equence --- GET \texttt{/\allowbreak api/\allowbreak v1/\allowbreak users/\allowbreak \{id\_utilisateur\}}}
+\end{figure}
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.74\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/auth_19_get_users_id_utilisateur_act.png}
+\caption{Activit\'e --- GET \texttt{/\allowbreak api/\allowbreak v1/\allowbreak users/\allowbreak \{id\_utilisateur\}}}
+\end{figure}
+\clearpage
+\subsubsection*{POST \texttt{/\allowbreak api/\allowbreak v1/\allowbreak users/\allowbreak \{id\_utilisateur\}/\allowbreak statut} --- Suspendre ou réactiver un compte}
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/auth_20_post_users_id_utilisateur_statut_seq.png}
+\caption{S\'equence --- POST \texttt{/\allowbreak api/\allowbreak v1/\allowbreak users/\allowbreak \{id\_utilisateur\}/\allowbreak statut}}
+\end{figure}
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.74\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/auth_20_post_users_id_utilisateur_statut_act.png}
+\caption{Activit\'e --- POST \texttt{/\allowbreak api/\allowbreak v1/\allowbreak users/\allowbreak \{id\_utilisateur\}/\allowbreak statut}}
 \end{figure}
 \clearpage
 
-% ==============================================================================
-% CHAPITRE 5 : MICROSERVICE BOUTIQUE
-% ==============================================================================
 \chapter{Microservice Boutique (Catalogue, Promotions, Panier et Commandes)}
 
 \section{Cas d'utilisation regroup\'es}
@@ -735,317 +875,434 @@ La figure~\ref{fig:comm-pkg} et le tableau ci-dessous identifient explicitement 
     \item \texttt{evenement\_outbox}(\pk{id\_evenement}, type\_evenement, charge\_json, statut\_publication, nb\_tentatives, prochaine\_tentative, publie\_a, date\_creation)
 \end{itemize}}
 
-\section{Description des API REST (\texttt{Boutique} --- 22 endpoints)}
+\section{Description des API REST (\texttt{Boutique} --- 32 endpoints)}
 
-{\small
-\begin{longtable}{|>{\raggedright\arraybackslash}p{1.5cm}|>{\raggedright\arraybackslash}p{4.7cm}|>{\raggedright\arraybackslash}p{2.3cm}|>{\raggedright\arraybackslash}p{4.1cm}|>{\raggedright\arraybackslash}p{2.5cm}|}
+\begin{longtable}{|>{\raggedright\arraybackslash}p{1.6cm}|>{\raggedright\arraybackslash}p{6.2cm}|>{\raggedright\arraybackslash}p{5.6cm}|>{\raggedright\arraybackslash}p{2.2cm}|}
 \hline
-\rowcolor{TableHeader} \textbf{M\'eth.} & \textbf{URI (\texttt{/api/v1} ou \texttt{/internal})} & \textbf{R\^oles} & \textbf{Entr\'ees principales} & \textbf{Retours} \\
-\hline
-\endfirsthead
-\hline
-\rowcolor{TableHeader} \textbf{M\'eth.} & \textbf{URI (\texttt{/api/v1} ou \texttt{/internal})} & \textbf{R\^oles} & \textbf{Entr\'ees principales} & \textbf{Retours} \\
+\rowcolor{TableHeader} \textbf{M\'eth.} & \textbf{URI} & \textbf{Fonction} & \textbf{Retours} \\
 \hline
 \endhead
-\texttt{GET} & \texttt{/menus} & Public & \texttt{cursor}, \texttt{limit} & \texttt{200} \\ \hline
-\texttt{POST} & \texttt{/menus} & Admin & \texttt{nom}, \texttt{categorie}, options & \texttt{201, 403, 409, 422} \\ \hline
-\texttt{GET} & \texttt{/produits} & Public & \texttt{categorie}, \texttt{disponible}, \texttt{cursor} & \texttt{200} \\ \hline
-\texttt{POST} & \texttt{/produits} & Fournisseur & \texttt{idMenu}, \texttt{prixFcfa}, \texttt{poidsNetG}, \texttt{stock} & \texttt{201, 403, 404, 422} \\ \hline
-\texttt{PATCH} & \texttt{/produits/\{id\}} & Fournisseur & Champs modifi\'es + version & \texttt{200, 403, 404, 409} \\ \hline
-\texttt{DELETE} & \texttt{/produits/\{id\}} & Fournisseur & Suppression logique & \texttt{200, 403, 404} \\ \hline
-\texttt{GET} & \texttt{/promotions} & Public / Admin & \texttt{statut}, \texttt{cursor}, \texttt{limit} & \texttt{200} \\ \hline
-\texttt{POST} & \texttt{/promotions} & Admin & Type, valeur, dates, cibles & \texttt{201, 403, 422} \\ \hline
-\texttt{DELETE} & \texttt{/promotions/\{id\}} & Admin & Annulation offre & \texttt{200, 403, 404} \\ \hline
-\texttt{GET} & \texttt{/panier/lignes} & Visiteur, Client & Jeton panier / JWT & \texttt{200} \\ \hline
-\texttt{POST} & \texttt{/panier/lignes} & Visiteur, Client & \texttt{idProduit}, \texttt{idAccomp}, \texttt{qte} & \texttt{200, 409, 422} \\ \hline
-\texttt{DELETE} & \texttt{/panier/lignes/\{id\}} & Visiteur, Client & Retrait ligne & \texttt{200, 404} \\ \hline
-\texttt{GET} & \texttt{/commandes} & Client, Admin & Historique pagin\'e & \texttt{200, 401} \\ \hline
-\texttt{GET} & \texttt{/commandes/\{id\}} & Client, Admin & D\'etail + chronologie & \texttt{200, 403, 404} \\ \hline
-\texttt{POST} & \texttt{/commandes} & Visiteur, Client & \texttt{Idempotency-Key}, cr\'eneau, zone & \texttt{201, 409, 422} \\ \hline
-\texttt{POST} & \texttt{/commandes/\{id\}/annuler} & Client, Admin & \texttt{motifAnnulation} & \texttt{200, 403, 409, 422} \\ \hline
-\texttt{PATCH} & \texttt{/commandes/\{id\}/preparation} & Fournisseur, Admin & \texttt{EN\_PREPARATION} $\mid$ \texttt{PRETE} & \texttt{200, 403, 409} \\ \hline
-\texttt{POST} & \texttt{/produits/\{id\}/avis} & Client & \texttt{idCommande}, \texttt{note} (1--5) & \texttt{201, 403, 409, 422} \\ \hline
-\texttt{DELETE} & \texttt{/produits/\{id\}/avis} & Admin & \texttt{idAvis} & \texttt{200, 403, 404} \\ \hline
-\texttt{POST} & \texttt{/internal/\allowbreak commandes/\{id\}/\allowbreak verify-pin} & \textbf{Interne seul} & \texttt{codePin} (appel\'e par Livraison) & \texttt{200, 403, 422} \\ \hline
-\texttt{POST} & \texttt{/internal/\allowbreak commandes/\{id\}/\allowbreak payment-confirmed} & \textbf{Interne seul} & \texttt{refTx} (appel\'e par Paiement) & \texttt{200, 403} \\ \hline
-\texttt{POST} & \texttt{/internal/\allowbreak commandes/\{id\}/\allowbreak status} & \textbf{Interne seul} & \texttt{statut} (appel\'e par Livraison) & \texttt{200, 403, 409} \\ \hline
-\caption{Endpoints REST et internes du Microservice Boutique (22 endpoints = 22 s\'equences + 22 activit\'es)}
+GET & \texttt{/\allowbreak api/\allowbreak v1/\allowbreak admin/\allowbreak tableau-de-bord} & Tableau de bord administrateur & 200 \\ \hline
+GET & \texttt{/\allowbreak api/\allowbreak v1/\allowbreak avis} & Moderer et consulter les avis & 200 \\ \hline
+GET & \texttt{/\allowbreak api/\allowbreak v1/\allowbreak commandes} & Lister les commandes & 200 \\ \hline
+POST & \texttt{/\allowbreak api/\allowbreak v1/\allowbreak commandes} & Passer une commande & 201 \\ \hline
+GET & \texttt{/\allowbreak api/\allowbreak v1/\allowbreak commandes/\allowbreak suivi} & Suivre une commande en tant que visiteur & 200 \\ \hline
+GET & \texttt{/\allowbreak api/\allowbreak v1/\allowbreak commandes/\allowbreak \{id\_commande\}} & Consulter une commande & 200 \\ \hline
+POST & \texttt{/\allowbreak api/\allowbreak v1/\allowbreak commandes/\allowbreak \{id\_commande\}/\allowbreak annuler} & Annuler une commande & 200 \\ \hline
+GET & \texttt{/\allowbreak api/\allowbreak v1/\allowbreak commandes/\allowbreak \{id\_commande\}/\allowbreak livraison} & Retrouver la livraison d'une commande & 200 \\ \hline
+GET & \texttt{/\allowbreak api/\allowbreak v1/\allowbreak commandes/\allowbreak \{id\_commande\}/\allowbreak paiement} & Retrouver le paiement d'une commande & 200 \\ \hline
+PATCH & \texttt{/\allowbreak api/\allowbreak v1/\allowbreak commandes/\allowbreak \{id\_commande\}/\allowbreak preparation} & Faire avancer la preparation d'une commande & 200 \\ \hline
+GET & \texttt{/\allowbreak api/\allowbreak v1/\allowbreak fournisseur/\allowbreak tableau-de-bord} & Tableau de bord fournisseur & 200 \\ \hline
+GET & \texttt{/\allowbreak api/\allowbreak v1/\allowbreak menus} & Lister les menus & 200 \\ \hline
+POST & \texttt{/\allowbreak api/\allowbreak v1/\allowbreak menus} & Creer un menu & 201 \\ \hline
+GET & \texttt{/\allowbreak api/\allowbreak v1/\allowbreak menus/\allowbreak options} & Lister les accompagnements et supplements & 200 \\ \hline
+POST & \texttt{/\allowbreak api/\allowbreak v1/\allowbreak menus/\allowbreak options} & Creer un accompagnement ou un supplement & 201 \\ \hline
+DELETE & \texttt{/\allowbreak api/\allowbreak v1/\allowbreak menus/\allowbreak \{id\_menu\}} & Supprimer un menu & 204 \\ \hline
+PATCH & \texttt{/\allowbreak api/\allowbreak v1/\allowbreak menus/\allowbreak \{id\_menu\}} & Modifier un menu & 200 \\ \hline
+GET & \texttt{/\allowbreak api/\allowbreak v1/\allowbreak panier/\allowbreak lignes} & Consulter son panier & 200 \\ \hline
+POST & \texttt{/\allowbreak api/\allowbreak v1/\allowbreak panier/\allowbreak lignes} & Ajouter un produit au panier & 201 \\ \hline
+DELETE & \texttt{/\allowbreak api/\allowbreak v1/\allowbreak panier/\allowbreak lignes/\allowbreak \{id\_ligne\}} & Retirer une ligne du panier & 200 \\ \hline
+PATCH & \texttt{/\allowbreak api/\allowbreak v1/\allowbreak panier/\allowbreak lignes/\allowbreak \{id\_ligne\}} & Modifier la quantite d'une ligne du panier & 200 \\ \hline
+GET & \texttt{/\allowbreak api/\allowbreak v1/\allowbreak produits} & Lister les produits & 200 \\ \hline
+POST & \texttt{/\allowbreak api/\allowbreak v1/\allowbreak produits} & Creer un produit & 201 \\ \hline
+DELETE & \texttt{/\allowbreak api/\allowbreak v1/\allowbreak produits/\allowbreak \{id\_produit\}} & Retirer un produit & 204 \\ \hline
+GET & \texttt{/\allowbreak api/\allowbreak v1/\allowbreak produits/\allowbreak \{id\_produit\}} & Consulter un produit & 200 \\ \hline
+PATCH & \texttt{/\allowbreak api/\allowbreak v1/\allowbreak produits/\allowbreak \{id\_produit\}} & Modifier un produit & 200 \\ \hline
+DELETE & \texttt{/\allowbreak api/\allowbreak v1/\allowbreak produits/\allowbreak \{id\_produit\}/\allowbreak avis} & Supprimer un avis & 204 \\ \hline
+GET & \texttt{/\allowbreak api/\allowbreak v1/\allowbreak produits/\allowbreak \{id\_produit\}/\allowbreak avis} & Lister les avis d'un produit & 200 \\ \hline
+POST & \texttt{/\allowbreak api/\allowbreak v1/\allowbreak produits/\allowbreak \{id\_produit\}/\allowbreak avis} & Publier un avis & 201 \\ \hline
+GET & \texttt{/\allowbreak api/\allowbreak v1/\allowbreak promotions} & Lister les promotions & 200 \\ \hline
+POST & \texttt{/\allowbreak api/\allowbreak v1/\allowbreak promotions} & Creer une promotion & 201 \\ \hline
+DELETE & \texttt{/\allowbreak api/\allowbreak v1/\allowbreak promotions/\allowbreak \{id\_offre\}} & Supprimer une promotion & 204 \\ \hline
 \end{longtable}
-}
 
-\textit{Note v4.0 :} l'ancienne route interne \texttt{/internal/catalogue/resume} destin\'ee au Module IA est retir\'ee du p\'erim\`etre actif (l'IA lit directement la vue PostgreSQL \texttt{vue\_ia\_catalogue}).
-
-\clearpage
 \section{Diagrammes de s\'equence et d'activit\'e par endpoint (\texttt{Boutique})}
 
-\subsubsection*{GET /\allowbreak api/\allowbreak v1/\allowbreak menus --- Consulter les menus}
+\subsubsection*{GET \texttt{/\allowbreak api/\allowbreak v1/\allowbreak admin/\allowbreak tableau-de-bord} --- Tableau de bord administrateur}
 \begin{figure}[H]
-    \centering
-    \includegraphics[width=\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/btq_01_get_menus_seq.png}
-    \caption{S\'equence --- \texttt{GET /\allowbreak api/\allowbreak v1/\allowbreak menus}}
+\centering
+\includegraphics[width=\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/boutique_01_get_admin_tableau_de_bord_seq.png}
+\caption{S\'equence --- GET \texttt{/\allowbreak api/\allowbreak v1/\allowbreak admin/\allowbreak tableau-de-bord}}
 \end{figure}
 \begin{figure}[H]
-    \centering
-    \includegraphics[width=0.74\textwidth,height=0.34\textheight,keepaspectratio]{diagrams/btq_01_get_menus_act.png}
-    \caption{Activit\'e --- \texttt{GET /\allowbreak api/\allowbreak v1/\allowbreak menus}}
-\end{figure}
-\clearpage
-\subsubsection*{POST /\allowbreak api/\allowbreak v1/\allowbreak menus --- Cr\'eer un menu (Admin)}
-\begin{figure}[H]
-    \centering
-    \includegraphics[width=\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/btq_02_post_menus_seq.png}
-    \caption{S\'equence --- \texttt{POST /\allowbreak api/\allowbreak v1/\allowbreak menus}}
-\end{figure}
-\begin{figure}[H]
-    \centering
-    \includegraphics[width=0.74\textwidth,height=0.34\textheight,keepaspectratio]{diagrams/btq_02_post_menus_act.png}
-    \caption{Activit\'e --- \texttt{POST /\allowbreak api/\allowbreak v1/\allowbreak menus}}
+\centering
+\includegraphics[width=0.74\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/boutique_01_get_admin_tableau_de_bord_act.png}
+\caption{Activit\'e --- GET \texttt{/\allowbreak api/\allowbreak v1/\allowbreak admin/\allowbreak tableau-de-bord}}
 \end{figure}
 \clearpage
-\subsubsection*{GET /\allowbreak api/\allowbreak v1/\allowbreak produits --- Consulter le catalogue produits}
+\subsubsection*{GET \texttt{/\allowbreak api/\allowbreak v1/\allowbreak avis} --- Moderer et consulter les avis}
 \begin{figure}[H]
-    \centering
-    \includegraphics[width=\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/btq_03_get_produits_seq.png}
-    \caption{S\'equence --- \texttt{GET /\allowbreak api/\allowbreak v1/\allowbreak produits}}
+\centering
+\includegraphics[width=\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/boutique_02_get_avis_seq.png}
+\caption{S\'equence --- GET \texttt{/\allowbreak api/\allowbreak v1/\allowbreak avis}}
 \end{figure}
 \begin{figure}[H]
-    \centering
-    \includegraphics[width=0.74\textwidth,height=0.34\textheight,keepaspectratio]{diagrams/btq_03_get_produits_act.png}
-    \caption{Activit\'e --- \texttt{GET /\allowbreak api/\allowbreak v1/\allowbreak produits}}
-\end{figure}
-\clearpage
-\subsubsection*{POST /\allowbreak api/\allowbreak v1/\allowbreak produits --- Cr\'eer un produit (Fournisseur)}
-\begin{figure}[H]
-    \centering
-    \includegraphics[width=\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/btq_04_post_produits_seq.png}
-    \caption{S\'equence --- \texttt{POST /\allowbreak api/\allowbreak v1/\allowbreak produits}}
-\end{figure}
-\begin{figure}[H]
-    \centering
-    \includegraphics[width=0.74\textwidth,height=0.34\textheight,keepaspectratio]{diagrams/btq_04_post_produits_act.png}
-    \caption{Activit\'e --- \texttt{POST /\allowbreak api/\allowbreak v1/\allowbreak produits}}
+\centering
+\includegraphics[width=0.74\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/boutique_02_get_avis_act.png}
+\caption{Activit\'e --- GET \texttt{/\allowbreak api/\allowbreak v1/\allowbreak avis}}
 \end{figure}
 \clearpage
-\subsubsection*{PATCH /\allowbreak api/\allowbreak v1/\allowbreak produits/\allowbreak \{id\} --- Modifier produit et stock}
+\subsubsection*{GET \texttt{/\allowbreak api/\allowbreak v1/\allowbreak commandes} --- Lister les commandes}
 \begin{figure}[H]
-    \centering
-    \includegraphics[width=\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/btq_05_patch_produits_seq.png}
-    \caption{S\'equence --- \texttt{PATCH /\allowbreak api/\allowbreak v1/\allowbreak produits/\allowbreak \{id\}}}
+\centering
+\includegraphics[width=\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/boutique_03_get_commandes_seq.png}
+\caption{S\'equence --- GET \texttt{/\allowbreak api/\allowbreak v1/\allowbreak commandes}}
 \end{figure}
 \begin{figure}[H]
-    \centering
-    \includegraphics[width=0.74\textwidth,height=0.34\textheight,keepaspectratio]{diagrams/btq_05_patch_produits_act.png}
-    \caption{Activit\'e --- \texttt{PATCH /\allowbreak api/\allowbreak v1/\allowbreak produits/\allowbreak \{id\}}}
-\end{figure}
-\clearpage
-\subsubsection*{DELETE /\allowbreak api/\allowbreak v1/\allowbreak produits/\allowbreak \{id\} --- Supprimer un produit}
-\begin{figure}[H]
-    \centering
-    \includegraphics[width=\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/btq_06_delete_produits_seq.png}
-    \caption{S\'equence --- \texttt{DELETE /\allowbreak api/\allowbreak v1/\allowbreak produits/\allowbreak \{id\}}}
-\end{figure}
-\begin{figure}[H]
-    \centering
-    \includegraphics[width=0.74\textwidth,height=0.34\textheight,keepaspectratio]{diagrams/btq_06_delete_produits_act.png}
-    \caption{Activit\'e --- \texttt{DELETE /\allowbreak api/\allowbreak v1/\allowbreak produits/\allowbreak \{id\}}}
+\centering
+\includegraphics[width=0.74\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/boutique_03_get_commandes_act.png}
+\caption{Activit\'e --- GET \texttt{/\allowbreak api/\allowbreak v1/\allowbreak commandes}}
 \end{figure}
 \clearpage
-\subsubsection*{GET /\allowbreak api/\allowbreak v1/\allowbreak promotions --- Consulter les promotions}
+\subsubsection*{POST \texttt{/\allowbreak api/\allowbreak v1/\allowbreak commandes} --- Passer une commande}
 \begin{figure}[H]
-    \centering
-    \includegraphics[width=\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/btq_07_get_promotions_seq.png}
-    \caption{S\'equence --- \texttt{GET /\allowbreak api/\allowbreak v1/\allowbreak promotions}}
+\centering
+\includegraphics[width=\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/boutique_04_post_commandes_seq.png}
+\caption{S\'equence --- POST \texttt{/\allowbreak api/\allowbreak v1/\allowbreak commandes}}
 \end{figure}
 \begin{figure}[H]
-    \centering
-    \includegraphics[width=0.74\textwidth,height=0.34\textheight,keepaspectratio]{diagrams/btq_07_get_promotions_act.png}
-    \caption{Activit\'e --- \texttt{GET /\allowbreak api/\allowbreak v1/\allowbreak promotions}}
-\end{figure}
-\clearpage
-\subsubsection*{POST /\allowbreak api/\allowbreak v1/\allowbreak promotions --- Cr\'eer une promotion (EF-12)}
-\begin{figure}[H]
-    \centering
-    \includegraphics[width=\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/btq_08_post_promotions_seq.png}
-    \caption{S\'equence --- \texttt{POST /\allowbreak api/\allowbreak v1/\allowbreak promotions}}
-\end{figure}
-\begin{figure}[H]
-    \centering
-    \includegraphics[width=0.74\textwidth,height=0.34\textheight,keepaspectratio]{diagrams/btq_08_post_promotions_act.png}
-    \caption{Activit\'e --- \texttt{POST /\allowbreak api/\allowbreak v1/\allowbreak promotions}}
+\centering
+\includegraphics[width=0.74\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/boutique_04_post_commandes_act.png}
+\caption{Activit\'e --- POST \texttt{/\allowbreak api/\allowbreak v1/\allowbreak commandes}}
 \end{figure}
 \clearpage
-\subsubsection*{DELETE /\allowbreak api/\allowbreak v1/\allowbreak promotions/\allowbreak \{id\} --- Annuler une promotion}
+\subsubsection*{GET \texttt{/\allowbreak api/\allowbreak v1/\allowbreak commandes/\allowbreak suivi} --- Suivre une commande en tant que visiteur}
 \begin{figure}[H]
-    \centering
-    \includegraphics[width=\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/btq_09_delete_promotions_seq.png}
-    \caption{S\'equence --- \texttt{DELETE /\allowbreak api/\allowbreak v1/\allowbreak promotions/\allowbreak \{id\}}}
+\centering
+\includegraphics[width=\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/boutique_05_get_commandes_suivi_seq.png}
+\caption{S\'equence --- GET \texttt{/\allowbreak api/\allowbreak v1/\allowbreak commandes/\allowbreak suivi}}
 \end{figure}
 \begin{figure}[H]
-    \centering
-    \includegraphics[width=0.74\textwidth,height=0.34\textheight,keepaspectratio]{diagrams/btq_09_delete_promotions_act.png}
-    \caption{Activit\'e --- \texttt{DELETE /\allowbreak api/\allowbreak v1/\allowbreak promotions/\allowbreak \{id\}}}
-\end{figure}
-\clearpage
-\subsubsection*{GET /\allowbreak api/\allowbreak v1/\allowbreak panier/\allowbreak lignes --- Consulter le panier}
-\begin{figure}[H]
-    \centering
-    \includegraphics[width=\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/btq_10_get_panier_seq.png}
-    \caption{S\'equence --- \texttt{GET /\allowbreak api/\allowbreak v1/\allowbreak panier/\allowbreak lignes}}
-\end{figure}
-\begin{figure}[H]
-    \centering
-    \includegraphics[width=0.74\textwidth,height=0.34\textheight,keepaspectratio]{diagrams/btq_10_get_panier_act.png}
-    \caption{Activit\'e --- \texttt{GET /\allowbreak api/\allowbreak v1/\allowbreak panier/\allowbreak lignes}}
+\centering
+\includegraphics[width=0.74\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/boutique_05_get_commandes_suivi_act.png}
+\caption{Activit\'e --- GET \texttt{/\allowbreak api/\allowbreak v1/\allowbreak commandes/\allowbreak suivi}}
 \end{figure}
 \clearpage
-\subsubsection*{POST /\allowbreak api/\allowbreak v1/\allowbreak panier/\allowbreak lignes --- Ajouter une ligne au panier}
+\subsubsection*{GET \texttt{/\allowbreak api/\allowbreak v1/\allowbreak commandes/\allowbreak \{id\_commande\}} --- Consulter une commande}
 \begin{figure}[H]
-    \centering
-    \includegraphics[width=\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/btq_11_post_panier_seq.png}
-    \caption{S\'equence --- \texttt{POST /\allowbreak api/\allowbreak v1/\allowbreak panier/\allowbreak lignes}}
+\centering
+\includegraphics[width=\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/boutique_06_get_commandes_id_commande_seq.png}
+\caption{S\'equence --- GET \texttt{/\allowbreak api/\allowbreak v1/\allowbreak commandes/\allowbreak \{id\_commande\}}}
 \end{figure}
 \begin{figure}[H]
-    \centering
-    \includegraphics[width=0.74\textwidth,height=0.34\textheight,keepaspectratio]{diagrams/btq_11_post_panier_act.png}
-    \caption{Activit\'e --- \texttt{POST /\allowbreak api/\allowbreak v1/\allowbreak panier/\allowbreak lignes}}
-\end{figure}
-\clearpage
-\subsubsection*{DELETE /\allowbreak api/\allowbreak v1/\allowbreak panier/\allowbreak lignes/\allowbreak \{id\} --- Retirer une ligne du panier}
-\begin{figure}[H]
-    \centering
-    \includegraphics[width=\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/btq_12_delete_panier_seq.png}
-    \caption{S\'equence --- \texttt{DELETE /\allowbreak api/\allowbreak v1/\allowbreak panier/\allowbreak lignes/\allowbreak \{id\}}}
-\end{figure}
-\begin{figure}[H]
-    \centering
-    \includegraphics[width=0.74\textwidth,height=0.34\textheight,keepaspectratio]{diagrams/btq_12_delete_panier_act.png}
-    \caption{Activit\'e --- \texttt{DELETE /\allowbreak api/\allowbreak v1/\allowbreak panier/\allowbreak lignes/\allowbreak \{id\}}}
+\centering
+\includegraphics[width=0.74\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/boutique_06_get_commandes_id_commande_act.png}
+\caption{Activit\'e --- GET \texttt{/\allowbreak api/\allowbreak v1/\allowbreak commandes/\allowbreak \{id\_commande\}}}
 \end{figure}
 \clearpage
-\subsubsection*{GET /\allowbreak api/\allowbreak v1/\allowbreak commandes --- Historique des commandes}
+\subsubsection*{POST \texttt{/\allowbreak api/\allowbreak v1/\allowbreak commandes/\allowbreak \{id\_commande\}/\allowbreak annuler} --- Annuler une commande}
 \begin{figure}[H]
-    \centering
-    \includegraphics[width=\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/btq_13_get_commandes_seq.png}
-    \caption{S\'equence --- \texttt{GET /\allowbreak api/\allowbreak v1/\allowbreak commandes}}
+\centering
+\includegraphics[width=\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/boutique_07_post_commandes_id_commande_annuler_seq.png}
+\caption{S\'equence --- POST \texttt{/\allowbreak api/\allowbreak v1/\allowbreak commandes/\allowbreak \{id\_commande\}/\allowbreak annuler}}
 \end{figure}
 \begin{figure}[H]
-    \centering
-    \includegraphics[width=0.74\textwidth,height=0.34\textheight,keepaspectratio]{diagrams/btq_13_get_commandes_act.png}
-    \caption{Activit\'e --- \texttt{GET /\allowbreak api/\allowbreak v1/\allowbreak commandes}}
-\end{figure}
-\clearpage
-\subsubsection*{GET /\allowbreak api/\allowbreak v1/\allowbreak commandes/\allowbreak \{id\} --- D\'etail d'une commande}
-\begin{figure}[H]
-    \centering
-    \includegraphics[width=\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/btq_14_get_commande_id_seq.png}
-    \caption{S\'equence --- \texttt{GET /\allowbreak api/\allowbreak v1/\allowbreak commandes/\allowbreak \{id\}}}
-\end{figure}
-\begin{figure}[H]
-    \centering
-    \includegraphics[width=0.74\textwidth,height=0.34\textheight,keepaspectratio]{diagrams/btq_14_get_commande_id_act.png}
-    \caption{Activit\'e --- \texttt{GET /\allowbreak api/\allowbreak v1/\allowbreak commandes/\allowbreak \{id\}}}
+\centering
+\includegraphics[width=0.74\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/boutique_07_post_commandes_id_commande_annuler_act.png}
+\caption{Activit\'e --- POST \texttt{/\allowbreak api/\allowbreak v1/\allowbreak commandes/\allowbreak \{id\_commande\}/\allowbreak annuler}}
 \end{figure}
 \clearpage
-\subsubsection*{POST /\allowbreak api/\allowbreak v1/\allowbreak commandes --- Passer commande (TTL 15 min)}
+\subsubsection*{GET \texttt{/\allowbreak api/\allowbreak v1/\allowbreak commandes/\allowbreak \{id\_commande\}/\allowbreak livraison} --- Retrouver la livraison d'une commande}
 \begin{figure}[H]
-    \centering
-    \includegraphics[width=\textwidth,height=0.44\textheight,keepaspectratio]{diagrams/btq_15_post_commandes_seq.png}
-    \caption{S\'equence --- \texttt{POST /\allowbreak api/\allowbreak v1/\allowbreak commandes}}
+\centering
+\includegraphics[width=\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/boutique_08_get_commandes_id_commande_livraison_seq.png}
+\caption{S\'equence --- GET \texttt{/\allowbreak api/\allowbreak v1/\allowbreak commandes/\allowbreak \{id\_commande\}/\allowbreak livraison}}
 \end{figure}
 \begin{figure}[H]
-    \centering
-    \includegraphics[width=0.78\textwidth,height=0.40\textheight,keepaspectratio]{diagrams/btq_15_post_commandes_act.png}
-    \caption{Activit\'e --- \texttt{POST /\allowbreak api/\allowbreak v1/\allowbreak commandes}}
-\end{figure}
-\clearpage
-\subsubsection*{POST /\allowbreak api/\allowbreak v1/\allowbreak commandes/\allowbreak \{id\}/\allowbreak annuler --- Annuler une commande}
-\begin{figure}[H]
-    \centering
-    \includegraphics[width=\textwidth,height=0.44\textheight,keepaspectratio]{diagrams/btq_16_post_commande_annuler_seq.png}
-    \caption{S\'equence --- \texttt{POST /\allowbreak api/\allowbreak v1/\allowbreak commandes/\allowbreak \{id\}/\allowbreak annuler}}
-\end{figure}
-\begin{figure}[H]
-    \centering
-    \includegraphics[width=0.78\textwidth,height=0.40\textheight,keepaspectratio]{diagrams/btq_16_post_commande_annuler_act.png}
-    \caption{Activit\'e --- \texttt{POST /\allowbreak api/\allowbreak v1/\allowbreak commandes/\allowbreak \{id\}/\allowbreak annuler}}
+\centering
+\includegraphics[width=0.74\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/boutique_08_get_commandes_id_commande_livraison_act.png}
+\caption{Activit\'e --- GET \texttt{/\allowbreak api/\allowbreak v1/\allowbreak commandes/\allowbreak \{id\_commande\}/\allowbreak livraison}}
 \end{figure}
 \clearpage
-\subsubsection*{PATCH /\allowbreak api/\allowbreak v1/\allowbreak commandes/\allowbreak \{id\}/\allowbreak preparation --- Transition de pr\'eparation}
+\subsubsection*{GET \texttt{/\allowbreak api/\allowbreak v1/\allowbreak commandes/\allowbreak \{id\_commande\}/\allowbreak paiement} --- Retrouver le paiement d'une commande}
 \begin{figure}[H]
-    \centering
-    \includegraphics[width=\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/btq_17_patch_commande_prep_seq.png}
-    \caption{S\'equence --- \texttt{PATCH /\allowbreak api/\allowbreak v1/\allowbreak commandes/\allowbreak \{id\}/\allowbreak preparation}}
+\centering
+\includegraphics[width=\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/boutique_09_get_commandes_id_commande_paiement_seq.png}
+\caption{S\'equence --- GET \texttt{/\allowbreak api/\allowbreak v1/\allowbreak commandes/\allowbreak \{id\_commande\}/\allowbreak paiement}}
 \end{figure}
 \begin{figure}[H]
-    \centering
-    \includegraphics[width=0.74\textwidth,height=0.34\textheight,keepaspectratio]{diagrams/btq_17_patch_commande_prep_act.png}
-    \caption{Activit\'e --- \texttt{PATCH /\allowbreak api/\allowbreak v1/\allowbreak commandes/\allowbreak \{id\}/\allowbreak preparation}}
-\end{figure}
-\clearpage
-\subsubsection*{POST /\allowbreak api/\allowbreak v1/\allowbreak produits/\allowbreak \{id\}/\allowbreak avis --- D\'eposer un avis v\'erifi\'e}
-\begin{figure}[H]
-    \centering
-    \includegraphics[width=\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/btq_18_post_avis_seq.png}
-    \caption{S\'equence --- \texttt{POST /\allowbreak api/\allowbreak v1/\allowbreak produits/\allowbreak \{id\}/\allowbreak avis}}
-\end{figure}
-\begin{figure}[H]
-    \centering
-    \includegraphics[width=0.74\textwidth,height=0.34\textheight,keepaspectratio]{diagrams/btq_18_post_avis_act.png}
-    \caption{Activit\'e --- \texttt{POST /\allowbreak api/\allowbreak v1/\allowbreak produits/\allowbreak \{id\}/\allowbreak avis}}
+\centering
+\includegraphics[width=0.74\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/boutique_09_get_commandes_id_commande_paiement_act.png}
+\caption{Activit\'e --- GET \texttt{/\allowbreak api/\allowbreak v1/\allowbreak commandes/\allowbreak \{id\_commande\}/\allowbreak paiement}}
 \end{figure}
 \clearpage
-\subsubsection*{DELETE /\allowbreak api/\allowbreak v1/\allowbreak produits/\allowbreak \{id\}/\allowbreak avis --- Mod\'erer / supprimer un avis}
+\subsubsection*{PATCH \texttt{/\allowbreak api/\allowbreak v1/\allowbreak commandes/\allowbreak \{id\_commande\}/\allowbreak preparation} --- Faire avancer la preparation d'une commande}
 \begin{figure}[H]
-    \centering
-    \includegraphics[width=\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/btq_19_delete_avis_seq.png}
-    \caption{S\'equence --- \texttt{DELETE /\allowbreak api/\allowbreak v1/\allowbreak produits/\allowbreak \{id\}/\allowbreak avis}}
+\centering
+\includegraphics[width=\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/boutique_10_patch_commandes_id_commande_preparation_seq.png}
+\caption{S\'equence --- PATCH \texttt{/\allowbreak api/\allowbreak v1/\allowbreak commandes/\allowbreak \{id\_commande\}/\allowbreak preparation}}
 \end{figure}
 \begin{figure}[H]
-    \centering
-    \includegraphics[width=0.74\textwidth,height=0.34\textheight,keepaspectratio]{diagrams/btq_19_delete_avis_act.png}
-    \caption{Activit\'e --- \texttt{DELETE /\allowbreak api/\allowbreak v1/\allowbreak produits/\allowbreak \{id\}/\allowbreak avis}}
-\end{figure}
-\clearpage
-\subsubsection*{POST /\allowbreak internal/\allowbreak commandes/\allowbreak \{id\}/\allowbreak verify-pin --- V\'erification PIN interne}
-\begin{figure}[H]
-    \centering
-    \includegraphics[width=\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/btq_20_int_verify_pin_seq.png}
-    \caption{S\'equence --- \texttt{POST /\allowbreak internal/\allowbreak commandes/\allowbreak \{id\}/\allowbreak verify-pin}}
-\end{figure}
-\begin{figure}[H]
-    \centering
-    \includegraphics[width=0.74\textwidth,height=0.34\textheight,keepaspectratio]{diagrams/btq_20_int_verify_pin_act.png}
-    \caption{Activit\'e --- \texttt{POST /\allowbreak internal/\allowbreak commandes/\allowbreak \{id\}/\allowbreak verify-pin}}
+\centering
+\includegraphics[width=0.74\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/boutique_10_patch_commandes_id_commande_preparation_act.png}
+\caption{Activit\'e --- PATCH \texttt{/\allowbreak api/\allowbreak v1/\allowbreak commandes/\allowbreak \{id\_commande\}/\allowbreak preparation}}
 \end{figure}
 \clearpage
-\subsubsection*{POST /\allowbreak internal/\allowbreak commandes/\allowbreak \{id\}/\allowbreak payment-confirmed --- Confirmation paiement interne}
+\subsubsection*{GET \texttt{/\allowbreak api/\allowbreak v1/\allowbreak fournisseur/\allowbreak tableau-de-bord} --- Tableau de bord fournisseur}
 \begin{figure}[H]
-    \centering
-    \includegraphics[width=\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/btq_21_int_payment_confirmed_seq.png}
-    \caption{S\'equence --- \texttt{POST /\allowbreak internal/\allowbreak commandes/\allowbreak \{id\}/\allowbreak payment-confirmed}}
+\centering
+\includegraphics[width=\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/boutique_11_get_fournisseur_tableau_de_bord_seq.png}
+\caption{S\'equence --- GET \texttt{/\allowbreak api/\allowbreak v1/\allowbreak fournisseur/\allowbreak tableau-de-bord}}
 \end{figure}
 \begin{figure}[H]
-    \centering
-    \includegraphics[width=0.74\textwidth,height=0.34\textheight,keepaspectratio]{diagrams/btq_21_int_payment_confirmed_act.png}
-    \caption{Activit\'e --- \texttt{POST /\allowbreak internal/\allowbreak commandes/\allowbreak \{id\}/\allowbreak payment-confirmed}}
+\centering
+\includegraphics[width=0.74\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/boutique_11_get_fournisseur_tableau_de_bord_act.png}
+\caption{Activit\'e --- GET \texttt{/\allowbreak api/\allowbreak v1/\allowbreak fournisseur/\allowbreak tableau-de-bord}}
 \end{figure}
 \clearpage
-\subsubsection*{POST /\allowbreak internal/\allowbreak commandes/\allowbreak \{id\}/\allowbreak status --- Mise \`a jour statut interne}
+\subsubsection*{GET \texttt{/\allowbreak api/\allowbreak v1/\allowbreak menus} --- Lister les menus}
 \begin{figure}[H]
-    \centering
-    \includegraphics[width=\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/btq_22_int_status_seq.png}
-    \caption{S\'equence --- \texttt{POST /\allowbreak internal/\allowbreak commandes/\allowbreak \{id\}/\allowbreak status}}
+\centering
+\includegraphics[width=\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/boutique_12_get_menus_seq.png}
+\caption{S\'equence --- GET \texttt{/\allowbreak api/\allowbreak v1/\allowbreak menus}}
 \end{figure}
 \begin{figure}[H]
-    \centering
-    \includegraphics[width=0.74\textwidth,height=0.34\textheight,keepaspectratio]{diagrams/btq_22_int_status_act.png}
-    \caption{Activit\'e --- \texttt{POST /\allowbreak internal/\allowbreak commandes/\allowbreak \{id\}/\allowbreak status}}
+\centering
+\includegraphics[width=0.74\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/boutique_12_get_menus_act.png}
+\caption{Activit\'e --- GET \texttt{/\allowbreak api/\allowbreak v1/\allowbreak menus}}
+\end{figure}
+\clearpage
+\subsubsection*{POST \texttt{/\allowbreak api/\allowbreak v1/\allowbreak menus} --- Creer un menu}
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/boutique_13_post_menus_seq.png}
+\caption{S\'equence --- POST \texttt{/\allowbreak api/\allowbreak v1/\allowbreak menus}}
+\end{figure}
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.74\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/boutique_13_post_menus_act.png}
+\caption{Activit\'e --- POST \texttt{/\allowbreak api/\allowbreak v1/\allowbreak menus}}
+\end{figure}
+\clearpage
+\subsubsection*{GET \texttt{/\allowbreak api/\allowbreak v1/\allowbreak menus/\allowbreak options} --- Lister les accompagnements et supplements}
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/boutique_14_get_menus_options_seq.png}
+\caption{S\'equence --- GET \texttt{/\allowbreak api/\allowbreak v1/\allowbreak menus/\allowbreak options}}
+\end{figure}
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.74\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/boutique_14_get_menus_options_act.png}
+\caption{Activit\'e --- GET \texttt{/\allowbreak api/\allowbreak v1/\allowbreak menus/\allowbreak options}}
+\end{figure}
+\clearpage
+\subsubsection*{POST \texttt{/\allowbreak api/\allowbreak v1/\allowbreak menus/\allowbreak options} --- Creer un accompagnement ou un supplement}
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/boutique_15_post_menus_options_seq.png}
+\caption{S\'equence --- POST \texttt{/\allowbreak api/\allowbreak v1/\allowbreak menus/\allowbreak options}}
+\end{figure}
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.74\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/boutique_15_post_menus_options_act.png}
+\caption{Activit\'e --- POST \texttt{/\allowbreak api/\allowbreak v1/\allowbreak menus/\allowbreak options}}
+\end{figure}
+\clearpage
+\subsubsection*{DELETE \texttt{/\allowbreak api/\allowbreak v1/\allowbreak menus/\allowbreak \{id\_menu\}} --- Supprimer un menu}
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/boutique_16_delete_menus_id_menu_seq.png}
+\caption{S\'equence --- DELETE \texttt{/\allowbreak api/\allowbreak v1/\allowbreak menus/\allowbreak \{id\_menu\}}}
+\end{figure}
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.74\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/boutique_16_delete_menus_id_menu_act.png}
+\caption{Activit\'e --- DELETE \texttt{/\allowbreak api/\allowbreak v1/\allowbreak menus/\allowbreak \{id\_menu\}}}
+\end{figure}
+\clearpage
+\subsubsection*{PATCH \texttt{/\allowbreak api/\allowbreak v1/\allowbreak menus/\allowbreak \{id\_menu\}} --- Modifier un menu}
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/boutique_17_patch_menus_id_menu_seq.png}
+\caption{S\'equence --- PATCH \texttt{/\allowbreak api/\allowbreak v1/\allowbreak menus/\allowbreak \{id\_menu\}}}
+\end{figure}
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.74\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/boutique_17_patch_menus_id_menu_act.png}
+\caption{Activit\'e --- PATCH \texttt{/\allowbreak api/\allowbreak v1/\allowbreak menus/\allowbreak \{id\_menu\}}}
+\end{figure}
+\clearpage
+\subsubsection*{GET \texttt{/\allowbreak api/\allowbreak v1/\allowbreak panier/\allowbreak lignes} --- Consulter son panier}
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/boutique_18_get_panier_lignes_seq.png}
+\caption{S\'equence --- GET \texttt{/\allowbreak api/\allowbreak v1/\allowbreak panier/\allowbreak lignes}}
+\end{figure}
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.74\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/boutique_18_get_panier_lignes_act.png}
+\caption{Activit\'e --- GET \texttt{/\allowbreak api/\allowbreak v1/\allowbreak panier/\allowbreak lignes}}
+\end{figure}
+\clearpage
+\subsubsection*{POST \texttt{/\allowbreak api/\allowbreak v1/\allowbreak panier/\allowbreak lignes} --- Ajouter un produit au panier}
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/boutique_19_post_panier_lignes_seq.png}
+\caption{S\'equence --- POST \texttt{/\allowbreak api/\allowbreak v1/\allowbreak panier/\allowbreak lignes}}
+\end{figure}
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.74\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/boutique_19_post_panier_lignes_act.png}
+\caption{Activit\'e --- POST \texttt{/\allowbreak api/\allowbreak v1/\allowbreak panier/\allowbreak lignes}}
+\end{figure}
+\clearpage
+\subsubsection*{DELETE \texttt{/\allowbreak api/\allowbreak v1/\allowbreak panier/\allowbreak lignes/\allowbreak \{id\_ligne\}} --- Retirer une ligne du panier}
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/boutique_20_delete_panier_lignes_id_ligne_seq.png}
+\caption{S\'equence --- DELETE \texttt{/\allowbreak api/\allowbreak v1/\allowbreak panier/\allowbreak lignes/\allowbreak \{id\_ligne\}}}
+\end{figure}
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.74\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/boutique_20_delete_panier_lignes_id_ligne_act.png}
+\caption{Activit\'e --- DELETE \texttt{/\allowbreak api/\allowbreak v1/\allowbreak panier/\allowbreak lignes/\allowbreak \{id\_ligne\}}}
+\end{figure}
+\clearpage
+\subsubsection*{PATCH \texttt{/\allowbreak api/\allowbreak v1/\allowbreak panier/\allowbreak lignes/\allowbreak \{id\_ligne\}} --- Modifier la quantite d'une ligne du panier}
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/boutique_21_patch_panier_lignes_id_ligne_seq.png}
+\caption{S\'equence --- PATCH \texttt{/\allowbreak api/\allowbreak v1/\allowbreak panier/\allowbreak lignes/\allowbreak \{id\_ligne\}}}
+\end{figure}
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.74\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/boutique_21_patch_panier_lignes_id_ligne_act.png}
+\caption{Activit\'e --- PATCH \texttt{/\allowbreak api/\allowbreak v1/\allowbreak panier/\allowbreak lignes/\allowbreak \{id\_ligne\}}}
+\end{figure}
+\clearpage
+\subsubsection*{GET \texttt{/\allowbreak api/\allowbreak v1/\allowbreak produits} --- Lister les produits}
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/boutique_22_get_produits_seq.png}
+\caption{S\'equence --- GET \texttt{/\allowbreak api/\allowbreak v1/\allowbreak produits}}
+\end{figure}
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.74\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/boutique_22_get_produits_act.png}
+\caption{Activit\'e --- GET \texttt{/\allowbreak api/\allowbreak v1/\allowbreak produits}}
+\end{figure}
+\clearpage
+\subsubsection*{POST \texttt{/\allowbreak api/\allowbreak v1/\allowbreak produits} --- Creer un produit}
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/boutique_23_post_produits_seq.png}
+\caption{S\'equence --- POST \texttt{/\allowbreak api/\allowbreak v1/\allowbreak produits}}
+\end{figure}
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.74\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/boutique_23_post_produits_act.png}
+\caption{Activit\'e --- POST \texttt{/\allowbreak api/\allowbreak v1/\allowbreak produits}}
+\end{figure}
+\clearpage
+\subsubsection*{DELETE \texttt{/\allowbreak api/\allowbreak v1/\allowbreak produits/\allowbreak \{id\_produit\}} --- Retirer un produit}
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/boutique_24_delete_produits_id_produit_seq.png}
+\caption{S\'equence --- DELETE \texttt{/\allowbreak api/\allowbreak v1/\allowbreak produits/\allowbreak \{id\_produit\}}}
+\end{figure}
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.74\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/boutique_24_delete_produits_id_produit_act.png}
+\caption{Activit\'e --- DELETE \texttt{/\allowbreak api/\allowbreak v1/\allowbreak produits/\allowbreak \{id\_produit\}}}
+\end{figure}
+\clearpage
+\subsubsection*{GET \texttt{/\allowbreak api/\allowbreak v1/\allowbreak produits/\allowbreak \{id\_produit\}} --- Consulter un produit}
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/boutique_25_get_produits_id_produit_seq.png}
+\caption{S\'equence --- GET \texttt{/\allowbreak api/\allowbreak v1/\allowbreak produits/\allowbreak \{id\_produit\}}}
+\end{figure}
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.74\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/boutique_25_get_produits_id_produit_act.png}
+\caption{Activit\'e --- GET \texttt{/\allowbreak api/\allowbreak v1/\allowbreak produits/\allowbreak \{id\_produit\}}}
+\end{figure}
+\clearpage
+\subsubsection*{PATCH \texttt{/\allowbreak api/\allowbreak v1/\allowbreak produits/\allowbreak \{id\_produit\}} --- Modifier un produit}
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/boutique_26_patch_produits_id_produit_seq.png}
+\caption{S\'equence --- PATCH \texttt{/\allowbreak api/\allowbreak v1/\allowbreak produits/\allowbreak \{id\_produit\}}}
+\end{figure}
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.74\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/boutique_26_patch_produits_id_produit_act.png}
+\caption{Activit\'e --- PATCH \texttt{/\allowbreak api/\allowbreak v1/\allowbreak produits/\allowbreak \{id\_produit\}}}
+\end{figure}
+\clearpage
+\subsubsection*{DELETE \texttt{/\allowbreak api/\allowbreak v1/\allowbreak produits/\allowbreak \{id\_produit\}/\allowbreak avis} --- Supprimer un avis}
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/boutique_27_delete_produits_id_produit_avis_seq.png}
+\caption{S\'equence --- DELETE \texttt{/\allowbreak api/\allowbreak v1/\allowbreak produits/\allowbreak \{id\_produit\}/\allowbreak avis}}
+\end{figure}
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.74\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/boutique_27_delete_produits_id_produit_avis_act.png}
+\caption{Activit\'e --- DELETE \texttt{/\allowbreak api/\allowbreak v1/\allowbreak produits/\allowbreak \{id\_produit\}/\allowbreak avis}}
+\end{figure}
+\clearpage
+\subsubsection*{GET \texttt{/\allowbreak api/\allowbreak v1/\allowbreak produits/\allowbreak \{id\_produit\}/\allowbreak avis} --- Lister les avis d'un produit}
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/boutique_28_get_produits_id_produit_avis_seq.png}
+\caption{S\'equence --- GET \texttt{/\allowbreak api/\allowbreak v1/\allowbreak produits/\allowbreak \{id\_produit\}/\allowbreak avis}}
+\end{figure}
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.74\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/boutique_28_get_produits_id_produit_avis_act.png}
+\caption{Activit\'e --- GET \texttt{/\allowbreak api/\allowbreak v1/\allowbreak produits/\allowbreak \{id\_produit\}/\allowbreak avis}}
+\end{figure}
+\clearpage
+\subsubsection*{POST \texttt{/\allowbreak api/\allowbreak v1/\allowbreak produits/\allowbreak \{id\_produit\}/\allowbreak avis} --- Publier un avis}
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/boutique_29_post_produits_id_produit_avis_seq.png}
+\caption{S\'equence --- POST \texttt{/\allowbreak api/\allowbreak v1/\allowbreak produits/\allowbreak \{id\_produit\}/\allowbreak avis}}
+\end{figure}
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.74\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/boutique_29_post_produits_id_produit_avis_act.png}
+\caption{Activit\'e --- POST \texttt{/\allowbreak api/\allowbreak v1/\allowbreak produits/\allowbreak \{id\_produit\}/\allowbreak avis}}
+\end{figure}
+\clearpage
+\subsubsection*{GET \texttt{/\allowbreak api/\allowbreak v1/\allowbreak promotions} --- Lister les promotions}
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/boutique_30_get_promotions_seq.png}
+\caption{S\'equence --- GET \texttt{/\allowbreak api/\allowbreak v1/\allowbreak promotions}}
+\end{figure}
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.74\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/boutique_30_get_promotions_act.png}
+\caption{Activit\'e --- GET \texttt{/\allowbreak api/\allowbreak v1/\allowbreak promotions}}
+\end{figure}
+\clearpage
+\subsubsection*{POST \texttt{/\allowbreak api/\allowbreak v1/\allowbreak promotions} --- Creer une promotion}
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/boutique_31_post_promotions_seq.png}
+\caption{S\'equence --- POST \texttt{/\allowbreak api/\allowbreak v1/\allowbreak promotions}}
+\end{figure}
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.74\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/boutique_31_post_promotions_act.png}
+\caption{Activit\'e --- POST \texttt{/\allowbreak api/\allowbreak v1/\allowbreak promotions}}
+\end{figure}
+\clearpage
+\subsubsection*{DELETE \texttt{/\allowbreak api/\allowbreak v1/\allowbreak promotions/\allowbreak \{id\_offre\}} --- Supprimer une promotion}
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/boutique_32_delete_promotions_id_offre_seq.png}
+\caption{S\'equence --- DELETE \texttt{/\allowbreak api/\allowbreak v1/\allowbreak promotions/\allowbreak \{id\_offre\}}}
+\end{figure}
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.74\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/boutique_32_delete_promotions_id_offre_act.png}
+\caption{Activit\'e --- DELETE \texttt{/\allowbreak api/\allowbreak v1/\allowbreak promotions/\allowbreak \{id\_offre\}}}
 \end{figure}
 \clearpage
 
-% ==============================================================================
-% CHAPITRE 6 : MICROSERVICE PAIEMENT
-% ==============================================================================
 \chapter{Microservice Paiement}
 
 \section{Cas d'utilisation regroup\'es}
@@ -1084,116 +1341,107 @@ Initier paiement en ligne (\textbf{MTN MoMo}, \textbf{Orange Money}, \textbf{San
 
 \section{Description des API REST (\texttt{Paiement} --- 7 endpoints)}
 
-\begin{longtable}{|>{\raggedright\arraybackslash}p{1.4cm}|>{\raggedright\arraybackslash}p{4.7cm}|>{\raggedright\arraybackslash}p{2.3cm}|>{\raggedright\arraybackslash}p{4.1cm}|>{\raggedright\arraybackslash}p{2.5cm}|}
+\begin{longtable}{|>{\raggedright\arraybackslash}p{1.6cm}|>{\raggedright\arraybackslash}p{6.2cm}|>{\raggedright\arraybackslash}p{5.6cm}|>{\raggedright\arraybackslash}p{2.2cm}|}
 \hline
-\rowcolor{TableHeader} \textbf{M\'eth.} & \textbf{URI (\texttt{/api/v1} ou \texttt{/internal})} & \textbf{R\^oles} & \textbf{Entr\'ees principales} & \textbf{Retours} \\
-\hline
-\endfirsthead
-\hline
-\rowcolor{TableHeader} \textbf{M\'eth.} & \textbf{URI (\texttt{/api/v1} ou \texttt{/internal})} & \textbf{R\^oles} & \textbf{Entr\'ees principales} & \textbf{Retours} \\
+\rowcolor{TableHeader} \textbf{M\'eth.} & \textbf{URI} & \textbf{Fonction} & \textbf{Retours} \\
 \hline
 \endhead
-\texttt{POST} & \texttt{/paiements} & Visiteur, Client & \texttt{Idempotency-Key}, op\'erateur, t\'el. & \texttt{201, 202, 409, 422} \\ \hline
-\texttt{GET} & \texttt{/paiements/\{id\}} & Client, Admin & Consultation \'etat & \texttt{200, 403, 404} \\ \hline
-\texttt{POST} & \texttt{/webhooks/momo} & MTN MoMo & HMAC, horodatage, \texttt{idEvenement} & \texttt{200, 401, 409} \\ \hline
-\texttt{POST} & \texttt{/webhooks/om} & Orange Money & HMAC, horodatage, \texttt{idEvenement} & \texttt{200, 401, 409} \\ \hline
-\texttt{POST} & \texttt{/paiements/\{id\}/\allowbreak encaisser-especes} & Livreur, Admin & Confirmation remise esp\`eces & \texttt{200, 403, 409} \\ \hline
-\texttt{POST} & \texttt{/paiements/\{id\}/rembourser} & Admin & \texttt{motif}, \texttt{montantFcfa} & \texttt{200, 202, 403, 409} \\ \hline
-\texttt{POST} & \texttt{/internal/paiements/refund} & \textbf{Interne seul} & \texttt{idCommande}, \texttt{motif} & \texttt{200, 202, 403, 409} \\ \hline
-\caption{Endpoints REST et internes du Microservice Paiement (7 endpoints = 7 s\'equences + 7 activit\'es)}
+GET & \texttt{/\allowbreak api/\allowbreak v1/\allowbreak paiements} & Lister tous les paiements & 200, 401, 403 \\ \hline
+POST & \texttt{/\allowbreak api/\allowbreak v1/\allowbreak paiements} & Initier le paiement d'une commande & 201, 202, 409, 422 \\ \hline
+GET & \texttt{/\allowbreak api/\allowbreak v1/\allowbreak paiements/\allowbreak \{id\_paiement\}} & Consulter un paiement & 200, 403, 404 \\ \hline
+POST & \texttt{/\allowbreak api/\allowbreak v1/\allowbreak paiements/\allowbreak \{id\_paiement\}/\allowbreak encaisser-especes} & Encaisser un paiement en espèces & 200, 403, 404, 409 \\ \hline
+POST & \texttt{/\allowbreak api/\allowbreak v1/\allowbreak paiements/\allowbreak \{id\_paiement\}/\allowbreak rembourser} & Rembourser un paiement (administrateur) & 200, 202, 403, 404, 409, 422 \\ \hline
+POST & \texttt{/\allowbreak api/\allowbreak v1/\allowbreak webhooks/\allowbreak momo} & Recevoir une notification de paiement d'un opérateur & 200, 401, 404 \\ \hline
+POST & \texttt{/\allowbreak api/\allowbreak v1/\allowbreak webhooks/\allowbreak om} & Recevoir une notification de paiement d'un opérateur & 200, 401, 404 \\ \hline
 \end{longtable}
 
-\clearpage
 \section{Diagrammes de s\'equence et d'activit\'e par endpoint (\texttt{Paiement})}
 
-\subsubsection*{POST /\allowbreak api/\allowbreak v1/\allowbreak paiements --- Initier un paiement}
+\subsubsection*{GET \texttt{/\allowbreak api/\allowbreak v1/\allowbreak paiements} --- Lister tous les paiements}
 \begin{figure}[H]
-    \centering
-    \includegraphics[width=\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/pay_01_post_paiements_seq.png}
-    \caption{S\'equence --- \texttt{POST /\allowbreak api/\allowbreak v1/\allowbreak paiements}}
+\centering
+\includegraphics[width=\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/paiement_01_get_paiements_seq.png}
+\caption{S\'equence --- GET \texttt{/\allowbreak api/\allowbreak v1/\allowbreak paiements}}
 \end{figure}
 \begin{figure}[H]
-    \centering
-    \includegraphics[width=0.74\textwidth,height=0.34\textheight,keepaspectratio]{diagrams/pay_01_post_paiements_act.png}
-    \caption{Activit\'e --- \texttt{POST /\allowbreak api/\allowbreak v1/\allowbreak paiements}}
-\end{figure}
-\clearpage
-\subsubsection*{GET /\allowbreak api/\allowbreak v1/\allowbreak paiements/\allowbreak \{id\} --- Consulter \'etat d'un paiement}
-\begin{figure}[H]
-    \centering
-    \includegraphics[width=\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/pay_02_get_paiement_id_seq.png}
-    \caption{S\'equence --- \texttt{GET /\allowbreak api/\allowbreak v1/\allowbreak paiements/\allowbreak \{id\}}}
-\end{figure}
-\begin{figure}[H]
-    \centering
-    \includegraphics[width=0.74\textwidth,height=0.34\textheight,keepaspectratio]{diagrams/pay_02_get_paiement_id_act.png}
-    \caption{Activit\'e --- \texttt{GET /\allowbreak api/\allowbreak v1/\allowbreak paiements/\allowbreak \{id\}}}
+\centering
+\includegraphics[width=0.74\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/paiement_01_get_paiements_act.png}
+\caption{Activit\'e --- GET \texttt{/\allowbreak api/\allowbreak v1/\allowbreak paiements}}
 \end{figure}
 \clearpage
-\subsubsection*{POST /\allowbreak api/\allowbreak v1/\allowbreak webhooks/\allowbreak momo --- Webhook MTN MoMo (anti-rejeu)}
+\subsubsection*{POST \texttt{/\allowbreak api/\allowbreak v1/\allowbreak paiements} --- Initier le paiement d'une commande}
 \begin{figure}[H]
-    \centering
-    \includegraphics[width=\textwidth,height=0.44\textheight,keepaspectratio]{diagrams/pay_03_post_webhook_momo_seq.png}
-    \caption{S\'equence --- \texttt{POST /\allowbreak api/\allowbreak v1/\allowbreak webhooks/\allowbreak momo}}
+\centering
+\includegraphics[width=\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/paiement_02_post_paiements_seq.png}
+\caption{S\'equence --- POST \texttt{/\allowbreak api/\allowbreak v1/\allowbreak paiements}}
 \end{figure}
 \begin{figure}[H]
-    \centering
-    \includegraphics[width=0.78\textwidth,height=0.40\textheight,keepaspectratio]{diagrams/pay_03_post_webhook_momo_act.png}
-    \caption{Activit\'e --- \texttt{POST /\allowbreak api/\allowbreak v1/\allowbreak webhooks/\allowbreak momo}}
-\end{figure}
-\clearpage
-\subsubsection*{POST /\allowbreak api/\allowbreak v1/\allowbreak webhooks/\allowbreak om --- Webhook Orange Money (anti-rejeu)}
-\begin{figure}[H]
-    \centering
-    \includegraphics[width=\textwidth,height=0.44\textheight,keepaspectratio]{diagrams/pay_04_post_webhook_om_seq.png}
-    \caption{S\'equence --- \texttt{POST /\allowbreak api/\allowbreak v1/\allowbreak webhooks/\allowbreak om}}
-\end{figure}
-\begin{figure}[H]
-    \centering
-    \includegraphics[width=0.78\textwidth,height=0.40\textheight,keepaspectratio]{diagrams/pay_04_post_webhook_om_act.png}
-    \caption{Activit\'e --- \texttt{POST /\allowbreak api/\allowbreak v1/\allowbreak webhooks/\allowbreak om}}
+\centering
+\includegraphics[width=0.74\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/paiement_02_post_paiements_act.png}
+\caption{Activit\'e --- POST \texttt{/\allowbreak api/\allowbreak v1/\allowbreak paiements}}
 \end{figure}
 \clearpage
-\subsubsection*{POST /\allowbreak api/\allowbreak v1/\allowbreak paiements/\allowbreak \{id\}/\allowbreak encaisser-especes --- Encaissement esp\`eces}
+\subsubsection*{GET \texttt{/\allowbreak api/\allowbreak v1/\allowbreak paiements/\allowbreak \{id\_paiement\}} --- Consulter un paiement}
 \begin{figure}[H]
-    \centering
-    \includegraphics[width=\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/pay_05_post_encaisser_especes_seq.png}
-    \caption{S\'equence --- \texttt{POST /\allowbreak api/\allowbreak v1/\allowbreak paiements/\allowbreak \{id\}/\allowbreak encaisser-especes}}
+\centering
+\includegraphics[width=\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/paiement_03_get_paiements_id_paiement_seq.png}
+\caption{S\'equence --- GET \texttt{/\allowbreak api/\allowbreak v1/\allowbreak paiements/\allowbreak \{id\_paiement\}}}
 \end{figure}
 \begin{figure}[H]
-    \centering
-    \includegraphics[width=0.74\textwidth,height=0.34\textheight,keepaspectratio]{diagrams/pay_05_post_encaisser_especes_act.png}
-    \caption{Activit\'e --- \texttt{POST /\allowbreak api/\allowbreak v1/\allowbreak paiements/\allowbreak \{id\}/\allowbreak encaisser-especes}}
-\end{figure}
-\clearpage
-\subsubsection*{POST /\allowbreak api/\allowbreak v1/\allowbreak paiements/\allowbreak \{id\}/\allowbreak rembourser --- Remboursement Admin}
-\begin{figure}[H]
-    \centering
-    \includegraphics[width=\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/pay_06_post_rembourser_seq.png}
-    \caption{S\'equence --- \texttt{POST /\allowbreak api/\allowbreak v1/\allowbreak paiements/\allowbreak \{id\}/\allowbreak rembourser}}
-\end{figure}
-\begin{figure}[H]
-    \centering
-    \includegraphics[width=0.74\textwidth,height=0.34\textheight,keepaspectratio]{diagrams/pay_06_post_rembourser_act.png}
-    \caption{Activit\'e --- \texttt{POST /\allowbreak api/\allowbreak v1/\allowbreak paiements/\allowbreak \{id\}/\allowbreak rembourser}}
+\centering
+\includegraphics[width=0.74\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/paiement_03_get_paiements_id_paiement_act.png}
+\caption{Activit\'e --- GET \texttt{/\allowbreak api/\allowbreak v1/\allowbreak paiements/\allowbreak \{id\_paiement\}}}
 \end{figure}
 \clearpage
-\subsubsection*{POST /\allowbreak internal/\allowbreak paiements/\allowbreak refund --- Remboursement automatique interne}
+\subsubsection*{POST \texttt{/\allowbreak api/\allowbreak v1/\allowbreak paiements/\allowbreak \{id\_paiement\}/\allowbreak encaisser-especes} --- Encaisser un paiement en espèces}
 \begin{figure}[H]
-    \centering
-    \includegraphics[width=\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/pay_07_int_refund_seq.png}
-    \caption{S\'equence --- \texttt{POST /\allowbreak internal/\allowbreak paiements/\allowbreak refund}}
+\centering
+\includegraphics[width=\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/paiement_04_post_paiements_id_paiement_encaisser_especes_seq.png}
+\caption{S\'equence --- POST \texttt{/\allowbreak api/\allowbreak v1/\allowbreak paiements/\allowbreak \{id\_paiement\}/\allowbreak encaisser-especes}}
 \end{figure}
 \begin{figure}[H]
-    \centering
-    \includegraphics[width=0.74\textwidth,height=0.34\textheight,keepaspectratio]{diagrams/pay_07_int_refund_act.png}
-    \caption{Activit\'e --- \texttt{POST /\allowbreak internal/\allowbreak paiements/\allowbreak refund}}
+\centering
+\includegraphics[width=0.74\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/paiement_04_post_paiements_id_paiement_encaisser_especes_act.png}
+\caption{Activit\'e --- POST \texttt{/\allowbreak api/\allowbreak v1/\allowbreak paiements/\allowbreak \{id\_paiement\}/\allowbreak encaisser-especes}}
+\end{figure}
+\clearpage
+\subsubsection*{POST \texttt{/\allowbreak api/\allowbreak v1/\allowbreak paiements/\allowbreak \{id\_paiement\}/\allowbreak rembourser} --- Rembourser un paiement (administrateur)}
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/paiement_05_post_paiements_id_paiement_rembourser_seq.png}
+\caption{S\'equence --- POST \texttt{/\allowbreak api/\allowbreak v1/\allowbreak paiements/\allowbreak \{id\_paiement\}/\allowbreak rembourser}}
+\end{figure}
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.74\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/paiement_05_post_paiements_id_paiement_rembourser_act.png}
+\caption{Activit\'e --- POST \texttt{/\allowbreak api/\allowbreak v1/\allowbreak paiements/\allowbreak \{id\_paiement\}/\allowbreak rembourser}}
+\end{figure}
+\clearpage
+\subsubsection*{POST \texttt{/\allowbreak api/\allowbreak v1/\allowbreak webhooks/\allowbreak momo} --- Recevoir une notification de paiement d'un opérateur}
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/paiement_06_post_webhooks_momo_seq.png}
+\caption{S\'equence --- POST \texttt{/\allowbreak api/\allowbreak v1/\allowbreak webhooks/\allowbreak momo}}
+\end{figure}
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.74\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/paiement_06_post_webhooks_momo_act.png}
+\caption{Activit\'e --- POST \texttt{/\allowbreak api/\allowbreak v1/\allowbreak webhooks/\allowbreak momo}}
+\end{figure}
+\clearpage
+\subsubsection*{POST \texttt{/\allowbreak api/\allowbreak v1/\allowbreak webhooks/\allowbreak om} --- Recevoir une notification de paiement d'un opérateur}
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/paiement_07_post_webhooks_om_seq.png}
+\caption{S\'equence --- POST \texttt{/\allowbreak api/\allowbreak v1/\allowbreak webhooks/\allowbreak om}}
+\end{figure}
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.74\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/paiement_07_post_webhooks_om_act.png}
+\caption{Activit\'e --- POST \texttt{/\allowbreak api/\allowbreak v1/\allowbreak webhooks/\allowbreak om}}
 \end{figure}
 \clearpage
 
-% ==============================================================================
-% CHAPITRE 7 : MICROSERVICE LIVRAISON
-% ==============================================================================
 \chapter{Microservice Livraison (Horaires, Zones, Courses et Cha\^ine du Chaud)}
 
 \section{Cas d'utilisation regroup\'es}
@@ -1236,224 +1484,317 @@ Initier paiement en ligne (\textbf{MTN MoMo}, \textbf{Orange Money}, \textbf{San
     \item \texttt{evenement\_outbox}(\pk{id\_evenement}, type\_evenement, charge\_json, statut\_publication, nb\_tentatives, prochaine\_tentative, publie\_a, date\_creation)
 \end{itemize}}
 
-\section{Description des API REST (\texttt{Livraison} --- 15 endpoints)}
+\section{Description des API REST (\texttt{Livraison} --- 23 endpoints)}
 
-{\small
-\begin{longtable}{|>{\raggedright\arraybackslash}p{1.4cm}|>{\raggedright\arraybackslash}p{4.9cm}|>{\raggedright\arraybackslash}p{2.2cm}|>{\raggedright\arraybackslash}p{4.0cm}|>{\raggedright\arraybackslash}p{2.5cm}|}
+\begin{longtable}{|>{\raggedright\arraybackslash}p{1.6cm}|>{\raggedright\arraybackslash}p{6.2cm}|>{\raggedright\arraybackslash}p{5.6cm}|>{\raggedright\arraybackslash}p{2.2cm}|}
 \hline
-\rowcolor{TableHeader} \textbf{M\'eth.} & \textbf{URI (\texttt{/api/v1} ou \texttt{/internal})} & \textbf{R\^oles} & \textbf{Entr\'ees principales} & \textbf{Retours} \\
-\hline
-\endfirsthead
-\hline
-\rowcolor{TableHeader} \textbf{M\'eth.} & \textbf{URI (\texttt{/api/v1} ou \texttt{/internal})} & \textbf{R\^oles} & \textbf{Entr\'ees principales} & \textbf{Retours} \\
+\rowcolor{TableHeader} \textbf{M\'eth.} & \textbf{URI} & \textbf{Fonction} & \textbf{Retours} \\
 \hline
 \endhead
-\texttt{GET} & \texttt{/creneaux} & Public / Admin & \texttt{dateCible?} & \texttt{200} \\ \hline
-\texttt{POST} & \texttt{/creneaux} & Admin & Jour, d\'ebut, fin, capacit\'e & \texttt{201, 403, 409, 422} \\ \hline
-\texttt{PATCH} & \texttt{/creneaux/\{id\}} & Admin & Modification plage / statut & \texttt{200, 403, 409, 422} \\ \hline
-\texttt{GET} & \texttt{/zones} & Public / Admin & Liste zones actives & \texttt{200} \\ \hline
-\texttt{POST} & \texttt{/zones} & Admin & Nom, tarif, dur\'ee max & \texttt{201, 403, 422} \\ \hline
-\texttt{GET} & \texttt{/livraisons/disponibles} & Livreur & Pagination \texttt{cursor}, \texttt{limit} & \texttt{200, 403} \\ \hline
-\texttt{POST} & \texttt{/livraisons/\{id\}/accepter} & Livreur & Attribution exclusive (\texttt{ENF-03}) & \texttt{200, 403, 409} \\ \hline
-\texttt{POST} & \texttt{/livraisons/\{id\}/position} & Livreur & \texttt{latitude}, \texttt{longitude} & \texttt{200, 409} \\ \hline
-\texttt{GET} & \texttt{/livraisons/\{id\}/suivi} & Client, Visiteur & \texttt{reference} + \texttt{telephone} & \texttt{200, 403, 404, 429} \\ \hline
-\texttt{POST} & \texttt{/livraisons/\{id\}/terminer} & Livreur & PIN, scell\'e, temp\'erature & \texttt{200, 422, 429} \\ \hline
-\texttt{POST} & \texttt{/livraisons/\{id\}/incidents} & Livreur, Admin & Type, description, isol\'e & \texttt{201, 422} \\ \hline
-\texttt{POST} & \texttt{/livraisons/\{id\}/annuler} & Admin, Livreur & \texttt{motifAnnulation} & \texttt{200, 409, 422} \\ \hline
-\texttt{GET} & \texttt{/internal/creneaux/\{id\}/\allowbreak disponibilite} & \textbf{Interne seul} & Appel\'e par Boutique & \texttt{200, 403} \\ \hline
-\texttt{POST} & \texttt{/internal/creneaux/\{id\}/reserve} & \textbf{Interne seul} & \texttt{idCommande}, \texttt{ttlMin} (15) & \texttt{200, 201, 403, 409} \\ \hline
-\texttt{DELETE} & \texttt{/internal/creneaux/\allowbreak reservations/\{idCmd\}} & \textbf{Interne seul} & Lib\'eration / expiration TTL & \texttt{200, 403} \\ \hline
-\caption{Endpoints REST et internes du Microservice Livraison (15 endpoints = 15 s\'equences + 15 activit\'es)}
+GET & \texttt{/\allowbreak api/\allowbreak v1/\allowbreak creneaux} & Lister les créneaux de livraison & 200 \\ \hline
+POST & \texttt{/\allowbreak api/\allowbreak v1/\allowbreak creneaux} & Créer un créneau de livraison & 201 \\ \hline
+PATCH & \texttt{/\allowbreak api/\allowbreak v1/\allowbreak creneaux/\allowbreak \{id\_creneau\}} & Modifier un créneau de livraison & 200 \\ \hline
+GET & \texttt{/\allowbreak api/\allowbreak v1/\allowbreak incidents} & Lister les incidents de livraison & 200 \\ \hline
+PATCH & \texttt{/\allowbreak api/\allowbreak v1/\allowbreak incidents/\allowbreak \{id\_incident\}} & Enregistrer la décision sur un incident & 200 \\ \hline
+GET & \texttt{/\allowbreak api/\allowbreak v1/\allowbreak livraisons} & Lister toutes les livraisons & 200 \\ \hline
+GET & \texttt{/\allowbreak api/\allowbreak v1/\allowbreak livraisons/\allowbreak active} & Consulter ma course en cours & 200 \\ \hline
+GET & \texttt{/\allowbreak api/\allowbreak v1/\allowbreak livraisons/\allowbreak disponibles} & Lister les courses disponibles & 200 \\ \hline
+GET & \texttt{/\allowbreak api/\allowbreak v1/\allowbreak livraisons/\allowbreak historique} & Consulter mon historique de courses & 200 \\ \hline
+GET & \texttt{/\allowbreak api/\allowbreak v1/\allowbreak livraisons/\allowbreak suivi} & Suivre une livraison (par référence) & 200 \\ \hline
+GET & \texttt{/\allowbreak api/\allowbreak v1/\allowbreak livraisons/\allowbreak tournee} & Consulter ma tournée du jour & 200 \\ \hline
+GET & \texttt{/\allowbreak api/\allowbreak v1/\allowbreak livraisons/\allowbreak \{id\_livraison\}} & Consulter le détail d'une livraison & 200 \\ \hline
+POST & \texttt{/\allowbreak api/\allowbreak v1/\allowbreak livraisons/\allowbreak \{id\_livraison\}/\allowbreak accepter} & Accepter une course & 200 \\ \hline
+POST & \texttt{/\allowbreak api/\allowbreak v1/\allowbreak livraisons/\allowbreak \{id\_livraison\}/\allowbreak annuler} & Annuler une livraison & 200 \\ \hline
+POST & \texttt{/\allowbreak api/\allowbreak v1/\allowbreak livraisons/\allowbreak \{id\_livraison\}/\allowbreak incidents} & Signaler un incident de livraison & 201 \\ \hline
+POST & \texttt{/\allowbreak api/\allowbreak v1/\allowbreak livraisons/\allowbreak \{id\_livraison\}/\allowbreak position} & Envoyer ma position GPS & 200 \\ \hline
+GET & \texttt{/\allowbreak api/\allowbreak v1/\allowbreak livraisons/\allowbreak \{id\_livraison\}/\allowbreak suivi} & Suivre une livraison (par identifiant) & 200 \\ \hline
+POST & \texttt{/\allowbreak api/\allowbreak v1/\allowbreak livraisons/\allowbreak \{id\_livraison\}/\allowbreak terminer} & Terminer une livraison & 200 \\ \hline
+GET & \texttt{/\allowbreak api/\allowbreak v1/\allowbreak livreurs/\allowbreak me} & Consulter mon profil livreur & 200 \\ \hline
+PATCH & \texttt{/\allowbreak api/\allowbreak v1/\allowbreak livreurs/\allowbreak me} & Changer ma disponibilité & 200 \\ \hline
+GET & \texttt{/\allowbreak api/\allowbreak v1/\allowbreak zones} & Lister les zones de livraison & 200 \\ \hline
+POST & \texttt{/\allowbreak api/\allowbreak v1/\allowbreak zones} & Créer une zone de livraison & 201 \\ \hline
+PATCH & \texttt{/\allowbreak api/\allowbreak v1/\allowbreak zones/\allowbreak \{id\_zone\}} & Modifier une zone de livraison & 200 \\ \hline
 \end{longtable}
-}
 
-\clearpage
 \section{Diagrammes de s\'equence et d'activit\'e par endpoint (\texttt{Livraison})}
 
-\subsubsection*{GET /\allowbreak api/\allowbreak v1/\allowbreak creneaux --- Consulter les cr\'eneaux horaires}
+\subsubsection*{GET \texttt{/\allowbreak api/\allowbreak v1/\allowbreak creneaux} --- Lister les créneaux de livraison}
 \begin{figure}[H]
-    \centering
-    \includegraphics[width=\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/liv_01_get_creneaux_seq.png}
-    \caption{S\'equence --- \texttt{GET /\allowbreak api/\allowbreak v1/\allowbreak creneaux}}
+\centering
+\includegraphics[width=\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/livraison_01_get_creneaux_seq.png}
+\caption{S\'equence --- GET \texttt{/\allowbreak api/\allowbreak v1/\allowbreak creneaux}}
 \end{figure}
 \begin{figure}[H]
-    \centering
-    \includegraphics[width=0.74\textwidth,height=0.34\textheight,keepaspectratio]{diagrams/liv_01_get_creneaux_act.png}
-    \caption{Activit\'e --- \texttt{GET /\allowbreak api/\allowbreak v1/\allowbreak creneaux}}
-\end{figure}
-\clearpage
-\subsubsection*{POST /\allowbreak api/\allowbreak v1/\allowbreak creneaux --- Cr\'eer un cr\'eneau (EF-11)}
-\begin{figure}[H]
-    \centering
-    \includegraphics[width=\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/liv_02_post_creneaux_seq.png}
-    \caption{S\'equence --- \texttt{POST /\allowbreak api/\allowbreak v1/\allowbreak creneaux}}
-\end{figure}
-\begin{figure}[H]
-    \centering
-    \includegraphics[width=0.74\textwidth,height=0.34\textheight,keepaspectratio]{diagrams/liv_02_post_creneaux_act.png}
-    \caption{Activit\'e --- \texttt{POST /\allowbreak api/\allowbreak v1/\allowbreak creneaux}}
+\centering
+\includegraphics[width=0.74\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/livraison_01_get_creneaux_act.png}
+\caption{Activit\'e --- GET \texttt{/\allowbreak api/\allowbreak v1/\allowbreak creneaux}}
 \end{figure}
 \clearpage
-\subsubsection*{PATCH /\allowbreak api/\allowbreak v1/\allowbreak creneaux/\allowbreak \{id\} --- Modifier / d\'esactiver un cr\'eneau}
+\subsubsection*{POST \texttt{/\allowbreak api/\allowbreak v1/\allowbreak creneaux} --- Créer un créneau de livraison}
 \begin{figure}[H]
-    \centering
-    \includegraphics[width=\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/liv_03_patch_creneaux_seq.png}
-    \caption{S\'equence --- \texttt{PATCH /\allowbreak api/\allowbreak v1/\allowbreak creneaux/\allowbreak \{id\}}}
+\centering
+\includegraphics[width=\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/livraison_02_post_creneaux_seq.png}
+\caption{S\'equence --- POST \texttt{/\allowbreak api/\allowbreak v1/\allowbreak creneaux}}
 \end{figure}
 \begin{figure}[H]
-    \centering
-    \includegraphics[width=0.74\textwidth,height=0.34\textheight,keepaspectratio]{diagrams/liv_03_patch_creneaux_act.png}
-    \caption{Activit\'e --- \texttt{PATCH /\allowbreak api/\allowbreak v1/\allowbreak creneaux/\allowbreak \{id\}}}
-\end{figure}
-\clearpage
-\subsubsection*{GET /\allowbreak api/\allowbreak v1/\allowbreak zones --- Consulter zones et tarifs}
-\begin{figure}[H]
-    \centering
-    \includegraphics[width=\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/liv_04_get_zones_seq.png}
-    \caption{S\'equence --- \texttt{GET /\allowbreak api/\allowbreak v1/\allowbreak zones}}
-\end{figure}
-\begin{figure}[H]
-    \centering
-    \includegraphics[width=0.74\textwidth,height=0.34\textheight,keepaspectratio]{diagrams/liv_04_get_zones_act.png}
-    \caption{Activit\'e --- \texttt{GET /\allowbreak api/\allowbreak v1/\allowbreak zones}}
+\centering
+\includegraphics[width=0.74\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/livraison_02_post_creneaux_act.png}
+\caption{Activit\'e --- POST \texttt{/\allowbreak api/\allowbreak v1/\allowbreak creneaux}}
 \end{figure}
 \clearpage
-\subsubsection*{POST /\allowbreak api/\allowbreak v1/\allowbreak zones --- Cr\'eer une zone de livraison}
+\subsubsection*{PATCH \texttt{/\allowbreak api/\allowbreak v1/\allowbreak creneaux/\allowbreak \{id\_creneau\}} --- Modifier un créneau de livraison}
 \begin{figure}[H]
-    \centering
-    \includegraphics[width=\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/liv_05_post_zones_seq.png}
-    \caption{S\'equence --- \texttt{POST /\allowbreak api/\allowbreak v1/\allowbreak zones}}
+\centering
+\includegraphics[width=\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/livraison_03_patch_creneaux_id_creneau_seq.png}
+\caption{S\'equence --- PATCH \texttt{/\allowbreak api/\allowbreak v1/\allowbreak creneaux/\allowbreak \{id\_creneau\}}}
 \end{figure}
 \begin{figure}[H]
-    \centering
-    \includegraphics[width=0.74\textwidth,height=0.34\textheight,keepaspectratio]{diagrams/liv_05_post_zones_act.png}
-    \caption{Activit\'e --- \texttt{POST /\allowbreak api/\allowbreak v1/\allowbreak zones}}
-\end{figure}
-\clearpage
-\subsubsection*{GET /\allowbreak api/\allowbreak v1/\allowbreak livraisons/\allowbreak disponibles --- Lister les courses disponibles}
-\begin{figure}[H]
-    \centering
-    \includegraphics[width=\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/liv_06_get_disponibles_seq.png}
-    \caption{S\'equence --- \texttt{GET /\allowbreak api/\allowbreak v1/\allowbreak livraisons/\allowbreak disponibles}}
-\end{figure}
-\begin{figure}[H]
-    \centering
-    \includegraphics[width=0.74\textwidth,height=0.34\textheight,keepaspectratio]{diagrams/liv_06_get_disponibles_act.png}
-    \caption{Activit\'e --- \texttt{GET /\allowbreak api/\allowbreak v1/\allowbreak livraisons/\allowbreak disponibles}}
+\centering
+\includegraphics[width=0.74\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/livraison_03_patch_creneaux_id_creneau_act.png}
+\caption{Activit\'e --- PATCH \texttt{/\allowbreak api/\allowbreak v1/\allowbreak creneaux/\allowbreak \{id\_creneau\}}}
 \end{figure}
 \clearpage
-\subsubsection*{POST /\allowbreak api/\allowbreak v1/\allowbreak livraisons/\allowbreak \{id\}/\allowbreak accepter --- Accepter course exclusive (ENF-03)}
+\subsubsection*{GET \texttt{/\allowbreak api/\allowbreak v1/\allowbreak incidents} --- Lister les incidents de livraison}
 \begin{figure}[H]
-    \centering
-    \includegraphics[width=\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/liv_07_post_accepter_seq.png}
-    \caption{S\'equence --- \texttt{POST /\allowbreak api/\allowbreak v1/\allowbreak livraisons/\allowbreak \{id\}/\allowbreak accepter}}
+\centering
+\includegraphics[width=\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/livraison_04_get_incidents_seq.png}
+\caption{S\'equence --- GET \texttt{/\allowbreak api/\allowbreak v1/\allowbreak incidents}}
 \end{figure}
 \begin{figure}[H]
-    \centering
-    \includegraphics[width=0.74\textwidth,height=0.34\textheight,keepaspectratio]{diagrams/liv_07_post_accepter_act.png}
-    \caption{Activit\'e --- \texttt{POST /\allowbreak api/\allowbreak v1/\allowbreak livraisons/\allowbreak \{id\}/\allowbreak accepter}}
-\end{figure}
-\clearpage
-\subsubsection*{POST /\allowbreak api/\allowbreak v1/\allowbreak livraisons/\allowbreak \{id\}/\allowbreak position --- Publier position GPS (30 s)}
-\begin{figure}[H]
-    \centering
-    \includegraphics[width=\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/liv_08_post_position_seq.png}
-    \caption{S\'equence --- \texttt{POST /\allowbreak api/\allowbreak v1/\allowbreak livraisons/\allowbreak \{id\}/\allowbreak position}}
-\end{figure}
-\begin{figure}[H]
-    \centering
-    \includegraphics[width=0.74\textwidth,height=0.34\textheight,keepaspectratio]{diagrams/liv_08_post_position_act.png}
-    \caption{Activit\'e --- \texttt{POST /\allowbreak api/\allowbreak v1/\allowbreak livraisons/\allowbreak \{id\}/\allowbreak position}}
+\centering
+\includegraphics[width=0.74\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/livraison_04_get_incidents_act.png}
+\caption{Activit\'e --- GET \texttt{/\allowbreak api/\allowbreak v1/\allowbreak incidents}}
 \end{figure}
 \clearpage
-\subsubsection*{GET /\allowbreak api/\allowbreak v1/\allowbreak livraisons/\allowbreak \{id\}/\allowbreak suivi --- Suivi client / visiteur}
+\subsubsection*{PATCH \texttt{/\allowbreak api/\allowbreak v1/\allowbreak incidents/\allowbreak \{id\_incident\}} --- Enregistrer la décision sur un incident}
 \begin{figure}[H]
-    \centering
-    \includegraphics[width=\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/liv_09_get_suivi_seq.png}
-    \caption{S\'equence --- \texttt{GET /\allowbreak api/\allowbreak v1/\allowbreak livraisons/\allowbreak \{id\}/\allowbreak suivi}}
+\centering
+\includegraphics[width=\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/livraison_05_patch_incidents_id_incident_seq.png}
+\caption{S\'equence --- PATCH \texttt{/\allowbreak api/\allowbreak v1/\allowbreak incidents/\allowbreak \{id\_incident\}}}
 \end{figure}
 \begin{figure}[H]
-    \centering
-    \includegraphics[width=0.74\textwidth,height=0.34\textheight,keepaspectratio]{diagrams/liv_09_get_suivi_act.png}
-    \caption{Activit\'e --- \texttt{GET /\allowbreak api/\allowbreak v1/\allowbreak livraisons/\allowbreak \{id\}/\allowbreak suivi}}
-\end{figure}
-\clearpage
-\subsubsection*{POST /\allowbreak api/\allowbreak v1/\allowbreak livraisons/\allowbreak \{id\}/\allowbreak terminer --- Cl\^oture PIN + cha\^ine du chaud}
-\begin{figure}[H]
-    \centering
-    \includegraphics[width=\textwidth,height=0.44\textheight,keepaspectratio]{diagrams/liv_10_post_terminer_seq.png}
-    \caption{S\'equence --- \texttt{POST /\allowbreak api/\allowbreak v1/\allowbreak livraisons/\allowbreak \{id\}/\allowbreak terminer}}
-\end{figure}
-\begin{figure}[H]
-    \centering
-    \includegraphics[width=0.78\textwidth,height=0.40\textheight,keepaspectratio]{diagrams/liv_10_post_terminer_act.png}
-    \caption{Activit\'e --- \texttt{POST /\allowbreak api/\allowbreak v1/\allowbreak livraisons/\allowbreak \{id\}/\allowbreak terminer}}
+\centering
+\includegraphics[width=0.74\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/livraison_05_patch_incidents_id_incident_act.png}
+\caption{Activit\'e --- PATCH \texttt{/\allowbreak api/\allowbreak v1/\allowbreak incidents/\allowbreak \{id\_incident\}}}
 \end{figure}
 \clearpage
-\subsubsection*{POST /\allowbreak api/\allowbreak v1/\allowbreak livraisons/\allowbreak \{id\}/\allowbreak incidents --- Signaler un incident (UC-27)}
+\subsubsection*{GET \texttt{/\allowbreak api/\allowbreak v1/\allowbreak livraisons} --- Lister toutes les livraisons}
 \begin{figure}[H]
-    \centering
-    \includegraphics[width=\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/liv_11_post_incidents_seq.png}
-    \caption{S\'equence --- \texttt{POST /\allowbreak api/\allowbreak v1/\allowbreak livraisons/\allowbreak \{id\}/\allowbreak incidents}}
+\centering
+\includegraphics[width=\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/livraison_06_get_livraisons_seq.png}
+\caption{S\'equence --- GET \texttt{/\allowbreak api/\allowbreak v1/\allowbreak livraisons}}
 \end{figure}
 \begin{figure}[H]
-    \centering
-    \includegraphics[width=0.74\textwidth,height=0.34\textheight,keepaspectratio]{diagrams/liv_11_post_incidents_act.png}
-    \caption{Activit\'e --- \texttt{POST /\allowbreak api/\allowbreak v1/\allowbreak livraisons/\allowbreak \{id\}/\allowbreak incidents}}
-\end{figure}
-\clearpage
-\subsubsection*{POST /\allowbreak api/\allowbreak v1/\allowbreak livraisons/\allowbreak \{id\}/\allowbreak annuler --- Annuler une course}
-\begin{figure}[H]
-    \centering
-    \includegraphics[width=\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/liv_12_post_annuler_seq.png}
-    \caption{S\'equence --- \texttt{POST /\allowbreak api/\allowbreak v1/\allowbreak livraisons/\allowbreak \{id\}/\allowbreak annuler}}
-\end{figure}
-\begin{figure}[H]
-    \centering
-    \includegraphics[width=0.74\textwidth,height=0.34\textheight,keepaspectratio]{diagrams/liv_12_post_annuler_act.png}
-    \caption{Activit\'e --- \texttt{POST /\allowbreak api/\allowbreak v1/\allowbreak livraisons/\allowbreak \{id\}/\allowbreak annuler}}
+\centering
+\includegraphics[width=0.74\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/livraison_06_get_livraisons_act.png}
+\caption{Activit\'e --- GET \texttt{/\allowbreak api/\allowbreak v1/\allowbreak livraisons}}
 \end{figure}
 \clearpage
-\subsubsection*{GET /\allowbreak internal/\allowbreak creneaux/\allowbreak \{id\}/\allowbreak disponibilite --- Disponibilit\'e cr\'eneau interne}
+\subsubsection*{GET \texttt{/\allowbreak api/\allowbreak v1/\allowbreak livraisons/\allowbreak active} --- Consulter ma course en cours}
 \begin{figure}[H]
-    \centering
-    \includegraphics[width=\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/liv_13_int_dispo_creneau_seq.png}
-    \caption{S\'equence --- \texttt{GET /\allowbreak internal/\allowbreak creneaux/\allowbreak \{id\}/\allowbreak disponibilite}}
+\centering
+\includegraphics[width=\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/livraison_07_get_livraisons_active_seq.png}
+\caption{S\'equence --- GET \texttt{/\allowbreak api/\allowbreak v1/\allowbreak livraisons/\allowbreak active}}
 \end{figure}
 \begin{figure}[H]
-    \centering
-    \includegraphics[width=0.74\textwidth,height=0.34\textheight,keepaspectratio]{diagrams/liv_13_int_dispo_creneau_act.png}
-    \caption{Activit\'e --- \texttt{GET /\allowbreak internal/\allowbreak creneaux/\allowbreak \{id\}/\allowbreak disponibilite}}
-\end{figure}
-\clearpage
-\subsubsection*{POST /\allowbreak internal/\allowbreak creneaux/\allowbreak \{id\}/\allowbreak reserve --- R\'eservation cr\'eneau TTL 15 min}
-\begin{figure}[H]
-    \centering
-    \includegraphics[width=\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/liv_14_int_reserve_creneau_seq.png}
-    \caption{S\'equence --- \texttt{POST /\allowbreak internal/\allowbreak creneaux/\allowbreak \{id\}/\allowbreak reserve}}
-\end{figure}
-\begin{figure}[H]
-    \centering
-    \includegraphics[width=0.74\textwidth,height=0.34\textheight,keepaspectratio]{diagrams/liv_14_int_reserve_creneau_act.png}
-    \caption{Activit\'e --- \texttt{POST /\allowbreak internal/\allowbreak creneaux/\allowbreak \{id\}/\allowbreak reserve}}
+\centering
+\includegraphics[width=0.74\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/livraison_07_get_livraisons_active_act.png}
+\caption{Activit\'e --- GET \texttt{/\allowbreak api/\allowbreak v1/\allowbreak livraisons/\allowbreak active}}
 \end{figure}
 \clearpage
-\subsubsection*{DELETE /\allowbreak internal/\allowbreak creneaux/\allowbreak reservations/\allowbreak \{idCmd\} --- Lib\'eration cr\'eneau interne}
+\subsubsection*{GET \texttt{/\allowbreak api/\allowbreak v1/\allowbreak livraisons/\allowbreak disponibles} --- Lister les courses disponibles}
 \begin{figure}[H]
-    \centering
-    \includegraphics[width=\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/liv_15_int_liberer_creneau_seq.png}
-    \caption{S\'equence --- \texttt{DELETE /\allowbreak internal/\allowbreak creneaux/\allowbreak reservations/\allowbreak \{idCmd\}}}
+\centering
+\includegraphics[width=\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/livraison_08_get_livraisons_disponibles_seq.png}
+\caption{S\'equence --- GET \texttt{/\allowbreak api/\allowbreak v1/\allowbreak livraisons/\allowbreak disponibles}}
 \end{figure}
 \begin{figure}[H]
-    \centering
-    \includegraphics[width=0.74\textwidth,height=0.34\textheight,keepaspectratio]{diagrams/liv_15_int_liberer_creneau_act.png}
-    \caption{Activit\'e --- \texttt{DELETE /\allowbreak internal/\allowbreak creneaux/\allowbreak reservations/\allowbreak \{idCmd\}}}
+\centering
+\includegraphics[width=0.74\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/livraison_08_get_livraisons_disponibles_act.png}
+\caption{Activit\'e --- GET \texttt{/\allowbreak api/\allowbreak v1/\allowbreak livraisons/\allowbreak disponibles}}
+\end{figure}
+\clearpage
+\subsubsection*{GET \texttt{/\allowbreak api/\allowbreak v1/\allowbreak livraisons/\allowbreak historique} --- Consulter mon historique de courses}
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/livraison_09_get_livraisons_historique_seq.png}
+\caption{S\'equence --- GET \texttt{/\allowbreak api/\allowbreak v1/\allowbreak livraisons/\allowbreak historique}}
+\end{figure}
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.74\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/livraison_09_get_livraisons_historique_act.png}
+\caption{Activit\'e --- GET \texttt{/\allowbreak api/\allowbreak v1/\allowbreak livraisons/\allowbreak historique}}
+\end{figure}
+\clearpage
+\subsubsection*{GET \texttt{/\allowbreak api/\allowbreak v1/\allowbreak livraisons/\allowbreak suivi} --- Suivre une livraison (par référence)}
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/livraison_10_get_livraisons_suivi_seq.png}
+\caption{S\'equence --- GET \texttt{/\allowbreak api/\allowbreak v1/\allowbreak livraisons/\allowbreak suivi}}
+\end{figure}
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.74\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/livraison_10_get_livraisons_suivi_act.png}
+\caption{Activit\'e --- GET \texttt{/\allowbreak api/\allowbreak v1/\allowbreak livraisons/\allowbreak suivi}}
+\end{figure}
+\clearpage
+\subsubsection*{GET \texttt{/\allowbreak api/\allowbreak v1/\allowbreak livraisons/\allowbreak tournee} --- Consulter ma tournée du jour}
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/livraison_11_get_livraisons_tournee_seq.png}
+\caption{S\'equence --- GET \texttt{/\allowbreak api/\allowbreak v1/\allowbreak livraisons/\allowbreak tournee}}
+\end{figure}
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.74\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/livraison_11_get_livraisons_tournee_act.png}
+\caption{Activit\'e --- GET \texttt{/\allowbreak api/\allowbreak v1/\allowbreak livraisons/\allowbreak tournee}}
+\end{figure}
+\clearpage
+\subsubsection*{GET \texttt{/\allowbreak api/\allowbreak v1/\allowbreak livraisons/\allowbreak \{id\_livraison\}} --- Consulter le détail d'une livraison}
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/livraison_12_get_livraisons_id_livraison_seq.png}
+\caption{S\'equence --- GET \texttt{/\allowbreak api/\allowbreak v1/\allowbreak livraisons/\allowbreak \{id\_livraison\}}}
+\end{figure}
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.74\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/livraison_12_get_livraisons_id_livraison_act.png}
+\caption{Activit\'e --- GET \texttt{/\allowbreak api/\allowbreak v1/\allowbreak livraisons/\allowbreak \{id\_livraison\}}}
+\end{figure}
+\clearpage
+\subsubsection*{POST \texttt{/\allowbreak api/\allowbreak v1/\allowbreak livraisons/\allowbreak \{id\_livraison\}/\allowbreak accepter} --- Accepter une course}
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/livraison_13_post_livraisons_id_livraison_accepter_seq.png}
+\caption{S\'equence --- POST \texttt{/\allowbreak api/\allowbreak v1/\allowbreak livraisons/\allowbreak \{id\_livraison\}/\allowbreak accepter}}
+\end{figure}
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.74\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/livraison_13_post_livraisons_id_livraison_accepter_act.png}
+\caption{Activit\'e --- POST \texttt{/\allowbreak api/\allowbreak v1/\allowbreak livraisons/\allowbreak \{id\_livraison\}/\allowbreak accepter}}
+\end{figure}
+\clearpage
+\subsubsection*{POST \texttt{/\allowbreak api/\allowbreak v1/\allowbreak livraisons/\allowbreak \{id\_livraison\}/\allowbreak annuler} --- Annuler une livraison}
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/livraison_14_post_livraisons_id_livraison_annuler_seq.png}
+\caption{S\'equence --- POST \texttt{/\allowbreak api/\allowbreak v1/\allowbreak livraisons/\allowbreak \{id\_livraison\}/\allowbreak annuler}}
+\end{figure}
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.74\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/livraison_14_post_livraisons_id_livraison_annuler_act.png}
+\caption{Activit\'e --- POST \texttt{/\allowbreak api/\allowbreak v1/\allowbreak livraisons/\allowbreak \{id\_livraison\}/\allowbreak annuler}}
+\end{figure}
+\clearpage
+\subsubsection*{POST \texttt{/\allowbreak api/\allowbreak v1/\allowbreak livraisons/\allowbreak \{id\_livraison\}/\allowbreak incidents} --- Signaler un incident de livraison}
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/livraison_15_post_livraisons_id_livraison_incidents_seq.png}
+\caption{S\'equence --- POST \texttt{/\allowbreak api/\allowbreak v1/\allowbreak livraisons/\allowbreak \{id\_livraison\}/\allowbreak incidents}}
+\end{figure}
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.74\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/livraison_15_post_livraisons_id_livraison_incidents_act.png}
+\caption{Activit\'e --- POST \texttt{/\allowbreak api/\allowbreak v1/\allowbreak livraisons/\allowbreak \{id\_livraison\}/\allowbreak incidents}}
+\end{figure}
+\clearpage
+\subsubsection*{POST \texttt{/\allowbreak api/\allowbreak v1/\allowbreak livraisons/\allowbreak \{id\_livraison\}/\allowbreak position} --- Envoyer ma position GPS}
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/livraison_16_post_livraisons_id_livraison_position_seq.png}
+\caption{S\'equence --- POST \texttt{/\allowbreak api/\allowbreak v1/\allowbreak livraisons/\allowbreak \{id\_livraison\}/\allowbreak position}}
+\end{figure}
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.74\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/livraison_16_post_livraisons_id_livraison_position_act.png}
+\caption{Activit\'e --- POST \texttt{/\allowbreak api/\allowbreak v1/\allowbreak livraisons/\allowbreak \{id\_livraison\}/\allowbreak position}}
+\end{figure}
+\clearpage
+\subsubsection*{GET \texttt{/\allowbreak api/\allowbreak v1/\allowbreak livraisons/\allowbreak \{id\_livraison\}/\allowbreak suivi} --- Suivre une livraison (par identifiant)}
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/livraison_17_get_livraisons_id_livraison_suivi_seq.png}
+\caption{S\'equence --- GET \texttt{/\allowbreak api/\allowbreak v1/\allowbreak livraisons/\allowbreak \{id\_livraison\}/\allowbreak suivi}}
+\end{figure}
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.74\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/livraison_17_get_livraisons_id_livraison_suivi_act.png}
+\caption{Activit\'e --- GET \texttt{/\allowbreak api/\allowbreak v1/\allowbreak livraisons/\allowbreak \{id\_livraison\}/\allowbreak suivi}}
+\end{figure}
+\clearpage
+\subsubsection*{POST \texttt{/\allowbreak api/\allowbreak v1/\allowbreak livraisons/\allowbreak \{id\_livraison\}/\allowbreak terminer} --- Terminer une livraison}
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/livraison_18_post_livraisons_id_livraison_terminer_seq.png}
+\caption{S\'equence --- POST \texttt{/\allowbreak api/\allowbreak v1/\allowbreak livraisons/\allowbreak \{id\_livraison\}/\allowbreak terminer}}
+\end{figure}
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.74\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/livraison_18_post_livraisons_id_livraison_terminer_act.png}
+\caption{Activit\'e --- POST \texttt{/\allowbreak api/\allowbreak v1/\allowbreak livraisons/\allowbreak \{id\_livraison\}/\allowbreak terminer}}
+\end{figure}
+\clearpage
+\subsubsection*{GET \texttt{/\allowbreak api/\allowbreak v1/\allowbreak livreurs/\allowbreak me} --- Consulter mon profil livreur}
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/livraison_19_get_livreurs_me_seq.png}
+\caption{S\'equence --- GET \texttt{/\allowbreak api/\allowbreak v1/\allowbreak livreurs/\allowbreak me}}
+\end{figure}
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.74\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/livraison_19_get_livreurs_me_act.png}
+\caption{Activit\'e --- GET \texttt{/\allowbreak api/\allowbreak v1/\allowbreak livreurs/\allowbreak me}}
+\end{figure}
+\clearpage
+\subsubsection*{PATCH \texttt{/\allowbreak api/\allowbreak v1/\allowbreak livreurs/\allowbreak me} --- Changer ma disponibilité}
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/livraison_20_patch_livreurs_me_seq.png}
+\caption{S\'equence --- PATCH \texttt{/\allowbreak api/\allowbreak v1/\allowbreak livreurs/\allowbreak me}}
+\end{figure}
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.74\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/livraison_20_patch_livreurs_me_act.png}
+\caption{Activit\'e --- PATCH \texttt{/\allowbreak api/\allowbreak v1/\allowbreak livreurs/\allowbreak me}}
+\end{figure}
+\clearpage
+\subsubsection*{GET \texttt{/\allowbreak api/\allowbreak v1/\allowbreak zones} --- Lister les zones de livraison}
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/livraison_21_get_zones_seq.png}
+\caption{S\'equence --- GET \texttt{/\allowbreak api/\allowbreak v1/\allowbreak zones}}
+\end{figure}
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.74\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/livraison_21_get_zones_act.png}
+\caption{Activit\'e --- GET \texttt{/\allowbreak api/\allowbreak v1/\allowbreak zones}}
+\end{figure}
+\clearpage
+\subsubsection*{POST \texttt{/\allowbreak api/\allowbreak v1/\allowbreak zones} --- Créer une zone de livraison}
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/livraison_22_post_zones_seq.png}
+\caption{S\'equence --- POST \texttt{/\allowbreak api/\allowbreak v1/\allowbreak zones}}
+\end{figure}
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.74\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/livraison_22_post_zones_act.png}
+\caption{Activit\'e --- POST \texttt{/\allowbreak api/\allowbreak v1/\allowbreak zones}}
+\end{figure}
+\clearpage
+\subsubsection*{PATCH \texttt{/\allowbreak api/\allowbreak v1/\allowbreak zones/\allowbreak \{id\_zone\}} --- Modifier une zone de livraison}
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/livraison_23_patch_zones_id_zone_seq.png}
+\caption{S\'equence --- PATCH \texttt{/\allowbreak api/\allowbreak v1/\allowbreak zones/\allowbreak \{id\_zone\}}}
+\end{figure}
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.74\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/livraison_23_patch_zones_id_zone_act.png}
+\caption{Activit\'e --- PATCH \texttt{/\allowbreak api/\allowbreak v1/\allowbreak zones/\allowbreak \{id\_zone\}}}
 \end{figure}
 \clearpage
 
-% ==============================================================================
-% CHAPITRE 8 : MICROSERVICE NOTIFICATION
-% ==============================================================================
 \chapter{Microservice Notification}
 
 \section{Cas d'utilisation regroup\'es}
@@ -1487,92 +1828,72 @@ Envoi asynchrone OTP \& identifiants provisoires (\texttt{UC-01}, \texttt{UC-04}
     \item \texttt{tentative\_envoi}(\pk{id\_tentative}, \fk{id\_notification}, numero\_tentative, code\_reponse\_passerelle, message\_erreur, date\_tentative, prochaine\_tentative)
 \end{itemize}}
 
-\section{Description des API REST (\texttt{Notification} --- 4 endpoints + 1 flux asynchrone)}
+\section{Description des API REST (\texttt{Notification} --- 4 endpoints)}
 
-\begin{longtable}{|>{\raggedright\arraybackslash}p{1.4cm}|>{\raggedright\arraybackslash}p{4.7cm}|>{\raggedright\arraybackslash}p{2.3cm}|>{\raggedright\arraybackslash}p{4.1cm}|>{\raggedright\arraybackslash}p{2.5cm}|}
+\begin{longtable}{|>{\raggedright\arraybackslash}p{1.6cm}|>{\raggedright\arraybackslash}p{6.2cm}|>{\raggedright\arraybackslash}p{5.6cm}|>{\raggedright\arraybackslash}p{2.2cm}|}
 \hline
-\rowcolor{TableHeader} \textbf{M\'eth.} & \textbf{URI (\texttt{/api/v1})} & \textbf{R\^oles} & \textbf{Entr\'ees principales} & \textbf{Retours} \\
-\hline
-\endfirsthead
-\hline
-\rowcolor{TableHeader} \textbf{M\'eth.} & \textbf{URI (\texttt{/api/v1})} & \textbf{R\^oles} & \textbf{Entr\'ees principales} & \textbf{Retours} \\
+\rowcolor{TableHeader} \textbf{M\'eth.} & \textbf{URI} & \textbf{Fonction} & \textbf{Retours} \\
 \hline
 \endhead
-\texttt{GET} & \texttt{/notifications} & Authentifi\'e & \texttt{nonLues}, \texttt{cursor}, \texttt{limit} & \texttt{200, 401} \\ \hline
-\texttt{PATCH} & \texttt{/notifications/\{id\}/lire} & Authentifi\'e & Acquittement in-app & \texttt{200, 403, 404} \\ \hline
-\texttt{GET} & \texttt{/notifications/\allowbreak templates/\{code\}} & Admin & Lecture mod\`eles FR/EN & \texttt{200, 403} \\ \hline
-\texttt{PUT} & \texttt{/notifications/\allowbreak templates/\{code\}} & Admin & Mise \`a jour mod\`ele FR/EN & \texttt{200, 403, 422} \\ \hline
-\texttt{ASYNC} & File Redis / Worker Celery & Interne & \'Ev\'enements m\'etier (SMS + retry) & D\'edup. \texttt{C-03} \\ \hline
-\caption{Endpoints REST et flux asynchrone du Microservice Notification (5 paires seq/act)}
+GET & \texttt{/\allowbreak api/\allowbreak v1/\allowbreak notifications} & Lister mes notifications & 200, 401 \\ \hline
+GET & \texttt{/\allowbreak api/\allowbreak v1/\allowbreak notifications/\allowbreak templates/\allowbreak \{code\}} & Consulter les modèles d'un événement & 200, 401, 403, 422 \\ \hline
+PUT & \texttt{/\allowbreak api/\allowbreak v1/\allowbreak notifications/\allowbreak templates/\allowbreak \{code\}} & Créer ou modifier un modèle de notification & 200, 401, 403, 422 \\ \hline
+PATCH & \texttt{/\allowbreak api/\allowbreak v1/\allowbreak notifications/\allowbreak \{id\_notification\}/\allowbreak lire} & Marquer une notification comme lue & 200, 401, 403, 404 \\ \hline
 \end{longtable}
 
-\clearpage
 \section{Diagrammes de s\'equence et d'activit\'e par endpoint (\texttt{Notification})}
 
-\subsubsection*{GET /\allowbreak api/\allowbreak v1/\allowbreak notifications --- Consulter bo\^ite in-app}
+\subsubsection*{GET \texttt{/\allowbreak api/\allowbreak v1/\allowbreak notifications} --- Lister mes notifications}
 \begin{figure}[H]
-    \centering
-    \includegraphics[width=\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/notif_01_get_notifications_seq.png}
-    \caption{S\'equence --- \texttt{GET /\allowbreak api/\allowbreak v1/\allowbreak notifications}}
+\centering
+\includegraphics[width=\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/notification_01_get_notifications_seq.png}
+\caption{S\'equence --- GET \texttt{/\allowbreak api/\allowbreak v1/\allowbreak notifications}}
 \end{figure}
 \begin{figure}[H]
-    \centering
-    \includegraphics[width=0.74\textwidth,height=0.34\textheight,keepaspectratio]{diagrams/notif_01_get_notifications_act.png}
-    \caption{Activit\'e --- \texttt{GET /\allowbreak api/\allowbreak v1/\allowbreak notifications}}
-\end{figure}
-\clearpage
-\subsubsection*{PATCH /\allowbreak api/\allowbreak v1/\allowbreak notifications/\allowbreak \{id\}/\allowbreak lire --- Acquitter une notification}
-\begin{figure}[H]
-    \centering
-    \includegraphics[width=\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/notif_02_patch_lire_seq.png}
-    \caption{S\'equence --- \texttt{PATCH /\allowbreak api/\allowbreak v1/\allowbreak notifications/\allowbreak \{id\}/\allowbreak lire}}
-\end{figure}
-\begin{figure}[H]
-    \centering
-    \includegraphics[width=0.74\textwidth,height=0.34\textheight,keepaspectratio]{diagrams/notif_02_patch_lire_act.png}
-    \caption{Activit\'e --- \texttt{PATCH /\allowbreak api/\allowbreak v1/\allowbreak notifications/\allowbreak \{id\}/\allowbreak lire}}
+\centering
+\includegraphics[width=0.74\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/notification_01_get_notifications_act.png}
+\caption{Activit\'e --- GET \texttt{/\allowbreak api/\allowbreak v1/\allowbreak notifications}}
 \end{figure}
 \clearpage
-\subsubsection*{GET /\allowbreak api/\allowbreak v1/\allowbreak notifications/\allowbreak templates/\allowbreak \{code\} --- Consulter mod\`ele FR/EN}
+\subsubsection*{GET \texttt{/\allowbreak api/\allowbreak v1/\allowbreak notifications/\allowbreak templates/\allowbreak \{code\}} --- Consulter les modèles d'un événement}
 \begin{figure}[H]
-    \centering
-    \includegraphics[width=\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/notif_03_get_template_seq.png}
-    \caption{S\'equence --- \texttt{GET /\allowbreak api/\allowbreak v1/\allowbreak notifications/\allowbreak templates/\allowbreak \{code\}}}
+\centering
+\includegraphics[width=\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/notification_02_get_notifications_templates_code_seq.png}
+\caption{S\'equence --- GET \texttt{/\allowbreak api/\allowbreak v1/\allowbreak notifications/\allowbreak templates/\allowbreak \{code\}}}
 \end{figure}
 \begin{figure}[H]
-    \centering
-    \includegraphics[width=0.74\textwidth,height=0.34\textheight,keepaspectratio]{diagrams/notif_03_get_template_act.png}
-    \caption{Activit\'e --- \texttt{GET /\allowbreak api/\allowbreak v1/\allowbreak notifications/\allowbreak templates/\allowbreak \{code\}}}
-\end{figure}
-\clearpage
-\subsubsection*{PUT /\allowbreak api/\allowbreak v1/\allowbreak notifications/\allowbreak templates/\allowbreak \{code\} --- Modifier mod\`ele FR/EN}
-\begin{figure}[H]
-    \centering
-    \includegraphics[width=\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/notif_04_put_template_seq.png}
-    \caption{S\'equence --- \texttt{PUT /\allowbreak api/\allowbreak v1/\allowbreak notifications/\allowbreak templates/\allowbreak \{code\}}}
-\end{figure}
-\begin{figure}[H]
-    \centering
-    \includegraphics[width=0.74\textwidth,height=0.34\textheight,keepaspectratio]{diagrams/notif_04_put_template_act.png}
-    \caption{Activit\'e --- \texttt{PUT /\allowbreak api/\allowbreak v1/\allowbreak notifications/\allowbreak templates/\allowbreak \{code\}}}
+\centering
+\includegraphics[width=0.74\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/notification_02_get_notifications_templates_code_act.png}
+\caption{Activit\'e --- GET \texttt{/\allowbreak api/\allowbreak v1/\allowbreak notifications/\allowbreak templates/\allowbreak \{code\}}}
 \end{figure}
 \clearpage
-\subsubsection*{Flux asynchrone Redis /\allowbreak  Celery --- Consommation \'ev\'enements, SMS \& reprise}
+\subsubsection*{PUT \texttt{/\allowbreak api/\allowbreak v1/\allowbreak notifications/\allowbreak templates/\allowbreak \{code\}} --- Créer ou modifier un modèle de notification}
 \begin{figure}[H]
-    \centering
-    \includegraphics[width=\textwidth,height=0.44\textheight,keepaspectratio]{diagrams/notif_05_flux_evenement_seq.png}
-    \caption{S\'equence --- \texttt{Flux asynchrone Redis /\allowbreak  Celery}}
+\centering
+\includegraphics[width=\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/notification_03_put_notifications_templates_code_seq.png}
+\caption{S\'equence --- PUT \texttt{/\allowbreak api/\allowbreak v1/\allowbreak notifications/\allowbreak templates/\allowbreak \{code\}}}
 \end{figure}
 \begin{figure}[H]
-    \centering
-    \includegraphics[width=0.78\textwidth,height=0.40\textheight,keepaspectratio]{diagrams/notif_05_flux_evenement_act.png}
-    \caption{Activit\'e --- \texttt{Flux asynchrone Redis /\allowbreak  Celery}}
+\centering
+\includegraphics[width=0.74\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/notification_03_put_notifications_templates_code_act.png}
+\caption{Activit\'e --- PUT \texttt{/\allowbreak api/\allowbreak v1/\allowbreak notifications/\allowbreak templates/\allowbreak \{code\}}}
+\end{figure}
+\clearpage
+\subsubsection*{PATCH \texttt{/\allowbreak api/\allowbreak v1/\allowbreak notifications/\allowbreak \{id\_notification\}/\allowbreak lire} --- Marquer une notification comme lue}
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/notification_04_patch_notifications_id_notification_lire_seq.png}
+\caption{S\'equence --- PATCH \texttt{/\allowbreak api/\allowbreak v1/\allowbreak notifications/\allowbreak \{id\_notification\}/\allowbreak lire}}
+\end{figure}
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.74\textwidth,height=0.35\textheight,keepaspectratio]{diagrams/notification_04_patch_notifications_id_notification_lire_act.png}
+\caption{Activit\'e --- PATCH \texttt{/\allowbreak api/\allowbreak v1/\allowbreak notifications/\allowbreak \{id\_notification\}/\allowbreak lire}}
 \end{figure}
 \clearpage
 
-% ==============================================================================
-% CHAPITRE 9 : MODULE IA (ACCÈS LECTURE SEULE BASE DE DONNÉES UNIQUEMENT)
-% ==============================================================================
+\input{deploiement}
+
 \chapter{Module IA (Acc\`es lecture seule PostgreSQL uniquement)}
 
 \section{P\'erim\`etre retenu en version actuelle (\texttt{v4.0})}
