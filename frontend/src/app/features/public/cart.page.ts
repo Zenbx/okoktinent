@@ -26,6 +26,11 @@ import { IconComponent } from '../../shared/icon.component';
 
       @if (loading()) {
         <div class="skeleton"></div>
+      } @else if (error()) {
+        <div class="empty">
+          <p>{{ error() }}</p>
+          <button class="btn" type="button" (click)="load()">Réessayer</button>
+        </div>
       } @else if (!panier()?.lignes?.length) {
         <section class="cart-empty">
           <app-icon name="bag" [size]="28" />
@@ -97,6 +102,7 @@ export class CartPage {
   private readonly toast = inject(ToastService);
   readonly loading = signal(true);
   readonly busy = signal(false);
+  readonly error = signal('');
   readonly panier = signal<Panier | null>(null);
   readonly menus = signal<Menu[]>([]);
   readonly fcfa = fcfa;
@@ -125,13 +131,17 @@ export class CartPage {
     return Number(ligne.prix_fcfa) * ligne.quantite + extras;
   }
 
-  private async load(): Promise<void> {
+  async load(): Promise<void> {
+    this.loading.set(true);
+    this.error.set('');
     try {
       const [panier, menus] = await Promise.all([this.api.panier(), this.api.menus()]);
       this.panier.set(panier);
       this.menus.set(menus.data);
     } catch (err) {
-      this.toast.show(detailOf(err));
+      this.panier.set(null);
+      this.menus.set([]);
+      this.error.set(detailOf(err));
     } finally {
       this.loading.set(false);
     }

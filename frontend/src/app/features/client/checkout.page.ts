@@ -18,6 +18,12 @@ import { ToastService } from '../../core/toast.service';
         <h1>Finaliser</h1>
         <p class="muted">Créneau, zone, adresse et coordonnées avant le paiement.</p>
       </div>
+      @if (error()) {
+        <div class="empty">
+          <p>{{ error() }}</p>
+          <button class="btn" type="button" (click)="load()">Réessayer</button>
+        </div>
+      } @else {
       <div class="checkout-layout">
         <form class="stack form-narrow" (ngSubmit)="submit()">
           <div class="field">
@@ -69,6 +75,7 @@ import { ToastService } from '../../core/toast.service';
           <p class="tiny">Le paiement se fait à l’étape suivante. Les frais de zone sont inclus ici.</p>
         </aside>
       </div>
+      }
     </main>
   `,
 })
@@ -82,6 +89,7 @@ export class CheckoutPage {
   readonly panier = signal<Panier | null>(null);
   readonly menus = signal<Menu[]>([]);
   readonly busy = signal(false);
+  readonly error = signal('');
   readonly fcfa = fcfa;
   readonly Number = Number;
   mode: 'LIVRAISON' | 'RETRAIT' = 'LIVRAISON';
@@ -126,7 +134,8 @@ export class CheckoutPage {
     return `${jour} ${c.heure_debut.slice(0, 5)}–${c.heure_fin.slice(0, 5)}`;
   }
 
-  private async load(): Promise<void> {
+  async load(): Promise<void> {
+    this.error.set('');
     try {
       const [zones, creneaux, panier, menus] = await Promise.all([this.api.zones(), this.api.creneaux(), this.api.panier(), this.api.menus()]);
       this.zones.set(zones.data.filter((z) => z.active));
@@ -136,7 +145,11 @@ export class CheckoutPage {
       this.idCreneau = this.creneaux()[0]?.id_creneau || '';
       this.idZone = this.zones()[0]?.id_zone || '';
     } catch (err) {
-      this.toast.show(detailOf(err));
+      this.zones.set([]);
+      this.creneaux.set([]);
+      this.panier.set(null);
+      this.menus.set([]);
+      this.error.set(detailOf(err));
     }
   }
 

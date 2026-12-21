@@ -16,6 +16,11 @@ import { IconComponent } from '../../shared/icon.component';
       <a routerLink="/catalogue" class="row muted product-back"><app-icon name="back" /> Menu</a>
       @if (loading()) {
         <div class="skeleton" style="margin-top:16px"></div>
+      } @else if (error()) {
+        <div class="empty">
+          <p>{{ error() }}</p>
+          <button class="btn" type="button" (click)="load()">Réessayer</button>
+        </div>
       } @else if (!produit()) {
         <div class="empty">Produit introuvable.</div>
       } @else {
@@ -150,6 +155,7 @@ export class ProductPage {
   private readonly router = inject(Router);
   readonly loading = signal(true);
   readonly busy = signal(false);
+  readonly error = signal('');
   readonly produit = signal<Produit | null>(null);
   readonly menu = signal<Menu | null>(null);
   readonly avis = signal<Avis[]>([]);
@@ -203,8 +209,10 @@ export class ProductPage {
     this.suppQty.set({ ...this.suppQty(), [supplement.id_supplement]: next });
   }
 
-  private async load(): Promise<void> {
+  async load(): Promise<void> {
     const id = this.route.snapshot.paramMap.get('id') || '';
+    this.loading.set(true);
+    this.error.set('');
     try {
       const [produit, menus, avis] = await Promise.all([this.api.produit(id), this.api.menus(), this.api.avisProduit(id)]);
       this.produit.set(produit);
@@ -217,7 +225,8 @@ export class ProductPage {
       this.avis.set(avis.data);
       this.summary.set(avis.summary);
     } catch (err) {
-      this.toast.show(detailOf(err));
+      this.produit.set(null);
+      this.error.set(detailOf(err));
     } finally {
       this.loading.set(false);
     }

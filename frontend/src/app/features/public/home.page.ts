@@ -8,6 +8,7 @@ import {
 } from '@scripttype/ng-motion';
 import { ApiFacade } from '../../core/api.facade';
 import { AuthService } from '../../core/auth.service';
+import { detailOf } from '../../core/errors';
 import { fcfa } from '../../core/money';
 import { Produit, Promotion, Zone } from '../../core/models';
 import { DishArtComponent } from '../../shared/dish-art.component';
@@ -291,6 +292,11 @@ import { SectionWaveComponent } from '../../shared/section-wave.component';
           </div>
           @if (loading()) {
             <div class="skeleton"></div>
+          } @else if (error()) {
+            <div class="empty">
+              <p>{{ error() }}</p>
+              <button class="btn" type="button" (click)="load()">Réessayer</button>
+            </div>
           } @else if (!produits().length) {
             <div class="empty">Aucun plat n’est en carte pour le moment.</div>
           } @else {
@@ -619,6 +625,7 @@ export class HomePage implements AfterViewInit {
   private readonly api = inject(ApiFacade);
   @ViewChild('navBar') private navBar?: ElementRef<HTMLElement>;
   readonly loading = signal(true);
+  readonly error = signal('');
   readonly produits = signal<Produit[]>([]);
   readonly promos = signal<Promotion[]>([]);
   readonly zones = signal<Zone[]>([]);
@@ -759,7 +766,9 @@ export class HomePage implements AfterViewInit {
     return { duration: 0.46, delay: index * 0.06, ease: [0.22, 1, 0.36, 1] };
   }
 
-  private async load(): Promise<void> {
+  async load(): Promise<void> {
+    this.loading.set(true);
+    this.error.set('');
     try {
       const [produits, promos, zones] = await Promise.all([
         this.api.produits(),
@@ -769,6 +778,11 @@ export class HomePage implements AfterViewInit {
       this.produits.set(produits.data);
       this.promos.set(promos.data.filter((p) => p.statut === 'ACTIVE'));
       this.zones.set(zones.data.filter((z) => z.active));
+    } catch (err) {
+      this.produits.set([]);
+      this.promos.set([]);
+      this.zones.set([]);
+      this.error.set(detailOf(err));
     } finally {
       this.loading.set(false);
     }

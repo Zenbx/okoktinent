@@ -3,6 +3,7 @@ import { Router, RouterLink } from '@angular/router';
 import { dishPhoto } from '../../core/dish';
 import { ApiFacade } from '../../core/api.facade';
 import { AuthService } from '../../core/auth.service';
+import { detailOf } from '../../core/errors';
 import { I18nService } from '../../core/i18n.service';
 import { fcfa } from '../../core/money';
 import { Commande, Creneau, NotificationItem, Zone } from '../../core/models';
@@ -20,6 +21,13 @@ import { LabelPipe } from '../../shared/label.pipe';
         <p class="muted">Profil, commandes, créneau et notifications du campus.</p>
       </div>
 
+      @if (error()) {
+        <div class="empty">
+          <p>{{ error() }}</p>
+          <button class="btn" type="button" (click)="reload()">Réessayer</button>
+        </div>
+      }
+
       @if (!auth.isLoggedIn()) {
         <section class="card profile-head">
           <div class="avatar">?</div>
@@ -32,17 +40,20 @@ import { LabelPipe } from '../../shared/label.pipe';
             <a routerLink="/inscription" class="btn-ghost">Créer un compte</a>
           </div>
         </section>
+        @if (!error()) {
         <div class="grid-3 account-kpis">
           <article class="card kpi"><span class="tiny">Prochain créneau</span><strong>{{ creneauLabel() }}</strong></article>
           <article class="card kpi"><span class="tiny">Places restantes</span><strong>{{ places() }}</strong></article>
           <article class="card kpi"><span class="tiny">Zones</span><strong>{{ zones().length }}</strong></article>
         </div>
+        }
         <div class="tiles">
           <a class="tile" routerLink="/catalogue"><app-icon name="food" /><strong>Menu du jour</strong><span>5 plats et feuilles</span></a>
           <a class="tile" routerLink="/panier"><app-icon name="bag" /><strong>Panier</strong><span>Finaliser sans compte</span></a>
           <a class="tile" routerLink="/commandes"><app-icon name="list" /><strong>Dernière commande</strong><span>Suivi de session</span></a>
           <a class="tile" routerLink="/"><app-icon name="house" /><strong>Accueil</strong><span>Créneaux mardi et jeudi</span></a>
         </div>
+        @if (!error()) {
         <div class="split-desk">
           <section class="card">
             <h2>Zones de livraison</h2>
@@ -61,6 +72,7 @@ import { LabelPipe } from '../../shared/label.pipe';
             </div>
           </section>
         </div>
+        }
       } @else {
         <section class="card profile-head">
           <div class="avatar">{{ initials() }}</div>
@@ -143,12 +155,22 @@ export class AccountPage {
   readonly commandes = signal<Commande[]>([]);
   readonly zones = signal<Zone[]>([]);
   readonly creneaux = signal<Creneau[]>([]);
+  readonly error = signal('');
   readonly fcfa = fcfa;
   readonly dishPhoto = dishPhoto;
 
   constructor() {
-    void this.loadCampus();
-    if (this.auth.isLoggedIn()) void this.load();
+    void this.reload();
+  }
+
+  async reload(): Promise<void> {
+    this.error.set('');
+    try {
+      await this.loadCampus();
+      if (this.auth.isLoggedIn()) await this.load();
+    } catch (err) {
+      this.error.set(detailOf(err));
+    }
   }
 
   initials(): string {
@@ -166,7 +188,7 @@ export class AccountPage {
 
   creneauLabel(): string {
     const c = this.creneaux()[0];
-    if (!c) return 'Mardi 12h';
+    if (!c) return '—';
     const jour = c.jour_semaine === 3 ? 'Jeu.' : 'Mar.';
     return `${jour} ${c.heure_debut.slice(0, 5)}`;
   }
