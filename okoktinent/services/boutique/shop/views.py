@@ -14,6 +14,7 @@ from okok_common.exceptions import (
     ConflictProblem,
     ForbiddenProblem,
     NotFoundProblem,
+    UnauthorizedProblem,
     UnprocessableProblem,
     parse_bool_strict,
     require_decimal,
@@ -27,6 +28,7 @@ from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from . import ia
 from .models import (
     Accompagnement,
     Avis,
@@ -834,6 +836,7 @@ class ProduitAvisView(APIView):
                     note=note,
                     commentaire=str(request.data.get("commentaire", "")),
                 )
+                ia.queue_review(avis)
         except IntegrityError as exc:
             raise ConflictProblem("Vous avez déjà déposé un avis pour ce produit sur cette commande.") from exc
         return Response(AvisSerializer(avis).data, status=status.HTTP_201_CREATED)
@@ -843,6 +846,7 @@ class ProduitAvisView(APIView):
         deleted, _ = Avis.objects.filter(id_avis=id_avis, produit_id=id_produit).delete()
         if not deleted:
             raise NotFoundProblem("Avis introuvable.")
+        ia.queue_review_removed(id_avis)
         return Response({"ok": True}, status=status.HTTP_200_OK)
 
 
@@ -996,6 +1000,8 @@ class InternalCommandeStatusView(APIView):
         cmd.statut_commande = new_st
         cmd.save(update_fields=["statut_commande"])
         HistoriqueStatutCommande.objects.create(commande=cmd, ancien_statut=ancien, nouveau_statut=new_st)
+        if new_st == "ECHEC_LIVRAISON":
+            ia.queue_incident(cmd)
         return Response({"ok": True, "statut": new_st}, status=status.HTTP_200_OK)
 
 
@@ -1054,6 +1060,86 @@ class InternalFournisseurProvisionView(APIView):
 from .api_docs import apply_api_docs  # noqa: E402
 
 apply_api_docs(globals())
+
+
+from drf_spectacular.types import OpenApiTypes  # noqa: E402
+from drf_spectacular.utils import inline_serializer  # noqa: E402
+from okok_common.openapi import safe_extend_schema  # noqa: E402
+from rest_framework import serializers  # noqa: E402
+
+_T_IA = "Boutique - Intelligence artificielle (recommandations)"
+
+
+class IaRecommandationsInSerializer(serializers.Serializer):
+    contexte = serializers.ChoiceField(choices=ia.CONTEXTES, help_text="Où s'affichent les suggestions : product, cart, home ou chat.")
+    idProduit = serializers.UUIDField(required=False, help_text="Produit affiché ; obligatoire si contexte = product.")
+    panier = serializers.ListField(child=serializers.DictField(), required=False, max_length=50, help_text="Articles du panier : idProduit, idAccompagnement, supplements, quantite.")
+    preferences = serializers.CharField(required=False, max_length=200, help_text="Texte libre du client (ex. « sans sucre »), jamais stocké.")
+    allergenes = serializers.ListField(child=serializers.CharField(max_length=40), required=False, max_length=10)
+    creneau = serializers.CharField(required=False, max_length=50, help_text="Ex. jeudi-12h.")
+    langue = serializers.ChoiceField(choices=["fr", "en"], required=False, default="fr")
+    limite = serializers.IntegerField(required=False, min_value=1, max_value=10, default=3)
+
+    def validate(self, attrs):
+        if attrs["contexte"] == "product" and not attrs.get("idProduit"):
+            raise serializers.ValidationError({"idProduit": "Obligatoire pour le contexte product."})
+        return attrs
+
+
+class IaRecommandationsView(APIView):
+    """Proxy vers le microservice IA : le frontend n'appelle jamais l'IA directement."""
+
+    permission_classes = [AllowAny]
+
+    @safe_extend_schema(
+        tags=[_T_IA],
+        summary="Obtenir des suggestions de produits",
+        description=(
+            "Transmet la demande au microservice IA et renvoie des suggestions triées par score. Délai maximal 1,5 s, "
+            "réponses identiques gardées 2 minutes. Si l'IA est lente ou en panne, la réponse est 200 avec une liste vide : "
+            "masquer alors le bloc de suggestions. Seuls les produits, accompagnements et suppléments existants et publiés "
+            "sont renvoyés. Pour un client connecté, ses habitudes d'achat sont jointes sans aucun identifiant. "
+            "Ouvert aux visiteurs et aux clients."
+        ),
+        request=IaRecommandationsInSerializer,
+        responses={200: inline_serializer("IaRecommandationsOut", {
+            "items": serializers.ListField(child=serializers.DictField(), help_text="idProduit, type (produit, accompagnement, supplement), score (0 à 1), motif."),
+            "strategie": serializers.CharField(help_text="personnalise, panier, mieux_notes ou defaut."),
+        })},
+    )
+    def post(self, request):
+        ser = IaRecommandationsInSerializer(data=request.data)
+        ser.is_valid(raise_exception=True)
+        data = {k: (str(v) if k == "idProduit" else v) for k, v in ser.validated_data.items()}
+        user = request.user
+        id_client = str(user.id) if getattr(user, "is_authenticated", False) and str(getattr(user, "role", "")).upper() == "CLIENT" else None
+        return Response(
+            ia.get_recommendations(data, id_client=id_client, correlation_id=getattr(request, "correlation_id", "")),
+            status=status.HTTP_200_OK,
+        )
+
+
+class IaCatalogueView(APIView):
+    """Lecture du catalogue par le microservice IA (jeton dedie, aucune donnee personnelle)."""
+
+    authentication_classes = []
+    permission_classes = [AllowAny]
+
+    @safe_extend_schema(
+        tags=[_T_IA],
+        summary="Lire le catalogue (réservé au microservice IA)",
+        description=(
+            "Résumé du catalogue en snake_case pour le moteur de recommandation : produits (prix, stock disponible et "
+            "réservé, statut de publication, allergènes, note moyenne), menus avec accompagnements et suppléments "
+            "autorisés, accompagnements, suppléments. Aucune donnée personnelle. Exige l'en-tête "
+            "Authorization: Bearer <IA_CATALOGUE_TOKEN> en plus de X-App-Key. Erreur : 401 jeton absent ou faux."
+        ),
+        responses={200: OpenApiTypes.OBJECT},
+    )
+    def get(self, request):
+        if not ia.catalogue_token_ok(request.headers.get("Authorization", "")):
+            raise UnauthorizedProblem("Jeton du microservice IA absent ou invalide.")
+        return Response(ia.catalogue_snapshot(), status=status.HTTP_200_OK)
 
 
 # ---------------------------------------------------------------------------

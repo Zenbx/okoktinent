@@ -126,6 +126,9 @@ services:
       DB_SCHEMA: schema_boutique
       LIVRAISON_INTERNAL_URL: http://livraison:8000/internal
       PAIEMENT_INTERNAL_URL: http://paiement:8000/internal
+      OKOK_IA_BASE_URL: ${OKOK_IA_BASE_URL:-https://okok-ia-kjab.onrender.com}
+      AI_SERVICE_TOKEN: ${AI_SERVICE_TOKEN:-}
+      IA_CATALOGUE_TOKEN: ${IA_CATALOGUE_TOKEN:-}
     volumes:
       - ./infra/keys:/run/secrets_dev:ro
     depends_on:
@@ -157,6 +160,9 @@ services:
       DB_SCHEMA: schema_boutique
       LIVRAISON_INTERNAL_URL: http://livraison:8000/internal
       PAIEMENT_INTERNAL_URL: http://paiement:8000/internal
+      OKOK_IA_BASE_URL: ${OKOK_IA_BASE_URL:-https://okok-ia-kjab.onrender.com}
+      AI_SERVICE_TOKEN: ${AI_SERVICE_TOKEN:-}
+      IA_CATALOGUE_TOKEN: ${IA_CATALOGUE_TOKEN:-}
     volumes:
       - ./infra/keys:/run/secrets_dev:ro
     depends_on:
