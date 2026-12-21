@@ -1,0 +1,53 @@
+import { Component, inject, signal } from '@angular/core';
+import { FormsModule } from '@angular/forms';
+import { Router } from '@angular/router';
+import { AuthService } from '../../core/auth.service';
+import { detailOf } from '../../core/errors';
+import { ToastService } from '../../core/toast.service';
+
+@Component({
+  selector: 'app-password-page',
+  imports: [FormsModule],
+  template: `
+    <main class="page">
+      <div class="page-head">
+        <p class="kicker">Sécurité</p>
+        <h1>Changer le mot de passe</h1>
+        <p class="muted">Le nouveau mot de passe protège l’historique, les courses et le back-office.</p>
+      </div>
+      <div class="split-desk">
+        <form class="panel stack" (ngSubmit)="submit()">
+          <div class="field"><label>Ancien mot de passe</label><input name="old" type="password" [(ngModel)]="ancien" required /></div>
+          <div class="field"><label>Nouveau mot de passe</label><input name="new" type="password" [(ngModel)]="nouveau" required /></div>
+          <button class="btn" type="submit" [disabled]="busy()">Enregistrer</button>
+        </form>
+        <section class="card">
+          <h2>Conseils</h2>
+          <p class="muted">8 caractères minimum. Ne réutilisez pas le mot de passe démo hors de cette session.</p>
+          <p class="tiny">Après enregistrement, vous revenez à votre espace.</p>
+        </section>
+      </div>
+    </main>
+  `,
+})
+export class PasswordPage {
+  private readonly auth = inject(AuthService);
+  private readonly router = inject(Router);
+  private readonly toast = inject(ToastService);
+  readonly busy = signal(false);
+  ancien = '';
+  nouveau = '';
+
+  async submit(): Promise<void> {
+    this.busy.set(true);
+    try {
+      await this.auth.changePassword(this.ancien, this.nouveau);
+      this.toast.show('Mot de passe mis à jour.');
+      await this.router.navigateByUrl(this.auth.homeForRole(this.auth.role()));
+    } catch (err) {
+      this.toast.show(detailOf(err));
+    } finally {
+      this.busy.set(false);
+    }
+  }
+}

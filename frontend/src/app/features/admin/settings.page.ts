@@ -1,0 +1,112 @@
+import { Component, inject, signal } from '@angular/core';
+import { FormsModule } from '@angular/forms';
+import { ApiFacade } from '../../core/api.facade';
+import { detailOf } from '../../core/errors';
+import { I18nService } from '../../core/i18n.service';
+import { Creneau, Zone } from '../../core/models';
+import { ToastService } from '../../core/toast.service';
+import { LabelPipe } from '../../shared/label.pipe';
+
+@Component({
+  selector: 'app-admin-settings-page',
+  imports: [FormsModule, LabelPipe],
+  template: `
+    <main class="page-desk">
+      <div class="page-head">
+        <p class="kicker">Campus</p>
+        <h1>Paramètres</h1>
+        <p class="muted">Langue, zones de livraison et créneaux mardi / jeudi.</p>
+      </div>
+      <div class="grid-3" style="margin-bottom:16px">
+        <article class="card kpi"><span class="kpi-label">Zones</span><strong>{{ zones().length }}</strong></article>
+        <article class="card kpi"><span class="kpi-label">Créneaux</span><strong>{{ creneaux().length }}</strong></article>
+        <article class="card kpi"><span class="kpi-label">Places restantes</span><strong>{{ places() }}</strong></article>
+      </div>
+      <div class="card between" style="margin-bottom:16px">
+        <div>
+          <strong>Langue de l’interface</strong>
+          <p class="tiny">Français par défaut, anglais disponible.</p>
+        </div>
+        <button class="btn-ghost btn" type="button" (click)="toggle()">{{ i18n.lang() === 'fr' ? 'English' : 'Français' }}</button>
+      </div>
+      <div class="split-desk">
+        <section class="card stack">
+          <h2>Zones</h2>
+          @for (z of zones(); track z.id_zone) {
+            <div class="stack" style="padding:12px 0; border-bottom:1px solid var(--line)">
+              <div class="grid-2">
+                <div class="field"><label>Nom</label><input [(ngModel)]="z.nom_zone" /></div>
+                <div class="field"><label>Tarif FCFA</label><input type="number" [(ngModel)]="z.tarif_fcfa" /></div>
+              </div>
+              <div class="grid-2">
+                <div class="field"><label>Durée max (min)</label><input type="number" [(ngModel)]="z.duree_max_min" /></div>
+                <div class="field"><label>Arrêts max</label><input type="number" [(ngModel)]="z.max_arrets_autorises" /></div>
+              </div>
+              <label class="row"><input type="checkbox" [(ngModel)]="z.active" /> Zone active</label>
+              <button class="btn" type="button" (click)="saveZone(z)">Enregistrer la zone</button>
+            </div>
+          }
+        </section>
+        <section class="card">
+          <h2>Créneaux</h2>
+          @for (c of creneaux(); track c.id_creneau) {
+            <div class="between" style="padding:12px 0; border-bottom:1px solid var(--line)">
+              <div>
+                <strong>{{ jour(c) }} {{ c.heure_debut.slice(0,5) }}–{{ c.heure_fin.slice(0,5) }}</strong>
+                <p class="tiny">{{ c.reservations_actuelles }} / {{ c.capacite_max }} réservées · {{ c.statut_creneau | label }}</p>
+              </div>
+              <span>{{ c.places_restantes }} places</span>
+            </div>
+          }
+        </section>
+      </div>
+    </main>
+  `,
+})
+export class AdminSettingsPage {
+  readonly i18n = inject(I18nService);
+  private readonly api = inject(ApiFacade);
+  private readonly toast = inject(ToastService);
+  readonly zones = signal<Zone[]>([]);
+  readonly creneaux = signal<Creneau[]>([]);
+
+  places(): number {
+    return this.creneaux().reduce((s, c) => s + c.places_restantes, 0);
+  }
+
+  jour(c: Creneau): string {
+    if (c.jour_semaine === 3) return 'Jeudi';
+    if (c.jour_semaine === 1) return 'Mardi';
+    return 'Créneau';
+  }
+
+  constructor() {
+    void this.load();
+  }
+
+  private async load(): Promise<void> {
+    const [z, c] = await Promise.all([this.api.zones(true), this.api.creneaux(true)]);
+    this.zones.set(z.data);
+    this.creneaux.set(c.data);
+  }
+
+  async saveZone(zone: Zone): Promise<void> {
+    try {
+      await this.api.sauverZone(zone.id_zone, {
+        nomZone: zone.nom_zone,
+        tarifFcfa: Number(zone.tarif_fcfa),
+        dureeMaxMin: Number(zone.duree_max_min),
+        maxArrets: Number(zone.max_arrets_autorises),
+        active: zone.active,
+      });
+      this.toast.show('Zone mise à jour.');
+      await this.load();
+    } catch (err) {
+      this.toast.show(detailOf(err));
+    }
+  }
+
+  toggle(): void {
+    this.i18n.setLang(this.i18n.lang() === 'fr' ? 'en' : 'fr');
+  }
+}

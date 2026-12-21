@@ -1,0 +1,61 @@
+import { Component, inject, signal } from '@angular/core';
+import { FormsModule } from '@angular/forms';
+import { ActivatedRoute, Router } from '@angular/router';
+import { ApiFacade } from '../../core/api.facade';
+import { detailOf } from '../../core/errors';
+import { ToastService } from '../../core/toast.service';
+
+@Component({
+  selector: 'app-review-page',
+  imports: [FormsModule],
+  template: `
+    <main class="page">
+      <div class="page-head">
+        <p class="kicker">Après la remise</p>
+        <h1>Votre avis</h1>
+        <p class="muted">Note et commentaire visibles par la cuisine et l’administration.</p>
+      </div>
+      <form class="card stack" (ngSubmit)="submit()">
+        <div class="field">
+          <label>Note</label>
+          <select name="note" [(ngModel)]="note">
+            <option [ngValue]="5">5 · Excellent</option>
+            <option [ngValue]="4">4 · Très bien</option>
+            <option [ngValue]="3">3 · Correct</option>
+            <option [ngValue]="2">2 · Moyen</option>
+            <option [ngValue]="1">1 · Décevant</option>
+          </select>
+        </div>
+        <div class="field"><label>Commentaire</label><textarea name="c" [(ngModel)]="commentaire"></textarea></div>
+        <button class="btn" type="submit" [disabled]="busy()">Publier</button>
+      </form>
+    </main>
+  `,
+})
+export class ReviewPage {
+  private readonly api = inject(ApiFacade);
+  private readonly route = inject(ActivatedRoute);
+  private readonly router = inject(Router);
+  private readonly toast = inject(ToastService);
+  readonly busy = signal(false);
+  note = 5;
+  commentaire = '';
+
+  async submit(): Promise<void> {
+    this.busy.set(true);
+    try {
+      await this.api.deposerAvis(
+        this.route.snapshot.paramMap.get('id') || '',
+        this.route.snapshot.queryParamMap.get('commande') || '',
+        this.note,
+        this.commentaire,
+      );
+      this.toast.show('Merci pour votre avis.');
+      await this.router.navigateByUrl('/commandes');
+    } catch (err) {
+      this.toast.show(detailOf(err));
+    } finally {
+      this.busy.set(false);
+    }
+  }
+}

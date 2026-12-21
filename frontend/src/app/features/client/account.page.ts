@@ -1,0 +1,225 @@
+import { Component, inject, signal } from '@angular/core';
+import { Router, RouterLink } from '@angular/router';
+import { dishPhoto } from '../../core/dish';
+import { ApiFacade } from '../../core/api.facade';
+import { AuthService } from '../../core/auth.service';
+import { detailOf } from '../../core/errors';
+import { I18nService } from '../../core/i18n.service';
+import { fcfa } from '../../core/money';
+import { Commande, Creneau, NotificationItem, Zone } from '../../core/models';
+import { IconComponent } from '../../shared/icon.component';
+import { LabelPipe } from '../../shared/label.pipe';
+
+@Component({
+  selector: 'app-account-page',
+  imports: [RouterLink, IconComponent, LabelPipe],
+  template: `
+    <main class="page account-page">
+      <div class="page-head">
+        <p class="kicker">Espace personnel</p>
+        <h1>Compte</h1>
+        <p class="muted">Profil, commandes, créneau et notifications du campus.</p>
+      </div>
+
+      @if (error()) {
+        <div class="empty">
+          <p>{{ error() }}</p>
+          <button class="btn" type="button" (click)="reload()">Réessayer</button>
+        </div>
+      }
+
+      @if (!auth.isLoggedIn()) {
+        <section class="card profile-head">
+          <div class="avatar">?</div>
+          <div>
+            <strong>Visiteur campus</strong>
+            <p class="muted">Commandez sans compte. Connectez-vous pour retrouver l’historique, les avis et les notifications.</p>
+          </div>
+          <div class="actions">
+            <a routerLink="/connexion" class="btn">Se connecter</a>
+            <a routerLink="/inscription" class="btn-ghost">Créer un compte</a>
+          </div>
+        </section>
+        @if (!error()) {
+        <div class="grid-3 account-kpis">
+          <article class="card kpi"><span class="tiny">Prochain créneau</span><strong>{{ creneauLabel() }}</strong></article>
+          <article class="card kpi"><span class="tiny">Places restantes</span><strong>{{ places() }}</strong></article>
+          <article class="card kpi"><span class="tiny">Zones</span><strong>{{ zones().length }}</strong></article>
+        </div>
+        }
+        <div class="tiles">
+          <a class="tile" routerLink="/catalogue"><app-icon name="food" /><strong>Menu du jour</strong><span>5 plats et feuilles</span></a>
+          <a class="tile" routerLink="/panier"><app-icon name="bag" /><strong>Panier</strong><span>Finaliser sans compte</span></a>
+          <a class="tile" routerLink="/commandes"><app-icon name="list" /><strong>Dernière commande</strong><span>Suivi de session</span></a>
+          <a class="tile" routerLink="/"><app-icon name="house" /><strong>Accueil</strong><span>Créneaux mardi et jeudi</span></a>
+        </div>
+        @if (!error()) {
+        <div class="split-desk">
+          <section class="card">
+            <h2>Zones de livraison</h2>
+            @for (z of zones(); track z.id_zone) {
+              <div class="between" style="padding:10px 0; border-bottom:1px solid var(--line)">
+                <span>{{ z.nom_zone }}</span>
+                <strong>{{ z.tarif_fcfa }} FCFA</strong>
+              </div>
+            }
+          </section>
+          <section class="card">
+            <h2>Pourquoi un compte</h2>
+            <p class="muted">Le compte n’est pas obligatoire. Il sert à retrouver vos commandes, vos adresses Mvan / Melen / Ngoa-Ekelle, et à laisser un avis après la remise.</p>
+            <div class="actions" style="margin-top:12px">
+              <a routerLink="/catalogue" class="btn">Voir le menu</a>
+            </div>
+          </section>
+        </div>
+        }
+      } @else {
+        <section class="card profile-head">
+          <div class="avatar">{{ initials() }}</div>
+          <div>
+            <strong>{{ auth.profile()?.prenom }} {{ auth.profile()?.nom }}</strong>
+            <p class="muted">{{ auth.profile()?.telephone }} · {{ auth.profile()?.email || 'sans e-mail' }}</p>
+            <p class="tiny">{{ auth.profile()?.adresse }} · {{ auth.role() | label }}</p>
+          </div>
+          <button class="btn" type="button" (click)="logout()">Se déconnecter</button>
+        </section>
+
+        <div class="grid-3 account-kpis">
+          <article class="card kpi"><span class="tiny">Commandes</span><strong>{{ commandes().length }}</strong></article>
+          <article class="card kpi"><span class="tiny">En cours</span><strong>{{ enCours() }}</strong></article>
+          <article class="card kpi"><span class="tiny">Notifications</span><strong>{{ nonLues() }}</strong></article>
+        </div>
+
+        <div class="tiles">
+          <a class="tile" routerLink="/commandes"><app-icon name="list" /><strong>Mes commandes</strong><span>{{ commandes().length }} enregistrée(s)</span></a>
+          <a class="tile" routerLink="/catalogue"><app-icon name="food" /><strong>Commander</strong><span>Menu campus</span></a>
+          <a class="tile" routerLink="/panier"><app-icon name="bag" /><strong>Panier</strong><span>Reprendre la commande</span></a>
+          <a class="tile" routerLink="/changer-mot-de-passe"><app-icon name="user" /><strong>Mot de passe</strong><span>Sécurité du compte</span></a>
+        </div>
+
+        <div class="split-desk">
+          <section class="card">
+            <div class="between">
+              <h2>Commandes récentes</h2>
+              <a routerLink="/commandes" class="tiny">Tout voir</a>
+            </div>
+            @if (!commandes().length) {
+              <p class="muted">Aucune commande pour le moment. Le menu du mardi et du jeudi reste ouvert.</p>
+            }
+            @for (c of commandes().slice(0, 5); track c.id_commande) {
+              <a class="order-line" [routerLink]="['/commandes', c.id_commande]">
+                <img [src]="dishPhoto(c.lignes?.[0]?.nom_produit_snapshot || 'okok')" [alt]="c.reference" />
+                <div>
+                  <strong>{{ c.reference }}</strong>
+                  <p class="tiny">{{ c.lignes?.[0]?.nom_produit_snapshot || (c.mode_remise | label) }} · {{ c.statut_commande | label }}</p>
+                  <p class="tiny">{{ c.date_commande.slice(0, 16).replace('T', ' ') }}</p>
+                </div>
+                <span>{{ fcfa(c.montant_total) }}</span>
+              </a>
+            }
+          </section>
+          <div class="stack">
+            <section class="card">
+              <h2>Adresse et créneau</h2>
+              <p>{{ auth.profile()?.adresse }}</p>
+              <p class="tiny">Prochain service {{ creneauLabel() }} · {{ places() }} places</p>
+              <p class="tiny">Membre depuis {{ auth.profile()?.date_inscription?.slice(0, 10) }}</p>
+            </section>
+            <section class="card">
+              <h2>Notifications</h2>
+              @if (!notifs().length) {
+                <p class="muted">Rien de nouveau.</p>
+              }
+              @for (n of notifs(); track n.id_notification) {
+                <button class="tile" type="button" (click)="read(n)" style="width:100%; margin-top:10px; min-height:auto">
+                  <strong>{{ n.contenu_rendu }}</strong>
+                  <span>{{ n.est_lue ? 'Lue' : 'Non lue' }} · {{ n.date_creation.slice(0, 16).replace('T', ' ') }}</span>
+                </button>
+              }
+              <div class="actions" style="margin-top:14px">
+                <button class="btn-ghost" type="button" (click)="toggleLang()">{{ i18n.lang() === 'fr' ? 'English' : 'Français' }}</button>
+              </div>
+            </section>
+          </div>
+        </div>
+      }
+    </main>
+  `,
+})
+export class AccountPage {
+  readonly auth = inject(AuthService);
+  readonly i18n = inject(I18nService);
+  private readonly api = inject(ApiFacade);
+  private readonly router = inject(Router);
+  readonly notifs = signal<NotificationItem[]>([]);
+  readonly commandes = signal<Commande[]>([]);
+  readonly zones = signal<Zone[]>([]);
+  readonly creneaux = signal<Creneau[]>([]);
+  readonly error = signal('');
+  readonly fcfa = fcfa;
+  readonly dishPhoto = dishPhoto;
+
+  constructor() {
+    void this.reload();
+  }
+
+  async reload(): Promise<void> {
+    this.error.set('');
+    try {
+      await this.loadCampus();
+      if (this.auth.isLoggedIn()) await this.load();
+    } catch (err) {
+      this.error.set(detailOf(err));
+    }
+  }
+
+  initials(): string {
+    const p = this.auth.profile();
+    return `${p?.prenom?.[0] || ''}${p?.nom?.[0] || ''}`.toUpperCase() || 'C';
+  }
+
+  enCours(): number {
+    return this.commandes().filter((c) => !['LIVREE', 'ANNULEE'].includes(c.statut_commande)).length;
+  }
+
+  nonLues(): number {
+    return this.notifs().filter((n) => !n.est_lue).length;
+  }
+
+  creneauLabel(): string {
+    const c = this.creneaux()[0];
+    if (!c) return '—';
+    const jour = c.jour_semaine === 3 ? 'Jeu.' : 'Mar.';
+    return `${jour} ${c.heure_debut.slice(0, 5)}`;
+  }
+
+  places(): number {
+    return this.creneaux()[0]?.places_restantes ?? 0;
+  }
+
+  toggleLang(): void {
+    this.i18n.setLang(this.i18n.lang() === 'fr' ? 'en' : 'fr');
+  }
+
+  private async loadCampus(): Promise<void> {
+    const [zones, creneaux] = await Promise.all([this.api.zones(), this.api.creneaux()]);
+    this.zones.set(zones.data);
+    this.creneaux.set(creneaux.data);
+  }
+
+  private async load(): Promise<void> {
+    const [notifs, commandes] = await Promise.all([this.api.notifications(), this.api.commandes()]);
+    this.notifs.set(notifs.data);
+    this.commandes.set(commandes.data);
+  }
+
+  async read(n: NotificationItem): Promise<void> {
+    await this.api.lireNotification(n.id_notification);
+    await this.load();
+  }
+
+  async logout(): Promise<void> {
+    await this.auth.logout();
+    await this.router.navigateByUrl('/');
+  }
+}

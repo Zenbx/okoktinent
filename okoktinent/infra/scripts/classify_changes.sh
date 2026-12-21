@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
 # Usage: classify_changes.sh <base-commit> <head-commit>
-# Affiche UNE ligne : "full", "none", ou la liste des microservices a deployer (ex: "auth boutique").
-#  - full : infra, shared, compose, hooks EB ou fichier inconnu modifies -> deploiement Elastic Beanstalk complet
-#  - none : seulement documentation / Jenkinsfile / Makefile / scripts de test -> rien a deployer
-#  - liste: seuls des dossiers services/<nom>/ ont change -> deploiement cible de ces services
+# Affiche UNE ligne de mots separes par des espaces :
+#  - none     : seulement documentation / Jenkinsfile / Makefile / scripts de test -> rien a deployer
+#  - full     : infra, shared, compose, hooks EB ou fichier inconnu modifies -> deploiement Elastic Beanstalk complet
+#  - <nom>... : microservices dont le dossier services/<nom>/ a change -> deploiement cible
+#  - frontend : le dossier frontend/ a change -> construction et publication de l'application Angular seule
+# "frontend" peut accompagner "full" ou des microservices (ex: "auth frontend", "full frontend").
 set -euo pipefail
 
 BASE="${1:?commit de base requis}"
@@ -11,6 +13,7 @@ HEAD="${2:?commit cible requis}"
 SERVICES="auth boutique paiement livraison notification"
 
 full=0
+frontend=0
 declare -A touched=()
 
 while IFS= read -r f; do
@@ -24,12 +27,17 @@ while IFS= read -r f; do
       esac ;;
     okoktinent/Jenkinsfile|okoktinent/Makefile|okoktinent/README.md|okoktinent/FRONTEND_GUIDE.md|okoktinent/infra/scripts/*) ;;
     okoktinent/*) full=1 ;;
+    frontend/*) frontend=1 ;;
     *) ;;
   esac
 done < <(git diff --name-only "$BASE" "$HEAD")
 
-if [ "$full" = 1 ]; then echo full; exit 0; fi
-if [ "${#touched[@]}" -eq 0 ]; then echo none; exit 0; fi
 out=""
-for s in $SERVICES; do [ -n "${touched[$s]:-}" ] && out="$out $s"; done
-echo "${out# }"
+if [ "$full" = 1 ]; then
+  out="full"
+else
+  for s in $SERVICES; do [ -n "${touched[$s]:-}" ] && out="$out $s"; done
+  out="${out# }"
+fi
+[ "$frontend" = 1 ] && out="${out:+$out }frontend"
+echo "${out:-none}"

@@ -1,0 +1,79 @@
+import { Component, OnDestroy, inject, signal } from '@angular/core';
+import { ActivatedRoute } from '@angular/router';
+import { ApiFacade } from '../../core/api.facade';
+import { detailOf } from '../../core/errors';
+import { SuiviLivraison } from '../../core/models';
+import { ToastService } from '../../core/toast.service';
+import { MapComponent } from '../../shared/map.component';
+import { LabelPipe } from '../../shared/label.pipe';
+
+@Component({
+  selector: 'app-track-page',
+  imports: [MapComponent, LabelPipe],
+  template: `
+    <main class="page">
+      <div class="page-head">
+        <p class="kicker">Course</p>
+        <h1>Suivi</h1>
+        <p class="muted">Position du livreur dès que la tournée démarre.</p>
+      </div>
+      @if (suivi(); as s) {
+        <div class="card stack">
+          <div class="between">
+            <strong>{{ s.reference_commande || s.reference }}</strong>
+            <span class="chip">{{ (s.statut_livraison || s.statut_commande || 'EN_PREPARATION') | label }}</span>
+          </div>
+          @if (!s.id_livraison) {
+            <p class="muted">La course n’est pas encore prête. Le suivi s’ouvre dès que la cuisine marque la commande prête.</p>
+          } @else {
+            <p class="tiny">Prise en charge {{ s.heure_prise_en_charge || '—' }} · Remise {{ s.heure_remise || '—' }}</p>
+            @if (s.carteDisponible) {
+              <app-map [lat]="lat()" [lon]="lon()" />
+            } @else {
+              <p class="muted">La carte s’affiche dès que le livreur est en route.</p>
+            }
+          }
+        </div>
+      } @else {
+        <div class="empty">Suivi indisponible. Ouvrez-le depuis la commande, avec le téléphone utilisé au paiement.</div>
+      }
+    </main>
+  `,
+})
+export class TrackPage implements OnDestroy {
+  private readonly api = inject(ApiFacade);
+  private readonly route = inject(ActivatedRoute);
+  private readonly toast = inject(ToastService);
+  readonly suivi = signal<SuiviLivraison | null>(null);
+  readonly lat = signal(3.8667);
+  readonly lon = signal(11.5167);
+  private timer?: ReturnType<typeof setInterval>;
+
+  constructor() {
+    void this.load();
+    this.timer = setInterval(() => void this.load(), 30000);
+  }
+
+  ngOnDestroy(): void {
+    if (this.timer) clearInterval(this.timer);
+  }
+
+  private async load(): Promise<void> {
+    const id = this.route.snapshot.paramMap.get('id') || '';
+    try {
+      let suivi: SuiviLivraison;
+      try {
+        suivi = await this.api.livraisonCommande(id);
+      } catch {
+        suivi = await this.api.suivi(id);
+      }
+      this.suivi.set(suivi);
+      if (suivi.position) {
+        this.lat.set(Number(suivi.position.lat));
+        this.lon.set(Number(suivi.position.lon));
+      }
+    } catch (err) {
+      this.toast.show(detailOf(err));
+    }
+  }
+}

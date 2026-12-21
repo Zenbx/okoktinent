@@ -2,8 +2,8 @@ pipeline {
   agent any
   options { disableConcurrentBuilds() }
   parameters {
-    choice(name: 'SERVICE', choices: ['auto', 'full', 'auth', 'boutique', 'paiement', 'livraison', 'notification'],
-           description: 'auto = detection des changements depuis le dernier build reussi ; full = deploiement Elastic Beanstalk complet ; un nom = redeployer ce seul microservice')
+    choice(name: 'SERVICE', choices: ['auto', 'full', 'frontend', 'auth', 'boutique', 'paiement', 'livraison', 'notification'],
+           description: 'auto = detection des changements depuis le dernier build reussi ; full = deploiement Elastic Beanstalk complet ; frontend = application Angular seule ; un nom = redeployer ce seul microservice')
   }
   environment {
     AWS_REGION = 'eu-north-1'
@@ -21,18 +21,22 @@ pipeline {
             def base = env.GIT_PREVIOUS_SUCCESSFUL_COMMIT ?: sh(script: 'git rev-parse HEAD~1', returnStdout: true).trim()
             env.PLAN = sh(script: "./okoktinent/infra/scripts/classify_changes.sh ${base} ${env.GIT_COMMIT} || echo full", returnStdout: true).trim().split('\n').last()
           }
-          echo "Plan de deploiement : ${env.PLAN}  (none = rien, full = tout le projet, sinon liste de microservices)"
+          // PLAN = liste de mots : none | full | microservices... | frontend (ex: "auth frontend", "full frontend")
+          env.DO_FULL = (" ${env.PLAN} ".contains(' full ')) ? 'yes' : 'no'
+          env.DO_FRONTEND = (" ${env.PLAN} ".contains(' frontend ')) ? 'yes' : 'no'
+          env.SERVICES = sh(script: "echo '${env.PLAN}' | tr ' ' '\\n' | grep -vxE 'full|none|frontend|' | tr '\\n' ' ' || true", returnStdout: true).trim()
+          echo "Plan : ${env.PLAN} | complet=${env.DO_FULL} | microservices=[${env.SERVICES}] | frontend=${env.DO_FRONTEND}"
         }
       }
     }
     stage('Build bundle') {
-      when { expression { env.PLAN == 'full' } }
+      when { expression { env.DO_FULL == 'yes' } }
       steps {
         sh 'cd okoktinent && ./infra/scripts/package_eb.sh'
       }
     }
     stage('Deploy full (Elastic Beanstalk)') {
-      when { expression { env.PLAN == 'full' } }
+      when { expression { env.DO_FULL == 'yes' } }
       steps {
         sh '''
           VERSION="v-${BUILD_NUMBER}-$(git rev-parse --short HEAD)"
@@ -43,9 +47,36 @@ pipeline {
       }
     }
     stage('Deploy microservices (cible)') {
-      when { expression { env.PLAN != 'none' && env.PLAN != 'full' } }
+      when { expression { env.DO_FULL == 'no' && env.SERVICES } }
       steps {
-        sh 'SHA=$GIT_COMMIT ./okoktinent/infra/scripts/deploy_service.sh $PLAN'
+        sh 'SHA=$GIT_COMMIT ./okoktinent/infra/scripts/deploy_service.sh $SERVICES'
+      }
+    }
+    stage('Build frontend (Angular)') {
+      when { expression { env.DO_FRONTEND == 'yes' } }
+      steps {
+        // Prerequis sur l'EC2 Jenkins : Node 20 ou plus (la version exacte est demandee par Angular, voir frontend/package.json).
+        // La cle d'application n'est PAS dans le build : le marqueur __OKOK_APP_KEY__ est remplace sur le serveur.
+        sh '''
+          node -e 'process.exit(+process.versions.node.split(".")[0] >= 20 ? 0 : 1)' || { echo "Node 20 ou plus requis sur Jenkins (actuel: $(node -v 2>&1))"; exit 1; }
+          cd frontend
+          npx -y npm@11.6.2 ci --no-audit --no-fund
+          APP_KEY=__OKOK_APP_KEY__ API_BASE=/api/v1 npm run build
+          test -f dist/frontend/browser/index.html
+          tar -czf ../frontend-dist.tgz -C dist/frontend/browser .
+        '''
+      }
+    }
+    stage('Deploy frontend') {
+      when { expression { env.DO_FRONTEND == 'yes' } }
+      steps {
+        sh '''
+          if [ "$DO_FULL" = yes ]; then
+            echo "Attente de la fin de la mise a jour Elastic Beanstalk avant de publier le frontend"
+            aws elasticbeanstalk wait environment-updated --environment-names $EB_ENV --region $AWS_REGION
+          fi
+          SHA=$GIT_COMMIT ./okoktinent/infra/scripts/deploy_frontend.sh frontend-dist.tgz
+        '''
       }
     }
   }
