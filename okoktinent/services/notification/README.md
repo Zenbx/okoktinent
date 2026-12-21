@@ -59,8 +59,26 @@
 
 ---
 
+## 2 bis. Canal e-mail (`EMAIL`)
+Tant qu'aucun fournisseur SMS réel n'est branché (`SMS_PROVIDER=CONSOLE`), l'e-mail est le seul canal qui atteint vraiment l'utilisateur. Le service `auth` envoie donc le code OTP et les identifiants provisoires **aussi par e-mail** quand le compte a une adresse.
+
+| Variable | Valeur | Rôle |
+|---|---|---|
+| `EMAIL_PROVIDER` | `CONSOLE` (défaut) ou `SMTP` | `CONSOLE` : rien n'est envoyé, seul le domaine du destinataire est journalisé |
+| `EMAIL_HOST` / `EMAIL_PORT` | `smtp.gmail.com` / `587` (défauts) | Serveur SMTP (STARTTLS) |
+| `EMAIL_HOST_USER` | adresse Gmail d'envoi | Compte expéditeur |
+| `EMAIL_HOST_PASSWORD` | **mot de passe d'application** Gmail, sans espaces | Jamais le mot de passe du compte, jamais dans le dépôt |
+
+Ces variables se règlent dans la console Elastic Beanstalk (Configuration > Updates, monitoring and logging > Environment properties). Elles sont lues par `notif-worker`, le conteneur qui envoie réellement.
+
+* **Échec SMTP :** la notification passe en `ECHEC_REPRISE`. Elle est relancée comme un SMS, 5 essais au plus, avec un délai qui double à chaque essai.
+* **Adresse invalide :** la notification passe directement en `ECHEC_DEFINITIF`.
+* **Sans modèle `EMAIL` propre :** le texte du modèle `SMS` (ou `IN_APP`) du même événement est réutilisé.
+* Les e-mails ne sont jamais renvoyés par `GET /api/v1/notifications`, qui ne liste que les notifications `IN_APP`.
+* Limite Gmail : environ 500 e-mails par jour, ce qui suffit pour la preuve de concept.
+
 ## 3. Catalogue des codes d'événements gérés (FR & EN)
-* **Auth** : `OTP_INSCRIPTION` (`SMS`), `OTP_CHANGEMENT_NUMERO` (`SMS`), `COMPTE_ACTIVE` (`IN_APP`), `IDENTIFIANTS_STAFF` (`SMS`), `STATUT_COMPTE` (`IN_APP`).
+* **Auth** : `OTP_INSCRIPTION` (`SMS` + `EMAIL`), `OTP_CHANGEMENT_NUMERO` (`SMS` + `EMAIL`), `COMPTE_ACTIVE` (`IN_APP`), `IDENTIFIANTS_STAFF` (`SMS` + `EMAIL`), `STATUT_COMPTE` (`IN_APP`). La copie `EMAIL` part seulement si le compte a une adresse e-mail.
 * **Boutique** : `COMMANDE_CREEE` (`SMS`), `COMMANDE_CONFIRMEE` (`SMS` avec `{pin}`), `ALERTE_STOCK_BAS` (`IN_APP`).
 * **Paiement** : `PAIEMENT_RECU` (`IN_APP`), `PAIEMENT_ECHOUE` (`IN_APP`), `REMBOURSEMENT_EFFECTUE` (`IN_APP`), `REMBOURSEMENT_MANUEL` (`IN_APP`).
 * **Livraison** : `COURSE_ASSIGNEE` (`SMS`), `LIVRAISON_TERMINEE` (`SMS`), `INCIDENT_LIVRAISON` (`IN_APP`), `LIVRAISON_ANNULEE` (`SMS`).
