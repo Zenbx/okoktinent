@@ -1,12 +1,15 @@
 """Vues REST du service d'authentification : inscription, connexion, profil, personnel et clés d'application."""
 from __future__ import annotations
 
+from django.conf import settings
 from django.db.models import Q
+from okok_common.media import delete_image, store_image
 from okok_common.exceptions import ForbiddenProblem, NotFoundProblem
 from okok_common.openapi import safe_extend_schema
 from okok_common.pagination import paginate_queryset_response
 from okok_common.permissions import IsInternalService, require_roles
 from rest_framework import status
+from rest_framework.parsers import MultiPartParser
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -276,6 +279,52 @@ class UsersMeView(APIView):
             correlation_id=getattr(request, "correlation_id", ""),
         )
         return Response({"ok": True}, status=status.HTTP_200_OK)
+
+
+class UsersMePhotoView(APIView):
+    """Photo de profil de l'utilisateur connecte (tous roles)."""
+
+    permission_classes = [IsAuthenticated]
+    parser_classes = [MultiPartParser]
+
+    @safe_extend_schema(
+        summary="Changer ma photo de profil",
+        description=(
+            "Enregistre une image (JPEG, PNG ou WebP, 4 Mo au plus ; le type est vérifié sur le contenu du fichier) "
+            "et la définit comme photo de profil. L'ancienne photo est supprimée. La réponse est le profil à jour, "
+            "dont photo_url (ex. /media/profils/<nom>.jpg), servie sans clé d'application. Erreurs : 401, 403, 422 fichier refusé."
+        ),
+        request={
+            "multipart/form-data": {
+                "type": "object",
+                "properties": {"file": {"type": "string", "format": "binary", "description": "Image JPEG, PNG ou WebP."}},
+                "required": ["file"],
+            }
+        },
+        responses={200: ProfileOutSerializer},
+        tags=[T_ME],
+    )
+    def post(self, request):
+        user = UsersMeView()._get_user(request.user.id)
+        url = store_image(request.FILES.get("file") or request.FILES.get("photo"), url_prefix=settings.MEDIA_URL_PREFIX)
+        ancienne = user.photo_url
+        user.photo_url = url
+        user.save(update_fields=["photo_url"])
+        delete_image(ancienne, url_prefix=settings.MEDIA_URL_PREFIX)
+        return Response(ProfileOutSerializer(user).data, status=status.HTTP_200_OK)
+
+    @safe_extend_schema(
+        summary="Supprimer ma photo de profil",
+        description="Retire la photo de profil et supprime le fichier. Erreurs : 401, 403.",
+        responses={200: ProfileOutSerializer},
+        tags=[T_ME],
+    )
+    def delete(self, request):
+        user = UsersMeView()._get_user(request.user.id)
+        delete_image(user.photo_url, url_prefix=settings.MEDIA_URL_PREFIX)
+        user.photo_url = ""
+        user.save(update_fields=["photo_url"])
+        return Response(ProfileOutSerializer(user).data, status=status.HTTP_200_OK)
 
 
 class UsersStaffView(APIView):

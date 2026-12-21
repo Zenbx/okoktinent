@@ -13,7 +13,8 @@ COPY services/boutique/requirements.txt /tmp/requirements.txt
 RUN pip install --no-cache-dir -r /tmp/requirements.txt && rm /tmp/requirements.txt
 
 COPY services/boutique /app/service
-RUN chown -R appuser:appgroup /app
+# /app/media : point de montage du volume d'images, cree ici pour appartenir a appuser.
+RUN mkdir -p /app/media && chown -R appuser:appgroup /app
 USER appuser
 
 EXPOSE 8000

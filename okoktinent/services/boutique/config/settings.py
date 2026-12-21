@@ -48,6 +48,9 @@ OKOK_REDIS_BROKER = build_redis_client("REDIS_BROKER_URL")
 OKOK_REDIS_CACHE = build_redis_client("REDIS_CACHE_URL")
 LOGGING = build_logging_config()
 
+# Images (voir okok_common/media.py) : volume Docker dedie, servi directement par Nginx sous /media/produits.
+MEDIA_ROOT = os.environ.get("MEDIA_ROOT") or str(BASE_DIR / "media")
+MEDIA_URL_PREFIX = "/media/produits"
 # Microservice IA (cellule IA, heberge hors de notre reseau). Voir shop/ia.py.
 OKOK_IA_BASE_URL = os.environ.get("OKOK_IA_BASE_URL", "https://okok-ia-kjab.onrender.com").rstrip("/")
 IA_TIMEOUT_SEC = float(os.environ.get("IA_TIMEOUT_SEC", "1.5"))

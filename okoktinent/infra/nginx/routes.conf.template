@@ -29,6 +29,21 @@ location = /_verify_app_key {
     proxy_set_header X-Correlation-ID $correlation_id;
 }
 
+# EXEMPTÉ X-App-Key : images (photos de produits et de profil) servies directement depuis les volumes.
+# Une balise <img> ne peut pas envoyer d'en-tête : pas de clé d'application ici. Seuls les noms générés
+# par les services (32 caractères hexadécimaux + extension d'image) sont servis ; tout le reste répond 404.
+location ~ "^/media/(produits|profils)/[0-9a-f]{32}\.(jpg|png|webp)$" {
+    root /var/www;
+    include /etc/nginx/snippets/api_headers.conf;
+    add_header Cache-Control "public, max-age=604800, immutable" always;
+    add_header Content-Security-Policy "default-src 'none'" always;
+    access_log off;
+}
+
+location /media/ {
+    return 404;
+}
+
 # C-04 : Blocage strict des routes inter-services depuis l'extérieur
 location ~* ^/internal/ {
     include /etc/nginx/snippets/api_headers.conf;
@@ -100,7 +115,7 @@ location ~ ^/api/v1/users {
 }
 
 # Microservice Boutique (Catalogue + Avis + Promotions + Panier + Commandes + Tableaux de bord)
-location ~ ^/api/v1/(menus|produits|promotions|panier|commandes|avis|admin|fournisseur|ia/) {
+location ~ ^/api/v1/(menus|produits|promotions|panier|commandes|avis|admin|fournisseur|medias|ia/) {
     auth_request /_verify_app_key;
     limit_req zone=api_limit burst=40 nodelay;
     include /etc/nginx/snippets/api_headers.conf;

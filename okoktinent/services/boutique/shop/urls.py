@@ -19,6 +19,7 @@ from .views import (
     InternalVerifyPinView,
     MenuDetailView,
     MenuOptionsView,
+    MediaUploadView,
     IaCatalogueView,
     IaRecommandationsView,
     AccompagnementAdminView,
@@ -37,6 +38,7 @@ from .views import (
 
 urlpatterns = [
     path("menus", MenusView.as_view(), name="menus"),
+    path("medias", MediaUploadView.as_view(), name="medias-upload"),
     path("ia/recommendations", IaRecommandationsView.as_view(), name="ia-recommendations"),
     path("ia/catalogue", IaCatalogueView.as_view(), name="ia-catalogue"),
     path("menus/options", MenuOptionsView.as_view(), name="menus-options"),

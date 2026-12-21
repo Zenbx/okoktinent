@@ -61,5 +61,9 @@ OKOK_REDIS_BROKER = build_redis_client("REDIS_BROKER_URL")
 OKOK_REDIS_CACHE = build_redis_client("REDIS_CACHE_URL")
 
 LOGGING = build_logging_config()
+
+# Images (voir okok_common/media.py) : volume Docker dedie, servi directement par Nginx sous /media/profils.
+MEDIA_ROOT = os.environ.get("MEDIA_ROOT") or str(BASE_DIR / "media")
+MEDIA_URL_PREFIX = "/media/profils"
 globals().update(build_https_security_settings())
 reload_drf_settings(SPECTACULAR_SETTINGS)

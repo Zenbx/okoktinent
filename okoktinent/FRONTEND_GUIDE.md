@@ -129,6 +129,18 @@ export interface ProblemDetails {
 
 ---
 
+## 4 bis. Photos (produits et profils)
+| Action | Route | Qui | Réponse |
+|---|---|---|---|
+| Envoyer une photo de produit ou de menu | `POST /api/v1/medias` (multipart, champ `file`) | `FOURNISSEUR`, `ADMIN` | `201 {"imageUrl": "/media/produits/<nom>.jpg"}` |
+| Changer sa photo de profil | `POST /api/v1/users/me/photo` (multipart, champ `file`) | tout compte connecté | `200` profil à jour, avec `photo_url` |
+| Supprimer sa photo de profil | `DELETE /api/v1/users/me/photo` | tout compte connecté | `200` profil avec `photo_url: ""` |
+
+* **Formats :** JPEG, PNG ou WebP, 4 Mo au plus. Le type est vérifié sur le contenu du fichier : un fichier renommé en `.jpg` est refusé (`422`).
+* **Photo de produit :** après l'envoi, mettre l'URL reçue dans `imageUrl` du produit (`PATCH /api/v1/produits/{id}`) ou du menu.
+* **Affichage :** les images sont servies **sans clé d'application**, directement par Nginx, avec un cache de 7 jours. On affiche `https://<hôte>` + l'URL, par exemple `<img [src]="apiBase + produit.image_url">`.
+* **Envoi depuis Angular :** utiliser `FormData` (`fd.append('file', fichier)`) **sans** fixer `Content-Type`. Le navigateur ajoute lui-même la frontière du multipart.
+
 ## 5. Pagination par curseur opaque
 
 Toutes les listes (`GET /menus`, `/produits`, `/promotions`, `/commandes`, `/creneaux`, `/zones`, `/livraisons/disponibles`, `/notifications`, `/users/staff`) renvoient :
