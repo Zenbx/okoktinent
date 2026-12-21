@@ -262,6 +262,79 @@ class ZoneDetailView(APIView):
         return Response(ZoneSerializer(zone).data, status=status.HTTP_200_OK)
 
 
+class LivreursAdminView(APIView):
+    permission_classes = [require_roles("ADMIN")]
+
+    @safe_extend_schema(
+        tags=["Livraison - Administration"],
+        summary="Lister les livreurs",
+        description="Liste paginée des livreurs avec zone, véhicule, disponibilité et statut. Filtres : idZone, disponible (true/false), statut (ACTIF, INACTIF). Réservé aux administrateurs.",
+        parameters=[
+            OpenApiParameter("idZone", type=str, location=OpenApiParameter.QUERY, required=False, description="Zone principale."),
+            OpenApiParameter("disponible", type=bool, location=OpenApiParameter.QUERY, required=False, description="Disponibilité actuelle."),
+            OpenApiParameter("statut", type=str, location=OpenApiParameter.QUERY, required=False, description="ACTIF ou INACTIF."),
+        ],
+        responses=LivreurMeSerializer(many=True),
+    )
+    def get(self, request):
+        qs = Livreur.objects.select_related("zone_principale").order_by("nom", "prenom")
+        if z := request.query_params.get("idZone"):
+            qs = qs.filter(zone_principale_id=require_uuid(z, "idZone"))
+        if (d := request.query_params.get("disponible")) is not None:
+            qs = qs.filter(disponibilite=parse_bool_strict(d, "disponible"))
+        if st := request.query_params.get("statut"):
+            qs = qs.filter(statut=st.strip().upper())
+        return paginate_queryset_response(qs, request, LivreurMeSerializer)
+
+
+class LivreurAdminDetailView(APIView):
+    permission_classes = [require_roles("ADMIN")]
+
+    @safe_extend_schema(
+        tags=["Livraison - Administration"],
+        summary="Modifier un livreur",
+        description="Change la zone principale, le véhicule, la plaque ou le statut (ACTIF, INACTIF) d'un livreur. Un livreur INACTIF devient indisponible et ne voit plus de courses. Erreurs : 404, 422.",
+        parameters=[OpenApiParameter("id_livreur", type=str, location=OpenApiParameter.PATH, description="Identifiant du livreur.")],
+        request=inline_serializer("LivreurAdminPatchIn", {
+            "idZone": serializers.UUIDField(required=False),
+            "vehicule": serializers.CharField(required=False, max_length=50),
+            "plaque": serializers.CharField(required=False, max_length=30),
+            "statut": serializers.ChoiceField(choices=["ACTIF", "INACTIF"], required=False),
+        }),
+        responses=LivreurMeSerializer,
+    )
+    @transaction.atomic
+    def patch(self, request, id_livreur: str):
+        livreur = Livreur.objects.select_for_update().filter(id_livreur=id_livreur).first()
+        if not livreur:
+            raise NotFoundProblem("Livreur introuvable.")
+        champs = []
+        if "idZone" in request.data:
+            zone = ZoneLivraison.objects.filter(id_zone=require_uuid(request.data.get("idZone"), "idZone"), active=True).first()
+            if not zone:
+                raise UnprocessableProblem("Zone inexistante ou inactive.")
+            livreur.zone_principale = zone
+            champs.append("zone_principale")
+        if "vehicule" in request.data:
+            livreur.vehicule = str(request.data["vehicule"])[:50]
+            champs.append("vehicule")
+        if "plaque" in request.data:
+            livreur.plaque_immatriculation = str(request.data["plaque"])[:30]
+            champs.append("plaque_immatriculation")
+        if "statut" in request.data:
+            st = str(request.data["statut"]).upper()
+            if st not in ("ACTIF", "INACTIF"):
+                raise UnprocessableProblem("statut attendu : ACTIF ou INACTIF.")
+            livreur.statut = st
+            champs.append("statut")
+            if st == "INACTIF":
+                livreur.disponibilite = False
+                champs.append("disponibilite")
+        if champs:
+            livreur.save(update_fields=champs)
+        return Response(LivreurMeSerializer(Livreur.objects.select_related("zone_principale").get(pk=livreur.pk)).data, status=status.HTTP_200_OK)
+
+
 class LivreurMeView(APIView):
     """Lecture et bascule de disponibilité du livreur connecté."""
 

@@ -79,6 +79,27 @@ Lancer ensuite : `ng serve --proxy-config proxy.conf.json`.
 3. Appeler `POST /api/v1/admin/app-keys` avec `{"nom": "front-angular"}` et copier la clé retournée **une seule fois** dans `environment.ts` / `environment.prod.ts`.
 4. Révoquer la clé `bootstrap` via `DELETE /api/v1/admin/app-keys/{id_bootstrap}`.
 
+### Comptes de test et données de démonstration
+Pour tester sans passer par l'inscription et l'OTP, le propriétaire du serveur crée **un compte actif par rôle** et un jeu de données de démonstration. Il lance, sur l'instance :
+```bash
+docker compose exec -T livraison python manage.py seed_demo          # 1. 2 zones de Yaoundé + créneaux mardi et jeudi 12h-14h
+docker compose exec -T auth python manage.py seed_test_accounts      # 2. 4 comptes, mots de passe affichés une seule fois
+docker compose exec -T boutique python manage.py seed_demo           # 3. 5 menus et produits de démonstration (prix fictifs)
+```
+L'ordre compte : sans zone existante, la création du livreur ajoute une « Zone Défaut Yaoundé » ; le catalogue a besoin du compte fournisseur.
+En local, `make seed-demo` lance les trois. Les commandes sont idempotentes : les relancer ne duplique rien.
+
+| Rôle | Téléphone de connexion |
+|---|---|
+| `CLIENT` | `+237699000001` |
+| `FOURNISSEUR` | `+237699000002` (propriétaire du catalogue de démo) |
+| `LIVREUR` | `+237699000003` |
+| `ADMIN` | `+237699000004` |
+
+* Les mots de passe sont transmis **par canal privé**. Ils ne figurent jamais dans le dépôt.
+* `seed_test_accounts --reset-passwords` en génère de nouveaux.
+* `--email CLIENT=adresse@exemple.com` associe une adresse e-mail à un compte. Utile pour recevoir l'OTP par e-mail une fois le canal `EMAIL` activé.
+
 ---
 
 ## 4. Gestion standardisée des erreurs RFC 7807
@@ -238,3 +259,14 @@ export interface SuiviLivraison {
    * Encaissement espèces via `GET /commandes/{id}/paiement` → `POST /paiements/{id}/encaisser-especes`, puis remise (`POST /livraisons/{id}/terminer` avec `codeRemise`, `tempArriveeC >= 60`, `integriteScelle`) ou incident (`POST /incidents`).
 4. **Back-office Admin (`/admin`, `/admin/users`, `/admin/menus`, `/admin/promos`, `/admin/creneaux-zones`, `/admin/livraisons`)** :
    * Tableau de bord (`GET /admin/tableau-de-bord`), gestion clients & staff (`GET /users`, `GET /users/{id}`, `/users/staff`, `/users/{id}/statut`), menus/options (`GET ?inclureInactifs=true`, `PATCH/DELETE /menus/{id}`), promotions, créneaux/zones (`PATCH /zones/{id}`, `?inclureInactifs=true`, `?inclureInactives=true`), suivi livraisons & incidents (`GET /livraisons`, `GET /incidents`, `PATCH /incidents/{id}`), modération avis (`GET /avis`), paiements & remboursements (`GET /paiements`, `POST /paiements/{id}/rembourser`) et templates.
+   * Compléments d'administration (tous réservés au rôle `ADMIN`) :
+
+     | Écran | Routes |
+     |---|---|
+     | Fournisseurs | `GET /fournisseurs?statut=`, `PATCH /fournisseurs/{id}` (`SUSPENDU` dépublie ses produits) |
+     | Livreurs | `GET /livreurs?idZone=&disponible=&statut=`, `PATCH /livreurs/{id}` (zone, véhicule, plaque, `ACTIF`/`INACTIF`) |
+     | Accompagnements et suppléments | `PATCH/DELETE /menus/options/accompagnements/{id}`, `PATCH/DELETE /menus/options/supplements/{id}` (409 si déjà commandé) |
+     | Promotions | `PATCH /promotions/{id}` (nom, valeur, dates) |
+     | Remboursements | `GET /paiements/remboursements?statut=A_TRAITER_MANUELLEMENT`, `POST /paiements/remboursements/{id}/traiter` (`decision` : `EFFECTUE` ou `REFUSE`) |
+     | Notifications | `GET /notifications/templates`, `PUT /notifications/templates/{code}`, `GET /notifications/envois?statut=ECHEC_DEFINITIF` (texte masqué) |
+     | Sécurité | `GET /admin/journal?typeAction=LOGIN_FAILED&depuis=2026-12-01`, `GET/POST/DELETE /admin/app-keys` |
