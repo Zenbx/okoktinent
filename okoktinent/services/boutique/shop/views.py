@@ -416,7 +416,9 @@ class PromotionsView(APIView):
         if type_red == "POURCENTAGE" and valeur > 100:
             raise UnprocessableProblem("Le pourcentage de réduction doit être <= 100.")
 
-        dt_debut = parse_datetime(str(request.data.get("dateDebut", "")))
+        # dateDebut est facultative (Swagger) : sans elle, l'offre commence tout de suite.
+        brut_debut = request.data.get("dateDebut")
+        dt_debut = parse_datetime(str(brut_debut)) if brut_debut not in (None, "") else timezone.now()
         dt_fin = parse_datetime(str(request.data.get("dateFin", "")))
         if not dt_debut or not dt_fin or dt_fin <= dt_debut:
             raise UnprocessableProblem("Plage dateDebut/dateFin invalide (dateFin > dateDebut requis).")
