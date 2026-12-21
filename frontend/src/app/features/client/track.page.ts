@@ -5,10 +5,11 @@ import { detailOf } from '../../core/errors';
 import { SuiviLivraison } from '../../core/models';
 import { ToastService } from '../../core/toast.service';
 import { MapComponent } from '../../shared/map.component';
+import { LabelPipe } from '../../shared/label.pipe';
 
 @Component({
   selector: 'app-track-page',
-  imports: [MapComponent],
+  imports: [MapComponent, LabelPipe],
   template: `
     <main class="page">
       <div class="page-head">
@@ -18,16 +19,23 @@ import { MapComponent } from '../../shared/map.component';
       </div>
       @if (suivi(); as s) {
         <div class="card stack">
-          <div class="between"><strong>{{ s.reference_commande }}</strong><span class="chip">{{ s.statut_livraison }}</span></div>
-          <p class="tiny">Prise en charge {{ s.heure_prise_en_charge || '—' }} · Remise {{ s.heure_remise || '—' }}</p>
-          @if (s.carteDisponible) {
-            <app-map [lat]="lat()" [lon]="lon()" />
+          <div class="between">
+            <strong>{{ s.reference_commande || s.reference }}</strong>
+            <span class="chip">{{ (s.statut_livraison || s.statut_commande || 'EN_PREPARATION') | label }}</span>
+          </div>
+          @if (!s.id_livraison) {
+            <p class="muted">La course n’est pas encore prête. Le suivi s’ouvre dès que la cuisine marque la commande prête.</p>
           } @else {
-            <p class="muted">La carte s’affiche dès que le livreur est en route.</p>
+            <p class="tiny">Prise en charge {{ s.heure_prise_en_charge || '—' }} · Remise {{ s.heure_remise || '—' }}</p>
+            @if (s.carteDisponible) {
+              <app-map [lat]="lat()" [lon]="lon()" />
+            } @else {
+              <p class="muted">La carte s’affiche dès que le livreur est en route.</p>
+            }
           }
         </div>
       } @else {
-        <div class="empty">Suivi indisponible. Il faut l’identifiant de livraison, ou une commande déjà préparée en démo.</div>
+        <div class="empty">Suivi indisponible. Ouvrez-le depuis la commande, avec le téléphone utilisé au paiement.</div>
       }
     </main>
   `,
@@ -53,7 +61,12 @@ export class TrackPage implements OnDestroy {
   private async load(): Promise<void> {
     const id = this.route.snapshot.paramMap.get('id') || '';
     try {
-      const suivi = await this.api.suivi(id);
+      let suivi: SuiviLivraison;
+      try {
+        suivi = await this.api.livraisonCommande(id);
+      } catch {
+        suivi = await this.api.suivi(id);
+      }
       this.suivi.set(suivi);
       if (suivi.position) {
         this.lat.set(Number(suivi.position.lat));

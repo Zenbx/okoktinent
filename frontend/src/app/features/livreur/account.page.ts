@@ -1,16 +1,20 @@
 import { Component, inject, signal } from '@angular/core';
 import { Router, RouterLink } from '@angular/router';
+import { detailOf } from '../../core/errors';
+import { LivreurMe } from '../../core/models';
+import { ToastService } from '../../core/toast.service';
 import { ApiFacade } from '../../core/api.facade';
 import { AuthService } from '../../core/auth.service';
 import { fcfa } from '../../core/money';
 import { Livraison } from '../../core/models';
 import { IconComponent } from '../../shared/icon.component';
+import { LabelPipe } from '../../shared/label.pipe';
 
 @Component({
   selector: 'app-livreur-account-page',
-  imports: [RouterLink, IconComponent],
+  imports: [RouterLink, IconComponent, LabelPipe],
   template: `
-    <main class="page">
+    <main class="page account-page">
       <div class="page-head">
         <p class="kicker">Coursier campus</p>
         <h1>Compte livreur</h1>
@@ -21,11 +25,19 @@ import { IconComponent } from '../../shared/icon.component';
         <div>
           <strong>{{ auth.profile()?.prenom }} {{ auth.profile()?.nom }}</strong>
           <p class="muted">{{ auth.profile()?.telephone }} · {{ auth.profile()?.adresse }}</p>
+          <p class="tiny">{{ me()?.vehicule || 'Moto' }} · {{ me()?.plaque_immatriculation || '—' }} · {{ me()?.nom_zone || 'Campus' }}</p>
           <p class="tiny">Une course active à la fois · PIN de remise à 4 chiffres</p>
         </div>
         <button class="btn" type="button" (click)="logout()">Se déconnecter</button>
       </section>
-      <div class="grid-3" style="margin-top:16px">
+      <div class="card between" style="margin-top:16px">
+        <div>
+          <strong>Disponibilité</strong>
+          <p class="tiny">{{ me()?.disponibilite ? 'Vous recevez les courses ouvertes.' : 'Indisponible : aucune nouvelle course.' }}</p>
+        </div>
+        <button class="btn-ghost btn" type="button" (click)="toggleDispo()">{{ me()?.disponibilite ? 'Passer indisponible' : 'Passer disponible' }}</button>
+      </div>
+      <div class="grid-3 account-kpis">
         <article class="card kpi"><span class="tiny">Courses ouvertes</span><strong>{{ ouvertes().length }}</strong></article>
         <article class="card kpi"><span class="tiny">Livrées</span><strong>{{ hist().length }}</strong></article>
         <article class="card kpi"><span class="tiny">Gains courses</span><strong>{{ fcfa(gains()) }}</strong></article>
@@ -44,7 +56,7 @@ import { IconComponent } from '../../shared/icon.component';
             <div class="between" style="padding:10px 0; border-bottom:1px solid var(--line)">
               <div>
                 <strong>{{ c.reference_commande }}</strong>
-                <p class="tiny">{{ c.nom_destinataire }} · {{ c.quartier }} · {{ c.tel_destinataire }}</p>
+                <p class="tiny">{{ c.nom_zone || c.quartier }} · {{ c.adresse_livraison || c.adresse }}</p>
               </div>
               <span>{{ fcfa(c.frais_livraison) }}</span>
             </div>
@@ -57,7 +69,7 @@ import { IconComponent } from '../../shared/icon.component';
             <div class="between" style="padding:10px 0; border-bottom:1px solid var(--line)">
               <div>
                 <strong>{{ c.reference_commande }}</strong>
-                <p class="tiny">{{ c.nom_destinataire }} · {{ c.statut_livraison }}</p>
+                <p class="tiny">{{ c.nom_destinataire }} · {{ c.statut_livraison | label }}</p>
               </div>
               <span>{{ fcfa(c.frais_livraison) }}</span>
             </div>
@@ -73,6 +85,8 @@ export class LivreurAccountPage {
   private readonly router = inject(Router);
   readonly ouvertes = signal<Livraison[]>([]);
   readonly hist = signal<Livraison[]>([]);
+  readonly me = signal<LivreurMe | null>(null);
+  private readonly toast = inject(ToastService);
   readonly fcfa = fcfa;
 
   constructor() {
@@ -89,9 +103,23 @@ export class LivreurAccountPage {
   }
 
   private async load(): Promise<void> {
-    const [ouvertes, hist] = await Promise.all([this.api.coursesDisponibles(), this.api.historiqueCourses()]);
-    this.ouvertes.set(ouvertes.data);
+    const [hist, me] = await Promise.all([this.api.historiqueCourses(), this.api.livreurMe()]);
     this.hist.set(hist);
+    this.me.set(me);
+    try {
+      this.ouvertes.set((await this.api.coursesDisponibles()).data);
+    } catch {
+      this.ouvertes.set([]);
+    }
+  }
+
+  async toggleDispo(): Promise<void> {
+    const current = this.me()?.disponibilite ?? true;
+    try {
+      this.me.set(await this.api.setDisponibilite(!current));
+    } catch (err) {
+      this.toast.show(detailOf(err));
+    }
   }
 
   async logout(): Promise<void> {

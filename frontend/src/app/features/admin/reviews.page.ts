@@ -1,13 +1,14 @@
 import { Component, inject, signal } from '@angular/core';
-import { environment } from '../../../environments/environment';
 import { dishPhoto } from '../../core/dish';
 import { ApiFacade } from '../../core/api.facade';
 import { detailOf } from '../../core/errors';
 import { Avis, Produit } from '../../core/models';
 import { ToastService } from '../../core/toast.service';
+import { LabelPipe } from '../../shared/label.pipe';
 
 @Component({
   selector: 'app-admin-reviews-page',
+  imports: [LabelPipe],
   template: `
     <main class="page-desk">
       <div class="page-head">
@@ -15,11 +16,10 @@ import { ToastService } from '../../core/toast.service';
         <h1>Avis et litiges</h1>
         <p class="muted">Notes clients, commentaires et retraits.</p>
       </div>
-      @if (!demo) { <p class="muted">La liste des avis n’est pas fournie par l’API actuelle. La suppression reste possible si l’identifiant est connu.</p> }
       <div class="grid-3" style="margin-bottom:16px">
-        <article class="card kpi"><span class="tiny">Avis</span><strong>{{ avis().length }}</strong></article>
-        <article class="card kpi"><span class="tiny">Moyenne</span><strong>{{ moyenne() }}</strong></article>
-        <article class="card kpi"><span class="tiny">En attente</span><strong>{{ attente() }}</strong></article>
+        <article class="card kpi"><span class="kpi-label">Avis</span><strong>{{ avis().length }}</strong></article>
+        <article class="card kpi"><span class="kpi-label">Moyenne</span><strong>{{ moyenne() }}</strong></article>
+        <article class="card kpi"><span class="kpi-label">En attente</span><strong>{{ attente() }}</strong></article>
       </div>
       <div class="stack">
         @for (a of avis(); track a.id_avis) {
@@ -27,8 +27,8 @@ import { ToastService } from '../../core/toast.service';
             <div class="media-row" style="flex:1">
               <img [src]="photoOf(a.produit)" [alt]="nomOf(a.produit)" />
               <div>
-                <strong>{{ a.auteur || 'Client' }} · {{ a.note }}/5</strong>
-                <p class="tiny">{{ nomOf(a.produit) }} · {{ a.statut_moderation }} · {{ a.date_publication.slice(0, 10) }}</p>
+                <strong>{{ a.auteur_nom || a.auteur || 'Client' }} · {{ a.note }}/5</strong>
+                <p class="tiny">{{ a.produit_nom || nomOf(a.produit) }} · {{ a.statut_moderation | label }} · {{ a.date_publication.slice(0, 10) }}</p>
                 <p>{{ a.commentaire }}</p>
               </div>
             </div>
@@ -42,7 +42,6 @@ import { ToastService } from '../../core/toast.service';
 export class AdminReviewsPage {
   private readonly api = inject(ApiFacade);
   private readonly toast = inject(ToastService);
-  readonly demo = environment.demoMode;
   readonly avis = signal<Avis[]>([]);
   readonly produits = signal<Produit[]>([]);
 

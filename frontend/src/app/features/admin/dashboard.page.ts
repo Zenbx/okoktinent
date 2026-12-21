@@ -3,10 +3,11 @@ import { RouterLink } from '@angular/router';
 import { ApiFacade } from '../../core/api.facade';
 import { fcfa } from '../../core/money';
 import { Avis, Commande, Livraison, Produit } from '../../core/models';
+import { LabelPipe } from '../../shared/label.pipe';
 
 @Component({
   selector: 'app-admin-dash-page',
-  imports: [RouterLink],
+  imports: [RouterLink, LabelPipe],
   template: `
     <main class="page-desk">
       <div class="page-head">
@@ -15,22 +16,22 @@ import { Avis, Commande, Livraison, Produit } from '../../core/models';
         <p class="muted">Créneau campus, stocks, courses et ventes du jour.</p>
       </div>
       <div class="grid-4" style="margin:18px 0">
-        <article class="card kpi"><span class="tiny">Commandes</span><strong>{{ commandes().length }}</strong></article>
-        <article class="card kpi"><span class="tiny">CA du jour</span><strong>{{ fcfa(ca()) }}</strong></article>
-        <article class="card kpi"><span class="tiny">Courses ouvertes</span><strong>{{ courses().length }}</strong></article>
-        <article class="card kpi"><span class="tiny">Stock bas</span><strong>{{ bas().length }}</strong></article>
+        <article class="card kpi"><span class="kpi-label">CA du jour</span><strong>{{ fcfa(caJour()) }}</strong><span class="kpi-hint">Aujourd’hui</span></article>
+        <article class="card kpi"><span class="kpi-label">CA période</span><strong>{{ fcfa(caPeriode()) }}</strong><span class="kpi-hint">Créneau en cours</span></article>
+        <article class="card kpi"><span class="kpi-label">Courses en cours</span><strong>{{ courses() }}</strong><span class="kpi-hint">Assignées ou en tournée</span></article>
+        <article class="card kpi"><span class="kpi-label">Incidents ouverts</span><strong>{{ incidents() }}</strong><span class="kpi-hint">À traiter</span></article>
       </div>
       <div class="split-desk">
         <section class="card">
-          <div class="between"><h2>Commandes</h2><a routerLink="/admin/ventes" class="tiny">Vente directe</a></div>
+          <div class="between"><h2>Dernières commandes</h2><a routerLink="/admin/ventes" class="tiny">Vente directe</a></div>
           <table class="table">
             <thead><tr><th>Réf.</th><th>Client</th><th>Statut</th><th>Total</th></tr></thead>
             <tbody>
               @for (c of commandes(); track c.id_commande) {
                 <tr>
                   <td><a [routerLink]="['/admin/commandes', c.id_commande]">{{ c.reference }}</a></td>
-                  <td>{{ c.nom_visiteur || 'Client' }}</td>
-                  <td>{{ c.statut_commande }}</td>
+                  <td>{{ c.nom_destinataire || c.nom_visiteur || 'Client' }}</td>
+                  <td>{{ c.statut_commande | label }}</td>
                   <td>{{ fcfa(c.montant_total) }}</td>
                 </tr>
               }
@@ -44,7 +45,7 @@ import { Avis, Commande, Livraison, Produit } from '../../core/models';
               <div class="between" style="padding:10px 0; border-bottom:1px solid var(--line)">
                 <div>
                   <strong>{{ l.reference_commande }}</strong>
-                  <p class="tiny">{{ l.quartier }} · {{ l.statut_livraison }}</p>
+                  <p class="muted">{{ l.nom_zone || l.quartier }} · {{ l.statut_livraison | label }}</p>
                 </div>
                 <span class="tiny">{{ l.livreur || 'À assigner' }}</span>
               </div>
@@ -61,7 +62,7 @@ import { Avis, Commande, Livraison, Produit } from '../../core/models';
           <section class="card">
             <div class="between"><h2>Avis</h2><a routerLink="/admin/avis" class="tiny">Modérer</a></div>
             @for (a of avis().slice(0, 3); track a.id_avis) {
-              <p style="margin:8px 0"><strong>{{ a.auteur }} · {{ a.note }}/5</strong><br /><span class="tiny">{{ a.commentaire }}</span></p>
+              <p style="margin:8px 0"><strong>{{ a.auteur_nom || a.auteur }} · {{ a.note }}/5</strong><br /><span class="tiny">{{ a.commentaire }}</span></p>
             }
           </section>
         </div>
@@ -72,11 +73,13 @@ import { Avis, Commande, Livraison, Produit } from '../../core/models';
 export class AdminDashboardPage {
   private readonly api = inject(ApiFacade);
   readonly commandes = signal<Commande[]>([]);
-  readonly courses = signal<Livraison[]>([]);
   readonly livraisons = signal<Livraison[]>([]);
   readonly bas = signal<Produit[]>([]);
   readonly avis = signal<Avis[]>([]);
-  readonly ca = signal(0);
+  readonly caJour = signal(0);
+  readonly caPeriode = signal(0);
+  readonly courses = signal(0);
+  readonly incidents = signal(0);
   readonly fcfa = fcfa;
 
   constructor() {
@@ -84,18 +87,18 @@ export class AdminDashboardPage {
   }
 
   private async load(): Promise<void> {
-    const [commandes, courses, livraisons, produits, avis] = await Promise.all([
-      this.api.commandes(),
-      this.api.coursesDisponibles(),
+    const [dash, livraisons, avis] = await Promise.all([
+      this.api.tableauAdmin(),
       this.api.livraisons(),
-      this.api.produits(),
       this.api.avis(),
     ]);
-    this.commandes.set(commandes.data);
-    this.courses.set(courses.data);
+    this.commandes.set(dash.dernieres_commandes);
+    this.bas.set(dash.produits_stock_bas);
+    this.caJour.set(Number(dash.chiffre_affaires_jour_fcfa));
+    this.caPeriode.set(Number(dash.chiffre_affaires_periode_fcfa));
+    this.courses.set(dash.livraisons_en_cours);
+    this.incidents.set(dash.incidents_ouverts);
     this.livraisons.set(livraisons.data);
     this.avis.set(avis);
-    this.bas.set(produits.data.filter((p: Produit) => p.stock_disponible <= p.stock_seuil_critique));
-    this.ca.set(commandes.data.reduce((s, c) => s + Number(c.montant_total), 0));
   }
 }

@@ -3,9 +3,11 @@ import { dishPhoto } from '../../core/dish';
 import { ApiFacade } from '../../core/api.facade';
 import { fcfa } from '../../core/money';
 import { Produit } from '../../core/models';
+import { LabelPipe } from '../../shared/label.pipe';
 
 @Component({
   selector: 'app-admin-catalog-page',
+  imports: [LabelPipe],
   template: `
     <main class="page-desk">
       <div class="page-head">
@@ -14,10 +16,13 @@ import { Produit } from '../../core/models';
         <p class="muted">Plats publiés, stocks et prix de vente.</p>
       </div>
       <div class="grid-3" style="margin-bottom:16px">
-        <article class="card kpi"><span class="tiny">Produits</span><strong>{{ produits().length }}</strong></article>
-        <article class="card kpi"><span class="tiny">Publiés</span><strong>{{ publies() }}</strong></article>
-        <article class="card kpi"><span class="tiny">Stock bas</span><strong>{{ bas() }}</strong></article>
+        <article class="card kpi"><span class="kpi-label">Produits</span><strong>{{ produits().length }}</strong></article>
+        <article class="card kpi"><span class="kpi-label">Publiés</span><strong>{{ publies() }}</strong></article>
+        <article class="card kpi"><span class="kpi-label">Stock bas</span><strong>{{ bas() }}</strong></article>
       </div>
+      @if (!produits().length) {
+        <div class="card empty">Aucun produit en catalogue.</div>
+      } @else {
       <div class="card">
         <table class="table">
           <thead><tr><th>Produit</th><th>Catégorie</th><th>Prix</th><th>Stock</th><th>Statut</th></tr></thead>
@@ -26,19 +31,20 @@ import { Produit } from '../../core/models';
               <tr>
                 <td>
                   <div class="media-row">
-                    <img [src]="dishPhoto(p.nom)" [alt]="p.nom" />
-                    <span>{{ p.nom }}</span>
+                    <img [src]="dishPhoto(p.nom, p.image_url)" [alt]="p.nom" />
+                    <strong>{{ p.nom }}</strong>
                   </div>
                 </td>
-                <td>{{ p.categorie }}</td>
+                <td>{{ p.categorie | label }}</td>
                 <td>{{ fcfa(p.prix_fcfa) }}</td>
                 <td>{{ p.stock_disponible }}</td>
-                <td>{{ p.statut_publication }}</td>
+                <td><span class="chip">{{ p.statut_publication | label }}</span></td>
               </tr>
             }
           </tbody>
         </table>
       </div>
+      }
     </main>
   `,
 })
@@ -57,6 +63,6 @@ export class AdminCatalogPage {
   }
 
   constructor() {
-    void this.api.produits().then((page) => this.produits.set(page.data));
+    void this.api.produits(undefined, true).then((page) => this.produits.set(page.data));
   }
 }

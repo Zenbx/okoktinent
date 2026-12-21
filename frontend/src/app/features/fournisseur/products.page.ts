@@ -7,10 +7,12 @@ import { detailOf } from '../../core/errors';
 import { fcfa } from '../../core/money';
 import { Produit } from '../../core/models';
 import { ToastService } from '../../core/toast.service';
+import { LabelPipe } from '../../shared/label.pipe';
+import { PhotoPickComponent } from '../../shared/photo-pick.component';
 
 @Component({
   selector: 'app-fourn-products-page',
-  imports: [FormsModule, RouterLink],
+  imports: [FormsModule, RouterLink, LabelPipe, PhotoPickComponent],
   template: `
     <main class="page-desk">
       <div class="page-head">
@@ -24,22 +26,26 @@ import { ToastService } from '../../core/toast.service';
         </div>
       </div>
       <div class="grid-3" style="margin-bottom:16px">
-        <article class="card kpi"><span class="tiny">Références</span><strong>{{ produits().length }}</strong></article>
-        <article class="card kpi"><span class="tiny">Publiés</span><strong>{{ count('PUBLIE') }}</strong></article>
-        <article class="card kpi"><span class="tiny">Stock bas</span><strong>{{ bas() }}</strong></article>
+        <article class="card kpi"><span class="kpi-label">Références</span><strong>{{ produits().length }}</strong></article>
+        <article class="card kpi"><span class="kpi-label">Publiés</span><strong>{{ count('PUBLIE') }}</strong></article>
+        <article class="card kpi"><span class="kpi-label">Stock bas</span><strong>{{ bas() }}</strong></article>
       </div>
+      @if (!produits().length) {
+        <div class="card empty">Aucun produit. <a routerLink="/fournisseur/proposer">Proposer un plat</a></div>
+      }
       <div class="prod-grid">
         @for (p of produits(); track p.id_produit) {
           <article class="card">
             <div class="media-row">
-              <img [src]="dishPhoto(p.nom)" [alt]="p.nom" />
+              <img [src]="dishPhoto(p.nom, p.image_url)" [alt]="p.nom" />
               <div class="between" style="width:100%">
                 <strong>{{ p.nom }}</strong>
-                <span class="chip" [class.warn]="p.stock_disponible <= p.stock_seuil_critique">{{ p.statut_publication }}</span>
+                <span class="chip" [class.warn]="p.stock_disponible <= p.stock_seuil_critique">{{ p.statut_publication | label }}</span>
               </div>
             </div>
             <p class="tiny">{{ fcfa(p.prix_fcfa) }} · stock {{ p.stock_disponible }} · {{ p.poids_net_g }} g</p>
             <p class="tiny">{{ p.composition }}</p>
+            <app-photo-pick label="Photo du plat" [value]="p.image_url || ''" [fallback]="p.nom" (valueChange)="p.image_url = $event" />
             <div class="grid-2">
               <div class="field"><label>Prix</label><input type="number" [(ngModel)]="p.prix_fcfa" /></div>
               <div class="field"><label>Stock</label><input type="number" [(ngModel)]="p.stock_disponible" /></div>
@@ -74,7 +80,7 @@ export class FournisseurProductsPage {
   }
 
   private async load(): Promise<void> {
-    this.produits.set((await this.api.produits()).data);
+    this.produits.set((await this.api.produits(undefined, true)).data);
   }
 
   async save(p: Produit): Promise<void> {
@@ -85,6 +91,7 @@ export class FournisseurProductsPage {
         stock_disponible: Number(p.stock_disponible),
         version: p.version,
         nom: p.nom,
+        imageUrl: p.image_url,
       }, p.id_produit);
       this.toast.show('Produit mis à jour.');
       await this.load();

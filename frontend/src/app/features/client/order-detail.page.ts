@@ -7,19 +7,23 @@ import { detailOf } from '../../core/errors';
 import { fcfa } from '../../core/money';
 import { Commande } from '../../core/models';
 import { ToastService } from '../../core/toast.service';
+import { LabelPipe } from '../../shared/label.pipe';
 
 @Component({
   selector: 'app-order-detail-page',
-  imports: [RouterLink, FormsModule],
+  imports: [RouterLink, FormsModule, LabelPipe],
   template: `
     <main class="page">
       @if (commande(); as cmd) {
         <div class="page-head">
           <p class="kicker">Commande</p>
           <h1>{{ cmd.reference }}</h1>
-          <p class="muted">{{ cmd.nom_visiteur }} · {{ cmd.mode_remise }} · {{ cmd.date_commande.slice(0, 16).replace('T', ' ') }}</p>
+          <p class="muted">{{ cmd.nom_destinataire || cmd.nom_visiteur }} · {{ cmd.mode_remise | label }} · {{ cmd.date_commande.slice(0, 16).replace('T', ' ') }}</p>
+          @if (cmd.adresse_livraison) {
+            <p class="tiny">{{ cmd.adresse_livraison }}{{ cmd.repere_livraison ? ' · ' + cmd.repere_livraison : '' }}</p>
+          }
         </div>
-        <p class="chip">{{ cmd.statut_commande }}</p>
+        <p class="chip">{{ cmd.statut_commande | label }}</p>
         <div class="split-desk" style="margin-top:16px">
           <section class="card">
             <h2>Plats</h2>
@@ -44,7 +48,7 @@ import { ToastService } from '../../core/toast.service';
             <section class="card">
               <h2>Suivi</h2>
               @for (h of cmd.historiques || []; track h.horodatage) {
-                <p class="tiny">{{ h.horodatage.slice(0, 16).replace('T', ' ') }} · {{ h.nouveau_statut }}</p>
+                <p class="tiny">{{ h.horodatage.slice(0, 16).replace('T', ' ') }} · {{ h.nouveau_statut | label }}</p>
               }
             </section>
             <div class="row wrap">
@@ -60,7 +64,7 @@ import { ToastService } from '../../core/toast.service';
           </div>
         </div>
       } @else {
-        <div class="empty">Détail indisponible hors session. Reconnectez-vous ou rouvrez le lien reçu juste après le paiement.</div>
+        <div class="empty">Détail indisponible. Retrouvez la commande avec la référence et le téléphone depuis la page Commandes.</div>
       }
     </main>
   `,

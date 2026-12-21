@@ -6,10 +6,11 @@ import { Livraison } from '../../core/models';
 import { ToastService } from '../../core/toast.service';
 import { IconComponent } from '../../shared/icon.component';
 import { MapComponent } from '../../shared/map.component';
+import { LabelPipe } from '../../shared/label.pipe';
 
 @Component({
   selector: 'app-active-page',
-  imports: [RouterLink, IconComponent, MapComponent],
+  imports: [RouterLink, IconComponent, MapComponent, LabelPipe],
   template: `
     <main class="page">
       <div class="page-head">
@@ -32,7 +33,7 @@ import { MapComponent } from '../../shared/map.component';
             <div class="between" style="padding:10px 0; border-bottom:1px solid var(--line)">
               <div>
                 <strong>{{ c.reference_commande }}</strong>
-                <p class="tiny">{{ c.nom_destinataire }} · {{ c.quartier }} · {{ c.adresse }}</p>
+                <p class="tiny">{{ c.nom_zone || c.quartier }} · {{ c.adresse_livraison || c.adresse }}</p>
               </div>
               <a routerLink="/livreur/courses" class="tiny">Accepter</a>
             </div>
@@ -42,9 +43,12 @@ import { MapComponent } from '../../shared/map.component';
         <article class="card stack">
           <div class="between">
             <strong>{{ course()!.reference_commande }}</strong>
-            <span class="chip">{{ course()!.statut_livraison }}</span>
+            <span class="chip">{{ course()!.statut_livraison | label }}</span>
           </div>
-          <p>{{ course()!.nom_destinataire }} · {{ course()!.adresse }}</p>
+          <p>{{ course()!.nom_destinataire }} · {{ course()!.adresse_livraison || course()!.adresse }}</p>
+          @if (course()!.repere_livraison) {
+            <p class="tiny">Repère : {{ course()!.repere_livraison }}</p>
+          }
           <a class="btn-ghost btn" [href]="'tel:' + course()!.tel_destinataire"><app-icon name="phone" /> Appeler</a>
           <app-map />
           @if (course()!.statut_livraison === 'ASSIGNEE') {

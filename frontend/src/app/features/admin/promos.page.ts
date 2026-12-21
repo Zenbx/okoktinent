@@ -4,10 +4,11 @@ import { ApiFacade } from '../../core/api.facade';
 import { detailOf } from '../../core/errors';
 import { Promotion } from '../../core/models';
 import { ToastService } from '../../core/toast.service';
+import { LabelPipe } from '../../shared/label.pipe';
 
 @Component({
   selector: 'app-admin-promos-page',
-  imports: [FormsModule],
+  imports: [FormsModule, LabelPipe],
   template: `
     <main class="page-desk">
       <div class="page-head">
@@ -16,9 +17,9 @@ import { ToastService } from '../../core/toast.service';
         <p class="muted">Réductions campus, actives ou déjà annulées.</p>
       </div>
       <div class="grid-3" style="margin-bottom:16px">
-        <article class="card kpi"><span class="tiny">Offres</span><strong>{{ promos().length }}</strong></article>
-        <article class="card kpi"><span class="tiny">Actives</span><strong>{{ actives() }}</strong></article>
-        <article class="card kpi"><span class="tiny">Annulées</span><strong>{{ promos().length - actives() }}</strong></article>
+        <article class="card kpi"><span class="kpi-label">Offres</span><strong>{{ promos().length }}</strong></article>
+        <article class="card kpi"><span class="kpi-label">Actives</span><strong>{{ actives() }}</strong></article>
+        <article class="card kpi"><span class="kpi-label">Annulées</span><strong>{{ promos().length - actives() }}</strong></article>
       </div>
       <div class="split-desk">
         <form class="card stack" (ngSubmit)="create()">
@@ -32,7 +33,7 @@ import { ToastService } from '../../core/toast.service';
             <article class="card between">
               <div>
                 <strong>{{ p.nom }}</strong>
-                <p class="tiny">{{ p.valeur }} · {{ p.type_reduction }} · {{ p.statut }}</p>
+                <p class="tiny">{{ p.valeur }} · {{ p.type_reduction | label }} · {{ p.statut | label }}</p>
                 <p class="tiny">{{ p.date_debut.slice(0, 10) }} → {{ p.date_fin.slice(0, 10) }}</p>
               </div>
               @if (p.statut === 'ACTIVE') {

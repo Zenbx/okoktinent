@@ -66,6 +66,7 @@ export const routes: Routes = [
       { path: 'livraisons', loadComponent: () => import('./features/admin/deliveries.page').then((m) => m.AdminDeliveriesPage) },
       { path: 'utilisateurs', loadComponent: () => import('./features/admin/users.page').then((m) => m.AdminUsersPage) },
       { path: 'ventes', loadComponent: () => import('./features/admin/sales.page').then((m) => m.AdminSalesPage) },
+      { path: 'paiements', loadComponent: () => import('./features/admin/payments.page').then((m) => m.AdminPaymentsPage) },
       { path: 'avis', loadComponent: () => import('./features/admin/reviews.page').then((m) => m.AdminReviewsPage) },
       { path: 'promos', loadComponent: () => import('./features/admin/promos.page').then((m) => m.AdminPromosPage) },
       { path: 'parametres', loadComponent: () => import('./features/admin/settings.page').then((m) => m.AdminSettingsPage) },

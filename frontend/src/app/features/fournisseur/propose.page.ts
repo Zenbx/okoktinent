@@ -7,10 +7,11 @@ import { detailOf } from '../../core/errors';
 import { fcfa } from '../../core/money';
 import { Menu, Produit } from '../../core/models';
 import { ToastService } from '../../core/toast.service';
+import { PhotoPickComponent } from '../../shared/photo-pick.component';
 
 @Component({
   selector: 'app-propose-page',
-  imports: [FormsModule],
+  imports: [FormsModule, PhotoPickComponent],
   template: `
     <main class="page-desk">
       <div class="page-head">
@@ -34,13 +35,17 @@ import { ToastService } from '../../core/toast.service';
             <div class="field"><label>Stock</label><input name="stock" type="number" [(ngModel)]="stock" /></div>
           </div>
           <div class="field"><label>Composition</label><textarea name="comp" [(ngModel)]="composition"></textarea></div>
+          <app-photo-pick label="Photo du plat" [value]="imageUrl" [fallback]="nom || 'okok'" (valueChange)="imageUrl = $event" />
           <button class="btn" type="submit">Publier</button>
         </form>
         <section class="card">
           <h2>Déjà en carte</h2>
+          @if (!produits().length) {
+            <p class="muted">Aucun plat pour le moment. Publiez le premier depuis ce formulaire.</p>
+          }
           @for (p of produits(); track p.id_produit) {
             <div class="media-row" style="margin-top:10px">
-              <img [src]="dishPhoto(p.nom)" [alt]="p.nom" />
+              <img [src]="dishPhoto(p.nom, p.image_url)" [alt]="p.nom" />
               <div>
                 <strong>{{ p.nom }}</strong>
                 <p class="tiny">{{ fcfa(p.prix_fcfa) }} · stock {{ p.stock_disponible }}</p>
@@ -65,9 +70,10 @@ export class ProposePage {
   prix = 1500;
   stock = 10;
   composition = 'Feuilles de gnetum, noix de palme.';
+  imageUrl = '';
 
   constructor() {
-    void Promise.all([this.api.menus(), this.api.produits()]).then(([menus, produits]) => {
+    void Promise.all([this.api.menus(), this.api.produits(undefined, true)]).then(([menus, produits]) => {
       this.menus.set(menus.data);
       this.produits.set(produits.data);
       this.idMenu = menus.data[0]?.id_menu || '';
@@ -82,6 +88,7 @@ export class ProposePage {
         prix_fcfa: String(this.prix),
         stock_disponible: this.stock,
         composition: this.composition,
+        imageUrl: this.imageUrl || undefined,
       });
       this.toast.show('Produit proposé.');
       await this.router.navigateByUrl('/fournisseur/produits');

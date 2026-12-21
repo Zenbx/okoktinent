@@ -6,10 +6,11 @@ import { detailOf } from '../../core/errors';
 import { fcfa } from '../../core/money';
 import { Commande, Produit } from '../../core/models';
 import { ToastService } from '../../core/toast.service';
+import { LabelPipe } from '../../shared/label.pipe';
 
 @Component({
   selector: 'app-admin-sales-page',
-  imports: [FormsModule],
+  imports: [FormsModule, LabelPipe],
   template: `
     <main class="page-desk">
       <div class="page-head">
@@ -18,9 +19,9 @@ import { ToastService } from '../../core/toast.service';
         <p class="muted">Enregistrer une vente au comptoir ENSPY, sans course.</p>
       </div>
       <div class="grid-3" style="margin-bottom:16px">
-        <article class="card kpi"><span class="tiny">Ventes comptoir</span><strong>{{ ventes().length }}</strong></article>
-        <article class="card kpi"><span class="tiny">CA comptoir</span><strong>{{ fcfa(ca()) }}</strong></article>
-        <article class="card kpi"><span class="tiny">Plats en carte</span><strong>{{ produits().length }}</strong></article>
+        <article class="card kpi"><span class="kpi-label">Ventes comptoir</span><strong>{{ ventes().length }}</strong></article>
+        <article class="card kpi"><span class="kpi-label">CA comptoir</span><strong>{{ fcfa(ca()) }}</strong></article>
+        <article class="card kpi"><span class="kpi-label">Plats en carte</span><strong>{{ produits().length }}</strong></article>
       </div>
       <div class="split-desk">
         <form class="card stack" (ngSubmit)="sell()">
@@ -59,7 +60,7 @@ import { ToastService } from '../../core/toast.service';
               <div class="between" style="padding:10px 0; border-bottom:1px solid var(--line)">
                 <div>
                   <strong>{{ c.reference }}</strong>
-                  <p class="tiny">{{ c.nom_visiteur }} · {{ c.statut_commande }}</p>
+                  <p class="tiny">{{ c.nom_destinataire || c.nom_visiteur }} · {{ c.statut_commande | label }}</p>
                 </div>
                 <span>{{ fcfa(c.montant_total) }}</span>
               </div>

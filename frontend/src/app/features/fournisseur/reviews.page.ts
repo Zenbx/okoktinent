@@ -1,11 +1,12 @@
 import { Component, inject, signal } from '@angular/core';
-import { environment } from '../../../environments/environment';
 import { dishPhoto } from '../../core/dish';
 import { ApiFacade } from '../../core/api.facade';
 import { Avis, Produit } from '../../core/models';
+import { LabelPipe } from '../../shared/label.pipe';
 
 @Component({
   selector: 'app-fourn-reviews-page',
+  imports: [LabelPipe],
   template: `
     <main class="page-desk">
       <div class="page-head">
@@ -13,11 +14,10 @@ import { Avis, Produit } from '../../core/models';
         <h1>Avis clients</h1>
         <p class="muted">Notes publiées après la remise, plat par plat.</p>
       </div>
-      @if (!demo) { <p class="muted">La liste des avis n’est pas encore exposée par l’API. Elle reste visible en mode démo.</p> }
       <div class="grid-3" style="margin-bottom:16px">
-        <article class="card kpi"><span class="tiny">Avis</span><strong>{{ avis().length }}</strong></article>
-        <article class="card kpi"><span class="tiny">Moyenne</span><strong>{{ moyenne() }}</strong></article>
-        <article class="card kpi"><span class="tiny">En attente</span><strong>{{ attente() }}</strong></article>
+        <article class="card kpi"><span class="kpi-label">Avis</span><strong>{{ avis().length }}</strong></article>
+        <article class="card kpi"><span class="kpi-label">Moyenne</span><strong>{{ moyenne() }}</strong></article>
+        <article class="card kpi"><span class="kpi-label">En attente</span><strong>{{ attente() }}</strong></article>
       </div>
       @if (!avis().length) {
         <div class="card empty">Aucun avis.</div>
@@ -28,8 +28,8 @@ import { Avis, Produit } from '../../core/models';
               <div class="media-row">
                 <img [src]="photoOf(a.produit)" [alt]="nomOf(a.produit)" />
                 <div>
-                  <div class="between"><strong>{{ a.auteur || 'Client' }}</strong><span>{{ a.note }}/5</span></div>
-                  <p class="tiny">{{ nomOf(a.produit) }} · {{ a.statut_moderation }} · {{ a.date_publication.slice(0, 10) }}</p>
+                  <div class="between"><strong>{{ a.auteur_nom || a.auteur || 'Client' }}</strong><span>{{ a.note }}/5</span></div>
+                  <p class="tiny">{{ a.produit_nom || nomOf(a.produit) }} · {{ a.statut_moderation | label }} · {{ a.date_publication.slice(0, 10) }}</p>
                   <p>{{ a.commentaire }}</p>
                 </div>
               </div>
@@ -42,7 +42,6 @@ import { Avis, Produit } from '../../core/models';
 })
 export class FournisseurReviewsPage {
   private readonly api = inject(ApiFacade);
-  readonly demo = environment.demoMode;
   readonly avis = signal<Avis[]>([]);
   readonly produits = signal<Produit[]>([]);
 
@@ -65,7 +64,7 @@ export class FournisseurReviewsPage {
   }
 
   constructor() {
-    void Promise.all([this.api.avis(), this.api.produits()]).then(([avis, produits]) => {
+    void Promise.all([this.api.avis(), this.api.produits(undefined, true)]).then(([avis, produits]) => {
       this.avis.set(avis);
       this.produits.set(produits.data);
     });

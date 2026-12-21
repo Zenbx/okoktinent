@@ -6,10 +6,11 @@ import { detailOf } from '../../core/errors';
 import { fcfa } from '../../core/money';
 import { Commande, Paiement } from '../../core/models';
 import { ToastService } from '../../core/toast.service';
+import { LabelPipe } from '../../shared/label.pipe';
 
 @Component({
   selector: 'app-payment-page',
-  imports: [FormsModule],
+  imports: [FormsModule, LabelPipe],
   template: `
     <main class="page">
       <div class="page-head">
@@ -21,7 +22,7 @@ import { ToastService } from '../../core/toast.service';
         <div class="stack form-narrow" style="margin-top:18px">
           <div class="card">
             <div class="between"><span>{{ cmd.reference }}</span><strong>{{ fcfa(cmd.montant_total) }}</strong></div>
-            <p class="tiny">{{ cmd.nom_visiteur }} · {{ cmd.mode_remise }} · {{ cmd.lignes?.[0]?.nom_produit_snapshot }}</p>
+            <p class="tiny">{{ cmd.nom_destinataire || cmd.nom_visiteur }} · {{ cmd.mode_remise | label }} · {{ cmd.lignes?.[0]?.nom_produit_snapshot }}</p>
           </div>
           <p class="tiny">Réservation jusqu’à {{ remain() }}</p>
           @if (!paiement()) {
@@ -37,7 +38,7 @@ import { ToastService } from '../../core/toast.service';
             <div class="field"><label>Téléphone payeur</label><input [(ngModel)]="tel" /></div>
             <button class="btn" type="button" [disabled]="busy()" (click)="pay()">Payer</button>
           } @else {
-            <p>Statut : <strong>{{ paiement()!.statut_paiement }}</strong></p>
+            <p>Statut : <strong>{{ paiement()!.statut_paiement | label }}</strong></p>
             @if (paiement()!.statut_paiement === 'EN_ATTENTE' && operateur !== 'ESPECES') {
               <p class="muted">Validez le débit USSD sur votre téléphone. Vérification toutes les 4 secondes.</p>
             }
@@ -62,7 +63,7 @@ export class PaymentPage implements OnDestroy {
   readonly remain = signal('15:00');
   readonly fcfa = fcfa;
   operateur = 'SANDBOX';
-  tel = '';
+  tel = sessionStorage.getItem('okok_last_tel') || '';
   private poll?: ReturnType<typeof setInterval>;
   private tick?: ReturnType<typeof setInterval>;
 
@@ -78,8 +79,9 @@ export class PaymentPage implements OnDestroy {
   private async load(): Promise<void> {
     const id = this.route.snapshot.paramMap.get('id') || sessionStorage.getItem('okok_last_commande') || '';
     try {
-      const cmd = await this.api.commande(id);
+      const cmd = await this.api.commande(id, this.tel);
       this.commande.set(cmd);
+      if (!this.tel) this.tel = cmd.tel_destinataire || cmd.tel_visiteur || '';
       this.startCountdown(cmd.expire_reservation_a);
       if (cmd.statut_commande !== 'EN_ATTENTE_PAIEMENT') {
         await this.router.navigate(['/confirmation', cmd.id_commande]);
@@ -115,7 +117,7 @@ export class PaymentPage implements OnDestroy {
 
   private async refreshPay(id: string): Promise<void> {
     try {
-      const paiement = await this.api.paiement(id);
+      const paiement = await this.api.paiement(id, this.tel);
       this.paiement.set(paiement);
       if (paiement.statut_paiement === 'PAYE') {
         if (this.poll) clearInterval(this.poll);

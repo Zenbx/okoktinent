@@ -4,10 +4,11 @@ import { dishPhoto } from '../../core/dish';
 import { ApiFacade } from '../../core/api.facade';
 import { fcfa } from '../../core/money';
 import { Commande, NotificationItem, Produit } from '../../core/models';
+import { LabelPipe } from '../../shared/label.pipe';
 
 @Component({
   selector: 'app-fourn-dash-page',
-  imports: [RouterLink],
+  imports: [RouterLink, LabelPipe],
   template: `
     <main class="page-desk">
       <div class="page-head">
@@ -16,9 +17,9 @@ import { Commande, NotificationItem, Produit } from '../../core/models';
         <p class="muted">Stocks, commandes à préparer et alertes du jour.</p>
       </div>
       <div class="grid-3" style="margin:18px 0">
-        <article class="card kpi"><span class="tiny">Produits publiés</span><strong>{{ publies() }}</strong></article>
-        <article class="card kpi"><span class="tiny">Stock bas</span><strong>{{ bas() }}</strong></article>
-        <article class="card kpi"><span class="tiny">Commandes</span><strong>{{ commandes().length }}</strong></article>
+        <article class="card kpi"><span class="kpi-label">Chiffre d’affaires</span><strong>{{ fcfa(ca()) }}</strong><span class="kpi-hint">Cuisine du campus</span></article>
+        <article class="card kpi"><span class="kpi-label">Stock bas</span><strong>{{ bas().length }}</strong><span class="kpi-hint">Seuil critique</span></article>
+        <article class="card kpi"><span class="kpi-label">Commandes</span><strong>{{ commandes().length }}</strong><span class="kpi-hint">Toutes les références</span></article>
       </div>
       <div class="row wrap">
         <a routerLink="/fournisseur/produits" class="btn">Gérer les produits</a>
@@ -31,17 +32,18 @@ import { Commande, NotificationItem, Produit } from '../../core/models';
             <div class="between" style="padding:10px 0; border-bottom:1px solid var(--line)">
               <div>
                 <strong>{{ c.reference }}</strong>
-                <p class="tiny">{{ c.nom_visiteur }} · {{ c.statut_commande }}</p>
+                <p class="muted">{{ c.nom_destinataire || c.nom_visiteur }} · {{ c.statut_commande | label }}</p>
               </div>
               <span>{{ fcfa(c.montant_total) }}</span>
             </div>
           }
         </section>
         <section class="card">
-          <h2>Carte</h2>
-          @for (p of produits(); track p.id_produit) {
+          <h2>Stock bas</h2>
+          @if (!bas().length) { <p class="muted">Aucun seuil critique.</p> }
+          @for (p of bas(); track p.id_produit) {
             <div class="media-row" style="margin-top:10px">
-              <img [src]="dishPhoto(p.nom)" [alt]="p.nom" />
+              <img [src]="dishPhoto(p.nom, p.image_url)" [alt]="p.nom" />
               <div>
                 <strong>{{ p.nom }}</strong>
                 <p class="tiny">{{ fcfa(p.prix_fcfa) }} · stock {{ p.stock_disponible }}</p>
@@ -53,7 +55,7 @@ import { Commande, NotificationItem, Produit } from '../../core/models';
       <section class="stack" style="margin-top:16px">
         <h2>Alertes</h2>
         @for (n of notifs(); track n.id_notification) {
-          <article class="card">{{ n.contenu_rendu }}</article>
+          <article class="card"><strong>Alerte cuisine</strong><p class="muted">{{ n.contenu_rendu }}</p></article>
         }
       </section>
     </main>
@@ -61,11 +63,10 @@ import { Commande, NotificationItem, Produit } from '../../core/models';
 })
 export class FournisseurDashboardPage {
   private readonly api = inject(ApiFacade);
-  readonly produits = signal<Produit[]>([]);
   readonly commandes = signal<Commande[]>([]);
+  readonly bas = signal<Produit[]>([]);
   readonly notifs = signal<NotificationItem[]>([]);
-  readonly publies = signal(0);
-  readonly bas = signal(0);
+  readonly ca = signal(0);
   readonly fcfa = fcfa;
   readonly dishPhoto = dishPhoto;
 
@@ -78,15 +79,10 @@ export class FournisseurDashboardPage {
   }
 
   private async load(): Promise<void> {
-    const [produits, commandes, notifs] = await Promise.all([
-      this.api.produits(),
-      this.api.commandes(),
-      this.api.notifications(),
-    ]);
-    this.produits.set(produits.data);
-    this.commandes.set(commandes.data);
+    const [dash, notifs] = await Promise.all([this.api.tableauFournisseur(), this.api.notifications()]);
+    this.commandes.set(dash.dernieres_commandes);
+    this.bas.set(dash.produits_stock_bas);
+    this.ca.set(Number(dash.chiffre_affaires_fcfa));
     this.notifs.set(notifs.data);
-    this.publies.set(produits.data.filter((p) => p.statut_publication === 'PUBLIE').length);
-    this.bas.set(produits.data.filter((p) => p.stock_disponible <= p.stock_seuil_critique).length);
   }
 }

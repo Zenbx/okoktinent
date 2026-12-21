@@ -4,19 +4,23 @@ import { dishPhoto } from '../../core/dish';
 import { ApiFacade } from '../../core/api.facade';
 import { fcfa } from '../../core/money';
 import { Commande } from '../../core/models';
+import { LabelPipe } from '../../shared/label.pipe';
 
 @Component({
   selector: 'app-admin-order-page',
-  imports: [RouterLink],
+  imports: [RouterLink, LabelPipe],
   template: `
     <main class="page-desk">
       @if (commande(); as cmd) {
         <div class="page-head">
           <p class="kicker">Commande</p>
           <h1>{{ cmd.reference }}</h1>
-          <p class="muted">{{ cmd.nom_visiteur }} · {{ cmd.tel_visiteur }} · {{ cmd.canal_vente }}</p>
+          <p class="muted">{{ cmd.nom_destinataire || cmd.nom_visiteur }} · {{ cmd.tel_destinataire || cmd.tel_visiteur }} · {{ cmd.canal_vente | label }}</p>
+          @if (cmd.adresse_livraison) {
+            <p class="tiny">{{ cmd.adresse_livraison }}{{ cmd.repere_livraison ? ' · ' + cmd.repere_livraison : '' }}</p>
+          }
         </div>
-        <p class="chip">{{ cmd.statut_commande }}</p>
+        <p class="chip">{{ cmd.statut_commande | label }}</p>
         <div class="split-desk" style="margin-top:16px">
           <section class="card">
             <h2>Lignes</h2>
@@ -33,7 +37,7 @@ import { Commande } from '../../core/models';
           </section>
           <div class="stack">
             <section class="card stack">
-              <div class="between"><span>Mode</span><span>{{ cmd.mode_remise }}</span></div>
+              <div class="between"><span>Mode</span><span>{{ cmd.mode_remise | label }}</span></div>
               <div class="between"><span>Produits</span><span>{{ fcfa(cmd.montant_produits) }}</span></div>
               <div class="between"><span>Livraison</span><span>{{ fcfa(cmd.frais_livraison) }}</span></div>
               <div class="between"><strong>Total</strong><strong>{{ fcfa(cmd.montant_total) }}</strong></div>
@@ -41,7 +45,7 @@ import { Commande } from '../../core/models';
             <section class="card">
               <h2>Historique</h2>
               @for (h of cmd.historiques || []; track h.horodatage) {
-                <p class="tiny">{{ h.horodatage.slice(0, 16).replace('T', ' ') }} · {{ h.ancien_statut || '—' }} → {{ h.nouveau_statut }}</p>
+                <p class="tiny">{{ h.horodatage.slice(0, 16).replace('T', ' ') }} · {{ h.ancien_statut ? (h.ancien_statut | label) : '—' }} → {{ h.nouveau_statut | label }}</p>
               }
             </section>
             <a routerLink="/admin" class="btn-ghost">Retour au pilotage</a>

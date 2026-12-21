@@ -33,10 +33,10 @@ import { IconComponent } from '../../shared/icon.component';
             <article class="card">
               <div class="between">
                 <strong>{{ c.reference_commande }}</strong>
-                <span class="chip">{{ c.quartier || 'Campus' }}</span>
+                <span class="chip">{{ c.nom_zone || c.quartier || 'Campus' }}</span>
               </div>
-              <p>{{ c.nom_destinataire }} · {{ c.adresse }}</p>
-              <p class="tiny">{{ c.tel_destinataire }} · {{ c.nb_plats || 1 }} plat(s) · {{ c.distance_km || '—' }} km · {{ fcfa(c.frais_livraison) }}</p>
+              <p>{{ c.adresse_livraison || c.adresse || 'Adresse communiquée après acceptation' }}</p>
+              <p class="tiny">{{ c.nb_articles || c.nb_plats || 1 }} plat(s) · {{ fcfa(c.frais_livraison) }}</p>
               <button class="btn" type="button" (click)="accept(c.id_livraison)"><app-icon name="bike" /> Accepter</button>
             </article>
           }
@@ -54,7 +54,7 @@ export class CoursesPage {
   readonly fcfa = fcfa;
 
   plats(): number {
-    return this.courses().reduce((s, c) => s + (c.nb_plats || 1), 0);
+    return this.courses().reduce((s, c) => s + (c.nb_articles || c.nb_plats || 1), 0);
   }
 
   frais(): number {

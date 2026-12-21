@@ -5,10 +5,11 @@ import { ApiFacade } from '../../core/api.facade';
 import { detailOf } from '../../core/errors';
 import { Livraison } from '../../core/models';
 import { ToastService } from '../../core/toast.service';
+import { LabelPipe } from '../../shared/label.pipe';
 
 @Component({
   selector: 'app-incident-page',
-  imports: [FormsModule, RouterLink],
+  imports: [FormsModule, RouterLink, LabelPipe],
   template: `
     <main class="page">
       <div class="page-head">
@@ -33,7 +34,7 @@ import { ToastService } from '../../core/toast.service';
         <section class="card">
           <h2>Course concernée</h2>
           @if (course(); as c) {
-            <p><strong>{{ c.reference_commande }}</strong> · {{ c.statut_livraison }}</p>
+            <p><strong>{{ c.reference_commande }}</strong> · {{ c.statut_livraison | label }}</p>
             <p>{{ c.nom_destinataire }} · {{ c.tel_destinataire }}</p>
             <p class="tiny">{{ c.adresse }}</p>
           } @else {

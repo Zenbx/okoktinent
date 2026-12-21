@@ -6,12 +6,13 @@ import { AuthService } from '../../core/auth.service';
 import { fcfa } from '../../core/money';
 import { Avis, Commande, Produit } from '../../core/models';
 import { IconComponent } from '../../shared/icon.component';
+import { LabelPipe } from '../../shared/label.pipe';
 
 @Component({
   selector: 'app-fourn-account-page',
-  imports: [RouterLink, IconComponent],
+  imports: [RouterLink, IconComponent, LabelPipe],
   template: `
-    <main class="page-desk">
+    <main class="page-desk account-page">
       <div class="page-head">
         <p class="kicker">Cuisine ENSPY</p>
         <h1>Compte fournisseur</h1>
@@ -26,10 +27,10 @@ import { IconComponent } from '../../shared/icon.component';
         </div>
         <a routerLink="/changer-mot-de-passe" class="btn-ghost">Mot de passe</a>
       </section>
-      <div class="grid-3" style="margin-top:16px">
-        <article class="card kpi"><span class="tiny">Produits suivis</span><strong>{{ produits().length }}</strong></article>
-        <article class="card kpi"><span class="tiny">Publiés</span><strong>{{ publies() }}</strong></article>
-        <article class="card kpi"><span class="tiny">Stock bas</span><strong>{{ bas().length }}</strong></article>
+      <div class="grid-3 account-kpis">
+        <article class="card kpi"><span class="kpi-label">Produits suivis</span><strong>{{ produits().length }}</strong></article>
+        <article class="card kpi"><span class="kpi-label">Publiés</span><strong>{{ publies() }}</strong></article>
+        <article class="card kpi"><span class="kpi-label">Stock bas</span><strong>{{ bas().length }}</strong></article>
       </div>
       <div class="tiles" style="margin-top:16px">
         <a class="tile" routerLink="/fournisseur/produits"><app-icon name="package" /><strong>Mes produits</strong><span>Prix et stocks</span></a>
@@ -65,7 +66,7 @@ import { IconComponent } from '../../shared/icon.component';
               <div class="between" style="padding:10px 0; border-bottom:1px solid var(--line)">
                 <div>
                   <strong>{{ c.reference }}</strong>
-                  <p class="tiny">{{ c.nom_visiteur }} · {{ c.statut_commande }}</p>
+                  <p class="tiny">{{ c.nom_destinataire || c.nom_visiteur }} · {{ c.statut_commande | label }}</p>
                 </div>
                 <span>{{ fcfa(c.montant_total) }}</span>
               </div>
@@ -104,7 +105,7 @@ export class FournisseurAccountPage {
 
   private async load(): Promise<void> {
     const [produits, commandes, avis] = await Promise.all([
-      this.api.produits(),
+      this.api.produits(undefined, true),
       this.api.commandes(),
       this.api.avis(),
     ]);

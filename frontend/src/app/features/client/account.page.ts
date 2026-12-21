@@ -7,12 +7,13 @@ import { I18nService } from '../../core/i18n.service';
 import { fcfa } from '../../core/money';
 import { Commande, Creneau, NotificationItem, Zone } from '../../core/models';
 import { IconComponent } from '../../shared/icon.component';
+import { LabelPipe } from '../../shared/label.pipe';
 
 @Component({
   selector: 'app-account-page',
-  imports: [RouterLink, IconComponent],
+  imports: [RouterLink, IconComponent, LabelPipe],
   template: `
-    <main class="page">
+    <main class="page account-page">
       <div class="page-head">
         <p class="kicker">Espace personnel</p>
         <h1>Compte</h1>
@@ -31,18 +32,18 @@ import { IconComponent } from '../../shared/icon.component';
             <a routerLink="/inscription" class="btn-ghost">Créer un compte</a>
           </div>
         </section>
-        <div class="grid-3" style="margin-top:16px">
+        <div class="grid-3 account-kpis">
           <article class="card kpi"><span class="tiny">Prochain créneau</span><strong>{{ creneauLabel() }}</strong></article>
           <article class="card kpi"><span class="tiny">Places restantes</span><strong>{{ places() }}</strong></article>
           <article class="card kpi"><span class="tiny">Zones</span><strong>{{ zones().length }}</strong></article>
         </div>
-        <div class="tiles" style="margin-top:16px">
+        <div class="tiles">
           <a class="tile" routerLink="/catalogue"><app-icon name="food" /><strong>Menu du jour</strong><span>5 plats et feuilles</span></a>
           <a class="tile" routerLink="/panier"><app-icon name="bag" /><strong>Panier</strong><span>Finaliser sans compte</span></a>
           <a class="tile" routerLink="/commandes"><app-icon name="list" /><strong>Dernière commande</strong><span>Suivi de session</span></a>
           <a class="tile" routerLink="/"><app-icon name="house" /><strong>Accueil</strong><span>Créneaux mardi et jeudi</span></a>
         </div>
-        <div class="split-desk" style="margin-top:16px">
+        <div class="split-desk">
           <section class="card">
             <h2>Zones de livraison</h2>
             @for (z of zones(); track z.id_zone) {
@@ -66,25 +67,25 @@ import { IconComponent } from '../../shared/icon.component';
           <div>
             <strong>{{ auth.profile()?.prenom }} {{ auth.profile()?.nom }}</strong>
             <p class="muted">{{ auth.profile()?.telephone }} · {{ auth.profile()?.email || 'sans e-mail' }}</p>
-            <p class="tiny">{{ auth.profile()?.adresse }} · {{ auth.role() }}</p>
+            <p class="tiny">{{ auth.profile()?.adresse }} · {{ auth.role() | label }}</p>
           </div>
           <button class="btn" type="button" (click)="logout()">Se déconnecter</button>
         </section>
 
-        <div class="grid-3" style="margin-top:16px">
+        <div class="grid-3 account-kpis">
           <article class="card kpi"><span class="tiny">Commandes</span><strong>{{ commandes().length }}</strong></article>
           <article class="card kpi"><span class="tiny">En cours</span><strong>{{ enCours() }}</strong></article>
           <article class="card kpi"><span class="tiny">Notifications</span><strong>{{ nonLues() }}</strong></article>
         </div>
 
-        <div class="tiles" style="margin-top:16px">
+        <div class="tiles">
           <a class="tile" routerLink="/commandes"><app-icon name="list" /><strong>Mes commandes</strong><span>{{ commandes().length }} enregistrée(s)</span></a>
           <a class="tile" routerLink="/catalogue"><app-icon name="food" /><strong>Commander</strong><span>Menu campus</span></a>
           <a class="tile" routerLink="/panier"><app-icon name="bag" /><strong>Panier</strong><span>Reprendre la commande</span></a>
           <a class="tile" routerLink="/changer-mot-de-passe"><app-icon name="user" /><strong>Mot de passe</strong><span>Sécurité du compte</span></a>
         </div>
 
-        <div class="split-desk" style="margin-top:16px">
+        <div class="split-desk">
           <section class="card">
             <div class="between">
               <h2>Commandes récentes</h2>
@@ -98,7 +99,7 @@ import { IconComponent } from '../../shared/icon.component';
                 <img [src]="dishPhoto(c.lignes?.[0]?.nom_produit_snapshot || 'okok')" [alt]="c.reference" />
                 <div>
                   <strong>{{ c.reference }}</strong>
-                  <p class="tiny">{{ c.lignes?.[0]?.nom_produit_snapshot || c.mode_remise }} · {{ c.statut_commande }}</p>
+                  <p class="tiny">{{ c.lignes?.[0]?.nom_produit_snapshot || (c.mode_remise | label) }} · {{ c.statut_commande | label }}</p>
                   <p class="tiny">{{ c.date_commande.slice(0, 16).replace('T', ' ') }}</p>
                 </div>
                 <span>{{ fcfa(c.montant_total) }}</span>

@@ -1,11 +1,12 @@
 import { Component, inject, signal } from '@angular/core';
 import { ApiFacade } from '../../core/api.facade';
-import { environment } from '../../../environments/environment';
 import { fcfa } from '../../core/money';
 import { Livraison } from '../../core/models';
+import { LabelPipe } from '../../shared/label.pipe';
 
 @Component({
   selector: 'app-history-page',
+  imports: [LabelPipe],
   template: `
     <main class="page">
       <div class="page-head">
@@ -13,9 +14,6 @@ import { Livraison } from '../../core/models';
         <h1>Historique</h1>
         <p class="muted">Courses livrées ou annulées sur le campus.</p>
       </div>
-      @if (!demo) {
-        <p class="muted">L’API actuelle n’expose pas encore l’historique livreur. Les courses terminées de cette session restent visibles en démo.</p>
-      }
       <div class="grid-3" style="margin-bottom:16px">
         <article class="card kpi"><span class="tiny">Courses</span><strong>{{ items().length }}</strong></article>
         <article class="card kpi"><span class="tiny">Livrées</span><strong>{{ livrees() }}</strong></article>
@@ -29,7 +27,7 @@ import { Livraison } from '../../core/models';
             <article class="card between">
               <div>
                 <strong>{{ c.reference_commande }}</strong>
-                <p class="tiny">{{ c.statut_livraison }} · {{ c.nom_destinataire }} · {{ c.adresse }}</p>
+                <p class="tiny">{{ c.statut_livraison | label }} · {{ c.nom_destinataire }} · {{ c.adresse_livraison || c.adresse }}</p>
                 <p class="tiny">Remise {{ c.heure_remise || '—' }}</p>
               </div>
               <span>{{ fcfa(c.frais_livraison) }}</span>
@@ -42,7 +40,6 @@ import { Livraison } from '../../core/models';
 })
 export class HistoryPage {
   private readonly api = inject(ApiFacade);
-  readonly demo = environment.demoMode;
   readonly items = signal<Livraison[]>([]);
   readonly fcfa = fcfa;
 

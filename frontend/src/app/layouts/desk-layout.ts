@@ -13,7 +13,7 @@ import { LogoComponent } from '../shared/logo.component';
         <app-logo [subtitle]="auth.role() === 'ADMIN' || auth.role() === 'SUPERVISEUR' ? 'Administration' : 'Fournisseur'" />
         <nav class="side-nav">
           @for (item of links(); track item.to) {
-            <a [routerLink]="item.to" routerLinkActive="active" [routerLinkActiveOptions]="{ exact: item.to === '/admin' || item.to === '/fournisseur' }"><app-icon [name]="item.icon" /> {{ item.label }}</a>
+            <a [routerLink]="item.to" routerLinkActive="active" [routerLinkActiveOptions]="{ exact: item.to === '/admin' || item.to === '/fournisseur' }"><app-icon [name]="item.icon" [size]="16" /> {{ item.label }}</a>
           }
         </nav>
         <div class="side-foot">
@@ -62,6 +62,7 @@ export class DeskLayout {
       { to: '/admin/livraisons', icon: 'bike', label: 'Livraisons' },
       { to: '/admin/utilisateurs', icon: 'users', label: 'Utilisateurs' },
       { to: '/admin/ventes', icon: 'wallet', label: 'Ventes directes' },
+      { to: '/admin/paiements', icon: 'wallet', label: 'Paiements' },
       { to: '/admin/avis', icon: 'star', label: 'Avis & litiges' },
       { to: '/admin/promos', icon: 'package', label: 'Promotions' },
       { to: '/admin/parametres', icon: 'settings', label: 'Paramètres' },
