@@ -414,7 +414,7 @@ class SeedTestAccountsTests(APITestCase):
         out = StringIO()
         call_command("seed_test_accounts", "--email", "CLIENT=client.test@example.com", stdout=out)
         roles = dict(CompteUtilisateur.objects.filter(telephone__startswith="+23769900000").values_list("role__code_role", "statut_compte"))
-        self.assertEqual(roles, {"CLIENT": "ACTIF", "FOURNISSEUR": "ACTIF", "LIVREUR": "ACTIF", "ADMIN": "ACTIF"})
+        self.assertEqual(roles, {"CLIENT": "ACTIF", "FOURNISSEUR": "ACTIF", "LIVREUR": "ACTIF"})
         self.assertEqual(CompteUtilisateur.objects.get(telephone="+237699000001").email, "client.test@example.com")
         urls = [c.args[0] for c in mock_int.call_args_list]
         self.assertTrue(any(u.endswith("/fournisseurs") for u in urls) and any(u.endswith("/livreurs") for u in urls))
@@ -429,7 +429,8 @@ class SeedTestAccountsTests(APITestCase):
         # Second passage : rien de cree, aucun mot de passe reaffiche.
         out2 = StringIO()
         call_command("seed_test_accounts", stdout=out2)
-        self.assertEqual(CompteUtilisateur.objects.filter(telephone__startswith="+23769900000").count(), 4)
+        self.assertEqual(CompteUtilisateur.objects.filter(telephone__startswith="+23769900000").count(), 3)
+        self.assertFalse(CompteUtilisateur.objects.filter(role__code_role="ADMIN", telephone__startswith="+23769900000").exists())
         self.assertNotIn(pwd, out2.getvalue())
         self.assertIn("(inchange)", out2.getvalue())
 
@@ -450,7 +451,7 @@ class SeedSharedPasswordTests(APITestCase):
         with patch.dict(os.environ, {"SEED_TEST_PASSWORD": "Mot2Passe-Commun-Test"}, clear=False):
             call_command("seed_test_accounts", stdout=StringIO())
         comptes = CompteUtilisateur.objects.filter(telephone__startswith="+23769900000")
-        self.assertEqual(comptes.count(), 4)
+        self.assertEqual(comptes.count(), 3)
         self.assertTrue(all(check_password("Mot2Passe-Commun-Test", c.mot_de_passe_hache) for c in comptes))
 
     def test_too_short_shared_password_is_refused(self):

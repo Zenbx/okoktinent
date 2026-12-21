@@ -1,4 +1,4 @@
-"""Cree un compte de test actif par role (CLIENT, FOURNISSEUR, LIVREUR, ADMIN) pour l'equipe frontend.
+"""Cree un compte de test actif par role (CLIENT, FOURNISSEUR, LIVREUR) pour l'equipe frontend.
 
 Idempotent : un compte deja present n'est pas modifie (son mot de passe n'est pas reaffiche).
 Les mots de passe sont generes aleatoirement et affiches UNE SEULE FOIS : a transmettre par canal prive.
@@ -24,12 +24,12 @@ from okok_common.events import call_internal_service
 from accounts.models import CompteUtilisateur, RoleActeur
 from accounts.services import _log_audit, ensure_default_roles
 
+# Pas de compte ADMIN de test : l'administrateur reel est cree au deploiement par seed_admin.
 # Numeros fictifs reserves aux tests (plage +23769900000x), jamais attribues a une vraie personne.
 TEST_ACCOUNTS = (
     {"role": "CLIENT", "telephone": "+237699000001", "nom": "Test", "prenom": "Client"},
     {"role": "FOURNISSEUR", "telephone": "+237699000002", "nom": "Test", "prenom": "Fournisseur"},
     {"role": "LIVREUR", "telephone": "+237699000003", "nom": "Test", "prenom": "Livreur"},
-    {"role": "ADMIN", "telephone": "+237699000004", "nom": "Test", "prenom": "Admin"},
 )
 
 

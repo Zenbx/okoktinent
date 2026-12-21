@@ -83,7 +83,7 @@ Lancer ensuite : `ng serve --proxy-config proxy.conf.json`.
 Pour tester sans passer par l'inscription et l'OTP, le propriétaire du serveur crée **un compte actif par rôle** et un jeu de données de démonstration. Il lance, sur l'instance :
 ```bash
 docker compose exec -T livraison python manage.py seed_demo          # 1. 2 zones de Yaoundé + créneaux mardi et jeudi 12h-14h
-docker compose exec -T auth python manage.py seed_test_accounts      # 2. 4 comptes, mots de passe affichés une seule fois
+docker compose exec -T auth python manage.py seed_test_accounts      # 2. 3 comptes (CLIENT, FOURNISSEUR, LIVREUR), mots de passe affichés une seule fois
 docker compose exec -T boutique python manage.py seed_demo           # 3. 5 menus et produits de démonstration (prix fictifs)
 ```
 L'ordre compte : sans zone existante, la création du livreur ajoute une « Zone Défaut Yaoundé » ; le catalogue a besoin du compte fournisseur.
@@ -94,7 +94,6 @@ En local, `make seed-demo` lance les trois. Les commandes sont idempotentes : le
 | `CLIENT` | `+237699000001` |
 | `FOURNISSEUR` | `+237699000002` (propriétaire du catalogue de démo) |
 | `LIVREUR` | `+237699000003` |
-| `ADMIN` | `+237699000004` |
 
 * Les mots de passe sont transmis **par canal privé**. Ils ne figurent jamais dans le dépôt.
 * `seed_test_accounts --reset-passwords` en génère de nouveaux.
