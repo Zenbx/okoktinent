@@ -1,9 +1,12 @@
-# Copie en lecture seule du depot sur GitLab (https://gitlab.com/peguy.pangui/okoktinent).
-# GitHub reste la seule source : chaque push, tag ou suppression de branche ici est reporte sur GitLab.
-# Ne jamais pousser directement sur GitLab : ce serait ecrase ou bloquerait la synchronisation.
+# Copie en lecture seule du code backend sur GitLab (https://gitlab.com/peguy.pangui/okoktinent).
+# Ce depot GitLab est PARTAGE : la cellule IA y a ses propres branches (feature/moteur-recommandation,
+# feature/ai-rag...). Pour ne jamais les toucher, tout ce qui vient de GitHub est range sous le prefixe
+# github/ : la branche develop devient github/develop, le tag v1-backend devient github/v1-backend.
+# Seules les branches et tags github/* sont crees, mis a jour ou supprimes par ce workflow.
 #
 # Prerequis (une seule fois) :
-#  - GitLab : cle de deploiement avec acces en ecriture (Settings > Repository > Deploy keys).
+#  - GitLab : cle de deploiement avec acces en ecriture (Settings > Repository > Deploy keys),
+#    autorisee a pousser sur les branches protegees github/* .
 #  - GitHub : secret GITLAB_MIRROR_SSH_KEY = cle privee correspondante (Settings > Secrets > Actions).
 name: Miroir GitLab
 
@@ -54,10 +57,11 @@ jobs:
           echo "gitlab.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAfuCHKVTjquxvt6CM6tdG4SLp1Btn/nOeHHE5UOzRdf" > ~/.ssh/known_hosts
           export GIT_SSH_COMMAND="ssh -i ~/.ssh/gitlab_mirror -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes"
           cd repo.git
-          # Branches et tags uniquement (pas les refs internes de GitHub comme refs/pull/*).
-          # --prune supprime sur GitLab les branches supprimees ici. Pas de force : un historique
-          # reecrit sur GitHub fait echouer la synchro au lieu d'ecraser GitLab en silence.
-          git push --prune "$GITLAB_REPO" 'refs/heads/*:refs/heads/*' 'refs/tags/*:refs/tags/*'
+          # Branches et tags uniquement (pas les refs internes de GitHub comme refs/pull/*), tous
+          # ranges sous github/. --prune ne s'applique qu'aux refs de destination (github/*) :
+          # les branches des autres equipes sur GitLab ne sont jamais supprimees. Pas de force :
+          # un historique reecrit sur GitHub fait echouer la synchro au lieu d'ecraser GitLab.
+          git push --prune "$GITLAB_REPO" 'refs/heads/*:refs/heads/github/*' 'refs/tags/*:refs/tags/github/*'
 
       - name: Nettoyer la cle
         if: always()
