@@ -38,7 +38,8 @@ jobs:
 
       - name: Vérifier cohérence plantuml/*.puml vs diagrams/*.png
         run: |
-          puml_count=$(find plantuml -maxdepth 1 -name '*.puml' | wc -l)
+          # Les sources sont rangees par module (plantuml/00_infra, 01_auth, ...) : recherche recursive.
+          puml_count=$(find plantuml -name '*.puml' | wc -l)
           png_count=$(find diagrams -maxdepth 1 -name '*.png' | wc -l)
           echo "PUML=$puml_count PNG=$png_count"
           test "$puml_count" -eq "$png_count"
