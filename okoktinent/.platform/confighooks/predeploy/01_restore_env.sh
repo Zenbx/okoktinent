@@ -68,6 +68,18 @@ for d in dirs:
     os.chmod(d / ".env", 0o600)
 persist.write_text(content, encoding="utf-8")
 os.chmod(persist, 0o600)
+
+# Cles JWT RS256 : montees dans les conteneurs depuis <app>/infra/keys (non versionne). Un changement de
+# configuration recree le dossier vide : sans la cle privee, tout login repond 500.
+for name in ("jwt_private.pem", "jwt_public.pem"):
+    src = persist.parent / name
+    if not src.exists():
+        continue
+    for d in dirs:
+        (d / "infra" / "keys").mkdir(parents=True, exist_ok=True)
+        dst = d / "infra" / "keys" / name
+        dst.write_bytes(src.read_bytes())
+        os.chmod(dst, 0o644)
 print(f"[confighook] .env restaure ({len(merged)} entrees) dans {', '.join(str(d) for d in dirs)}.")
 PY
 exit 0
