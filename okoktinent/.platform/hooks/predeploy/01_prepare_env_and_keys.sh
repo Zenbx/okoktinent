@@ -41,7 +41,10 @@ def parse_env_file(path: Path) -> dict[str, str]:
         if not line or line.startswith("#") or "=" not in line:
             continue
         k, v = line.split("=", 1)
-        data[k.strip()] = v.strip()
+        v = v.strip()
+        if len(v) >= 2 and v[0] == v[-1] == "'":
+            v = v[1:-1]  # valeur protegee par shell_value() lors d'un deploiement precedent
+        data[k.strip()] = v
     return data
 
 # Base depuis .env existant (redéploiement sans casser la BDD déjà initialisée)
@@ -124,7 +127,19 @@ if not env_map.get("SEED_ADMIN_PASSWORD") or env_map["SEED_ADMIN_PASSWORD"].star
 env_map["REDIS_BROKER_URL"] = f"redis://:{env_map['REDIS_BROKER_PASSWORD']}@redis-broker:6379/0"
 env_map["REDIS_CACHE_URL"] = f"redis://:{env_map['REDIS_CACHE_PASSWORD']}@redis-cache:6379/0"
 
-lines = [f"{k}={v}" for k, v in sorted(env_map.items())]
+import re
+
+def shell_value(v: str) -> str:
+    """Protege une valeur pour que .env soit lisible par `source` (postdeploy) ET par docker compose.
+
+    Un espace, une parenthese, un point-virgule... dans une valeur (ex. mot de passe d'application
+    Gmail colle avec ses espaces) casserait `. ./.env` (code 127) et ferait echouer le deploiement.
+    """
+    if re.search(r"[\s();&|<>$`\"\\#]", v) and "'" not in v:
+        return f"'{v}'"
+    return v
+
+lines = [f"{k}={shell_value(v)}" for k, v in sorted(env_map.items())]
 target_env_file.write_text("\n".join(lines) + "\n", encoding="utf-8")
 os.chmod(target_env_file, 0o600)
 print(f"Generated {target_env_file} with {len(lines)} entries.")
