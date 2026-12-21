@@ -23,6 +23,7 @@ from django.conf import settings
 from django.db import transaction
 from django.db.models import Avg, Count
 from django.utils import timezone
+from okok_common.events import call_internal_service
 
 from .models import Accompagnement, Avis, Commande, EvenementOutbox, LigneCommande, Menu, Produit, Supplement
 
@@ -256,8 +257,41 @@ def _lignes(cmd: Commande) -> list[dict[str, Any]]:
     return lignes
 
 
+# Cle interne : identifiant du creneau, remplace par "creneau" (ex. jeudi-12h) au moment de l'envoi, jamais transmise.
+_CLE_CRENEAU = "_idCreneauRef"
+
+
 def queue_sale(cmd: Commande) -> None:
-    _queue(_event("VENTE_PAYEE", str(cmd.id_commande), idCommandeAnonyme=anonymous_order_id(cmd.id_commande), canal=cmd.canal_vente if cmd.canal_vente in ("EN_LIGNE", "VENTE_DIRECTE") else "EN_LIGNE", lignes=_lignes(cmd)))
+    evt = _event("VENTE_PAYEE", str(cmd.id_commande), idCommandeAnonyme=anonymous_order_id(cmd.id_commande), canal=cmd.canal_vente if cmd.canal_vente in ("EN_LIGNE", "VENTE_DIRECTE") else "EN_LIGNE", lignes=_lignes(cmd))
+    if cmd.id_creneau_ref:
+        evt[_CLE_CRENEAU] = str(cmd.id_creneau_ref)
+    _queue(evt)
+
+
+def _creneau_label(id_creneau: str, cache: dict[str, str | None]) -> str | None:
+    """Libelle du creneau fourni par Livraison ; None si inconnu ou injoignable (le champ est alors omis)."""
+    if id_creneau not in cache:
+        code, body = call_internal_service(f"{settings.LIVRAISON_INTERNAL_URL}/creneaux/{id_creneau}", method="GET", timeout_sec=2.0)
+        label = body.get("libelleIa") if code == 200 and isinstance(body, dict) else None
+        cache[id_creneau] = label if isinstance(label, str) and label else None
+        if cache[id_creneau] is None:
+            logger.info("IA evenements : creneau %s sans libelle (HTTP %s), champ omis.", id_creneau, code)
+    return cache[id_creneau]
+
+
+def _payload(rows: list[EvenementOutbox]) -> list[dict[str, Any]]:
+    """Evenements prets a envoyer : creneau resolu, cles internes retirees."""
+    cache: dict[str, str | None] = {}
+    out = []
+    for r in rows:
+        evt = dict(r.charge_json)
+        id_creneau = evt.pop(_CLE_CRENEAU, None)
+        if id_creneau and "creneau" not in evt:
+            label = _creneau_label(str(id_creneau), cache)
+            if label:
+                evt["creneau"] = label
+        out.append(evt)
+    return out
 
 
 def queue_cancellation(cmd: Commande) -> None:
@@ -301,7 +335,7 @@ def push_ia_events(limit: int = 500) -> int:
             return 0
         code, body = _post_json(
             f"{settings.OKOK_IA_BASE_URL}/api/v1/ia/evenements",
-            [r.charge_json for r in rows],
+            _payload(rows),
             token=settings.AI_SERVICE_TOKEN,
             timeout=10,
         )

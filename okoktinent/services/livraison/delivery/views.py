@@ -828,6 +828,45 @@ class InternalCreneauDispoView(APIView):
         return Response({"disponible": restant > 0, "placesRestantes": restant}, status=status.HTTP_200_OK)
 
 
+_JOURS_IA = ("lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche")
+
+
+def creneau_libelle_ia(cr: CreneauHoraire) -> str | None:
+    """Libelle convenu avec la cellule IA : jour en minuscules, tiret, heure de debut sur 2 chiffres, 'h' (ex. jeudi-12h)."""
+    jour = cr.date_specifique.weekday() if cr.date_specifique else cr.jour_semaine
+    if jour is None or not (0 <= int(jour) <= 6):
+        return None
+    return f"{_JOURS_IA[int(jour)]}-{cr.heure_debut.hour:02d}h"
+
+
+class InternalCreneauDetailView(APIView):
+    authentication_classes = []
+    permission_classes = [IsInternalService]
+
+    @safe_extend_schema(
+        tags=["Livraison - Services internes"],
+        summary="Décrire un créneau (interne)",
+        description="Appelé par le service Boutique : jour, heures et libellé court du créneau (ex. jeudi-12h) pour les événements envoyés à l'IA. Répond quel que soit le statut du créneau.",
+        responses=OpenApiTypes.OBJECT,
+        parameters=[OpenApiParameter("id_creneau", type=str, location=OpenApiParameter.PATH, description="Identifiant du créneau.")],
+    )
+    def get(self, _request, id_creneau: str):
+        cr = CreneauHoraire.objects.filter(id_creneau=id_creneau).first()
+        if not cr:
+            raise NotFoundProblem("Créneau introuvable.")
+        return Response(
+            {
+                "idCreneau": str(cr.id_creneau),
+                "jourSemaine": cr.jour_semaine,
+                "dateSpecifique": cr.date_specifique.isoformat() if cr.date_specifique else None,
+                "heureDebut": cr.heure_debut.strftime("%H:%M"),
+                "heureFin": cr.heure_fin.strftime("%H:%M"),
+                "libelleIa": creneau_libelle_ia(cr),
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
 class InternalCreneauReserveView(APIView):
     authentication_classes = []
     permission_classes = [IsInternalService]

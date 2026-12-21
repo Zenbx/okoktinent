@@ -95,8 +95,9 @@ class IaIntegrationTests(APITestCase):
         LigneCommande.objects.create(commande=cmd, produit=self.p1, accompagnement=self.acc, nom_produit_snapshot="x", prix_unitaire_snapshot=1500, quantite=2, sous_total=3000)
         return cmd
 
+    @patch("shop.ia.call_internal_service", return_value=(503, {}))
     @patch("shop.ia._post_json")
-    def test_sale_event_is_anonymous_and_pushed_in_batch(self, mock_post):
+    def test_sale_event_is_anonymous_and_pushed_in_batch(self, mock_post, _mock_livraison):
         cmd = self._paid_order()
         ia.queue_sale(cmd)
         ia.queue_sale(cmd)  # meme idEvenement : l'IA ignore le doublon
@@ -115,6 +116,35 @@ class IaIntegrationTests(APITestCase):
         self.assertEqual(lot[0]["idEvenement"], lot[1]["idEvenement"])
         self.assertEqual(EvenementOutbox.objects.filter(type_evenement="IA_EVENEMENT", statut_publication="PUBLIE").count(), 2)
         self.assertEqual(ia.push_ia_events(), 0)
+
+    @patch("shop.ia.call_internal_service")
+    @patch("shop.ia._post_json")
+    def test_sale_event_carries_slot_label_and_never_the_slot_id(self, mock_post, mock_livraison):
+        cmd = self._paid_order()
+        Commande.objects.filter(pk=cmd.pk).update(reference="OKK-E0")
+        autre = self._paid_order()
+        Commande.objects.filter(pk=autre.pk).update(id_creneau_ref=cmd.id_creneau_ref)
+        autre.refresh_from_db()
+        ia.queue_sale(cmd)
+        ia.queue_sale(autre)
+        mock_livraison.return_value = (200, {"libelleIa": "jeudi-12h"})
+        mock_post.return_value = (200, {"acceptes": 2})
+        self.assertEqual(ia.push_ia_events(), 2)
+        lot = mock_post.call_args.args[1]
+        self.assertEqual([e["creneau"] for e in lot], ["jeudi-12h", "jeudi-12h"])
+        self.assertNotIn(str(cmd.id_creneau_ref), json.dumps(lot))
+        self.assertNotIn("_idCreneauRef", json.dumps(lot))
+        self.assertEqual(mock_livraison.call_count, 1)  # un seul appel par creneau et par lot
+        self.assertTrue(mock_livraison.call_args.args[0].endswith(f"/creneaux/{cmd.id_creneau_ref}"))
+
+    @patch("shop.ia.call_internal_service", return_value=(503, {}))
+    @patch("shop.ia._post_json", return_value=(200, {"acceptes": 1}))
+    def test_slot_unknown_or_livraison_down_sends_sale_without_slot(self, mock_post, _mock_livraison):
+        ia.queue_sale(self._paid_order())
+        self.assertEqual(ia.push_ia_events(), 1)
+        evt = mock_post.call_args.args[1][0]
+        self.assertNotIn("creneau", evt)
+        self.assertNotIn("_idCreneauRef", evt)
 
     @patch("shop.ia._post_json", return_value=(503, {}))
     def test_ia_down_keeps_events_for_later(self, _mock):

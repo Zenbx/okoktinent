@@ -140,6 +140,7 @@ services:
     networks:
       - backend_net
       - data_net
+      - egress_net
     healthcheck:
       test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/live')\""]
       interval: 15s
@@ -256,6 +257,7 @@ services:
     networks:
       - backend_net
       - data_net
+      - egress_net
     healthcheck:
       test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/live')\""]
       interval: 15s
@@ -284,6 +286,7 @@ services:
     networks:
       - backend_net
       - data_net
+      - egress_net
 
   nginx:
     build:
@@ -325,6 +328,9 @@ networks:
     internal: true
   data_net:
     internal: true
+  # Sortie vers Internet (SMTP pour notification, API IA pour boutique). Aucun port n'est publie par ces
+  # services : le reseau ne permet que les connexions sortantes.
+  egress_net:
 
 volumes:
   pgdata:
