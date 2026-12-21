@@ -1,0 +1,72 @@
+@startuml
+title Séquence : PATCH /api/v1/menus/{id_menu} (Modifier un menu)
+skinparam shadowing false
+skinparam sequenceMessageAlign left
+actor Administrateur
+participant Nginx
+participant "Boutique (API)" as API
+database "schema_boutique" as DB
+
+Administrateur -> Nginx : PATCH /api/v1/menus/{id_menu}\nX-App-Key, Authorization: Bearer <JWT>
+Nginx -> Nginx : auth_request : verifierCleApplication(X-App-Key): Boolean
+alt clé d'application absente ou invalide
+  Nginx --> Administrateur : 401 Unauthorized (problem+json)
+else clé valide
+  Nginx -> API : PATCH /api/v1/menus/{id_menu}
+  API -> API : verifierJwtRS256(jeton): Utilisateur
+  API -> API : exigerRole("ADMIN"): Boolean
+  alt jeton absent ou invalide
+    API --> Administrateur : 401 Unauthorized
+  else rôle différent de ADMIN
+    API --> Administrateur : 403 Forbidden
+  else autorisé
+    API -> DB : BEGIN ; SELECT * FROM menu WHERE id_menu = :id FOR UPDATE
+    DB --> API : menu | aucun
+    alt menu introuvable
+      API --> Administrateur : 404 Not Found "Menu introuvable."
+    else menu trouvé
+      opt champ nom fourni
+        API -> DB : SELECT 1 FROM menu WHERE lower(nom) = lower(:nom) AND id_menu <> :id
+        DB --> API : doublon: Boolean
+        alt nom vide
+          API --> Administrateur : 422 "Nom du menu invalide."
+        else nom déjà utilisé
+          API --> Administrateur : 409 Conflict "Un autre menu porte déjà ce nom."
+        end
+      end
+      alt categorie hors FEUILLES_CONDITIONNEES, PLAT_CUISINE, OKOK
+        API --> Administrateur : 422 "Catégorie invalide."
+      else statut hors ACTIF, INACTIF, RETIRE
+        API --> Administrateur : 422 "Statut menu invalide."
+      else champs scalaires valides
+        API -> DB : UPDATE menu SET nom, categorie, description, image_url, statut
+        opt champ accompagnements fourni
+          API -> DB : DELETE FROM menu_accompagnement WHERE menu_id = :id
+          loop pour chaque idAccompagnement
+            API -> DB : SELECT accompagnement WHERE id = :aid AND actif
+            alt accompagnement introuvable
+              API --> Administrateur : 404 "Accompagnement introuvable."
+            else trouvé
+              API -> DB : INSERT INTO menu_accompagnement
+            end
+          end
+          note right of API : un menu PLAT_CUISINE exige au moins\nun accompagnement (422 sinon)
+        end
+        opt champ supplements fourni
+          API -> DB : DELETE FROM menu_supplement WHERE menu_id = :id
+          loop pour chaque idSupplement
+            API -> DB : SELECT supplement WHERE id = :sid
+            alt supplément introuvable
+              API --> Administrateur : 404 "Supplément introuvable."
+            else trouvé
+              API -> DB : INSERT INTO menu_supplement
+            end
+          end
+        end
+        API -> DB : COMMIT
+        API --> Administrateur : 200 OK (menu modifié)
+      end
+    end
+  end
+end
+@enduml

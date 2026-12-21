@@ -1,13 +1,20 @@
 from datetime import timedelta
+import logging
+import os
 from unittest.mock import patch
 
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
+from django.core.management import call_command
+from django.core.management.base import CommandError
 from django.test import override_settings
 from django.utils import timezone
+from okok_common.middleware import PIIRedactionFilter
+from okok_common.settings_helper import build_https_security_settings
 from rest_framework.test import APITestCase
 
-from accounts.models import CompteUtilisateur, JetonRafraichissement, VerificationOtp
+from accounts.app_key_service import AppKeyService, hash_app_key
+from accounts.models import ApplicationClient, CompteUtilisateur, JetonRafraichissement, JournalActivite, RoleActeur, VerificationOtp
 from accounts.services import _hash_otp
 
 _KEY = rsa.generate_private_key(public_exponent=65537, key_size=2048)
@@ -27,6 +34,9 @@ class _FakeRedisCache:
 
     def get(self, key: str):
         return self.store.get(key)
+
+    def delete(self, key: str):
+        self.store.pop(key, None)
 
 
 @override_settings(JWT_PRIVATE_KEY=_PRIV_PEM, JWT_PUBLIC_KEY=_PUB_PEM)
@@ -228,3 +238,304 @@ class AuthEndpointsTests(APITestCase):
             r_udet = self.client.get(f"/api/v1/users/{client_u['id_utilisateur']}")
             self.assertEqual(r_udet.status_code, 200)
             self.assertNotIn("mot_de_passe_hache", r_udet.data)
+
+
+@override_settings(JWT_PRIVATE_KEY=_PRIV_PEM, JWT_PUBLIC_KEY=_PUB_PEM)
+class AppKeyAndSeedTests(APITestCase):
+    def test_seed_admin_idempotence_and_missing_password(self):
+        with patch.dict(os.environ, {"SEED_ADMIN_TELEPHONE": "+237600000000", "SEED_ADMIN_PASSWORD": ""}, clear=False):
+            with self.assertRaises(CommandError):
+                call_command("seed_admin")
+
+        with patch.dict(
+            os.environ,
+            {"SEED_ADMIN_TELEPHONE": "+237600000000", "SEED_ADMIN_PASSWORD": "SeedAdminPass123!", "SEED_ADMIN_NOM": "SuperAdmin"},
+            clear=False,
+        ):
+            call_command("seed_admin")
+            call_command("seed_admin")
+
+        admins = CompteUtilisateur.objects.filter(role__code_role="ADMIN")
+        self.assertEqual(admins.count(), 1)
+        admin = admins.first()
+        self.assertEqual(admin.statut_compte, "ACTIF")
+        self.assertTrue(admin.doit_changer_mdp)
+        self.assertEqual(admin.telephone, "+237600000000")
+
+    def test_seed_bootstrap_app_key_idempotence(self):
+        with patch.dict(
+            os.environ,
+            {"APP_KEY_PEPPER": "test-pepper-secret", "BOOTSTRAP_APP_KEY": "ok_app_bootstrap_test_token_123456"},
+            clear=False,
+        ):
+            call_command("seed_bootstrap_app_key")
+            call_command("seed_bootstrap_app_key")
+            apps = ApplicationClient.objects.filter(nom="bootstrap")
+            self.assertEqual(apps.count(), 1)
+            self.assertEqual(apps.first().cle_hachee, hash_app_key("ok_app_bootstrap_test_token_123456"))
+            self.assertTrue(AppKeyService.verify("ok_app_bootstrap_test_token_123456"))
+
+    def test_app_key_lifecycle_redis_verify_and_rbac(self):
+        fake_redis = _FakeRedisCache()
+        with override_settings(OKOK_REDIS_CACHE=fake_redis):
+            with patch.dict(
+                os.environ,
+                {
+                    "INTERNAL_SERVICE_TOKEN": "test_s2s_secret",
+                    "APP_KEY_PEPPER": "test-pepper-secret",
+                    "SEED_ADMIN_TELEPHONE": "+237600000000",
+                    "SEED_ADMIN_PASSWORD": "SeedAdminPass123!",
+                },
+                clear=False,
+            ):
+                call_command("seed_admin")
+                # Client non-admin interdit (403)
+                RoleActeur.objects.get_or_create(code_role="CLIENT", defaults={"libelle": "Client", "permissions_json": {}})
+                self.client.post("/api/v1/auth/register", {"nom": "User", "telephone": "+237690009999", "motDePasse": "SecretOkok123!"}, format="json")
+                otp = VerificationOtp.objects.filter(telephone_cible="+237690009999").latest("date_creation")
+                otp.code_hache = _hash_otp("123456")
+                otp.save(update_fields=["code_hache"])
+                self.client.post("/api/v1/auth/verify-otp", {"telephone": "+237690009999", "codeOtp": "123456"}, format="json")
+                user_tok = self.client.post("/api/v1/auth/login", {"telephone": "+237690009999", "motDePasse": "SecretOkok123!"}, format="json").data["accessToken"]
+                self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {user_tok}")
+                self.assertEqual(self.client.get("/api/v1/admin/app-keys").status_code, 403)
+
+                # Admin seed login + creation cle
+                self.client.credentials()
+                admin_tok = self.client.post("/api/v1/auth/login", {"telephone": "+237600000000", "motDePasse": "SeedAdminPass123!"}, format="json").data["accessToken"]
+                self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {admin_tok}")
+
+                r_create = self.client.post("/api/v1/admin/app-keys", {"nom": "front-angular", "description": "SPA Angular"}, format="json")
+                self.assertEqual(r_create.status_code, 201)
+                plain_key = r_create.data["cle"]
+                app_id = r_create.data["id_application"]
+                self.assertTrue(plain_key.startswith("ok_app_"))
+
+                # Duplicate nom -> 409 Conflict
+                self.assertEqual(self.client.post("/api/v1/admin/app-keys", {"nom": "front-angular"}, format="json").status_code, 409)
+
+                # Listing ne doit jamais exposer cle ni cle_hachee
+                r_list = self.client.get("/api/v1/admin/app-keys")
+                self.assertEqual(r_list.status_code, 200)
+                self.assertEqual(len(r_list.data["data"]), 1)
+                self.assertNotIn("cle", r_list.data["data"][0])
+                self.assertNotIn("cle_hachee", r_list.data["data"][0])
+
+                # /internal/app-keys/verify sans token S2S -> 403
+                self.client.credentials()
+                self.assertEqual(self.client.get("/internal/app-keys/verify", HTTP_X_APP_KEY=plain_key).status_code, 403)
+
+                # /internal/app-keys/verify valide -> 204 ; absent -> 401
+                self.assertEqual(
+                    self.client.get(
+                        "/internal/app-keys/verify",
+                        HTTP_X_INTERNAL_SERVICE_TOKEN="test_s2s_secret",
+                        HTTP_X_APP_KEY=plain_key,
+                    ).status_code,
+                    204,
+                )
+                self.assertEqual(
+                    self.client.get(
+                        "/internal/app-keys/verify",
+                        HTTP_X_INTERNAL_SERVICE_TOKEN="test_s2s_secret",
+                    ).status_code,
+                    401,
+                )
+
+                # Rotation invalide ancienne cle dans Redis et active la nouvelle
+                self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {admin_tok}")
+                r_rot = self.client.post(f"/api/v1/admin/app-keys/{app_id}/rotate", {}, format="json")
+                self.assertEqual(r_rot.status_code, 200)
+                new_key = r_rot.data["cle"]
+                self.assertNotEqual(new_key, plain_key)
+
+                self.client.credentials()
+                self.assertEqual(
+                    self.client.get(
+                        "/internal/app-keys/verify",
+                        HTTP_X_INTERNAL_SERVICE_TOKEN="test_s2s_secret",
+                        HTTP_X_APP_KEY=plain_key,
+                    ).status_code,
+                    401,
+                )
+                self.assertEqual(
+                    self.client.get(
+                        "/internal/app-keys/verify",
+                        HTTP_X_INTERNAL_SERVICE_TOKEN="test_s2s_secret",
+                        HTTP_X_APP_KEY=new_key,
+                    ).status_code,
+                    204,
+                )
+
+                # Revocation -> 204 DELETE puis 401 immediat
+                self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {admin_tok}")
+                self.assertEqual(self.client.delete(f"/api/v1/admin/app-keys/{app_id}").status_code, 204)
+                self.client.credentials()
+                self.assertEqual(
+                    self.client.get(
+                        "/internal/app-keys/verify",
+                        HTTP_X_INTERNAL_SERVICE_TOKEN="test_s2s_secret",
+                        HTTP_X_APP_KEY=new_key,
+                    ).status_code,
+                    401,
+                )
+                self.assertTrue(JournalActivite.objects.filter(type_action="CREATION_CLE_APP").exists())
+                self.assertTrue(JournalActivite.objects.filter(type_action="ROTATION_CLE_APP").exists())
+                self.assertTrue(JournalActivite.objects.filter(type_action="REVOCATION_CLE_APP").exists())
+
+    def test_pii_redaction_covers_app_key_and_https_settings(self):
+        filt = PIIRedactionFilter()
+        rec = logging.LogRecord(
+            name="test",
+            level=logging.INFO,
+            pathname=__file__,
+            lineno=1,
+            msg="Header X-App-Key: ok_app_secret123 et cle_application=ok_app_abc",
+            args=(),
+            exc_info=None,
+        )
+        filt.filter(rec)
+        self.assertNotIn("ok_app_secret123", rec.getMessage())
+        self.assertNotIn("ok_app_abc", rec.getMessage())
+
+        with patch.dict(os.environ, {"HTTPS_ENABLED": "true"}, clear=False):
+            sec = build_https_security_settings()
+            self.assertEqual(sec["SECURE_PROXY_SSL_HEADER"], ("HTTP_X_FORWARDED_PROTO", "https"))
+            self.assertEqual(sec["SECURE_HSTS_SECONDS"], 31536000)
+            self.assertTrue(sec["SESSION_COOKIE_SECURE"])
+            self.assertTrue(sec["CSRF_COOKIE_SECURE"])
+
+
+class SeedTestAccountsTests(APITestCase):
+    @patch("accounts.management.commands.seed_test_accounts.call_internal_service", return_value=(201, {}))
+    def test_creates_one_active_account_per_role_and_is_idempotent(self, mock_int):
+        from io import StringIO
+
+        out = StringIO()
+        call_command("seed_test_accounts", "--email", "CLIENT=client.test@example.com", stdout=out)
+        roles = dict(CompteUtilisateur.objects.filter(telephone__startswith="+23769900000").values_list("role__code_role", "statut_compte"))
+        self.assertEqual(roles, {"CLIENT": "ACTIF", "FOURNISSEUR": "ACTIF", "LIVREUR": "ACTIF"})
+        self.assertEqual(CompteUtilisateur.objects.get(telephone="+237699000001").email, "client.test@example.com")
+        urls = [c.args[0] for c in mock_int.call_args_list]
+        self.assertTrue(any(u.endswith("/fournisseurs") for u in urls) and any(u.endswith("/livreurs") for u in urls))
+
+        # Le mot de passe affiche permet de se connecter.
+        ligne = next(l for l in out.getvalue().splitlines() if l.startswith("CLIENT"))
+        pwd = ligne.split()[2]
+        self.assertTrue(CompteUtilisateur.objects.get(telephone="+237699000001").mot_de_passe_hache)
+        from django.contrib.auth.hashers import check_password
+        self.assertTrue(check_password(pwd, CompteUtilisateur.objects.get(telephone="+237699000001").mot_de_passe_hache))
+
+        # Second passage : rien de cree, aucun mot de passe reaffiche.
+        out2 = StringIO()
+        call_command("seed_test_accounts", stdout=out2)
+        self.assertEqual(CompteUtilisateur.objects.filter(telephone__startswith="+23769900000").count(), 3)
+        self.assertFalse(CompteUtilisateur.objects.filter(role__code_role="ADMIN", telephone__startswith="+23769900000").exists())
+        self.assertNotIn(pwd, out2.getvalue())
+        self.assertIn("(inchange)", out2.getvalue())
+
+        # --reset-passwords : nouveau mot de passe, l'ancien ne marche plus.
+        out3 = StringIO()
+        call_command("seed_test_accounts", "--reset-passwords", stdout=out3)
+        new_pwd = next(l for l in out3.getvalue().splitlines() if l.startswith("CLIENT")).split()[2]
+        self.assertNotEqual(pwd, new_pwd)
+        self.assertFalse(check_password(pwd, CompteUtilisateur.objects.get(telephone="+237699000001").mot_de_passe_hache))
+
+
+class SeedSharedPasswordTests(APITestCase):
+    @patch("accounts.management.commands.seed_test_accounts.call_internal_service", return_value=(201, {}))
+    def test_shared_password_from_environment_applies_to_all_accounts(self, _mock):
+        from io import StringIO
+        from django.contrib.auth.hashers import check_password
+
+        with patch.dict(os.environ, {"SEED_TEST_PASSWORD": "Mot2Passe-Commun-Test"}, clear=False):
+            call_command("seed_test_accounts", stdout=StringIO())
+        comptes = CompteUtilisateur.objects.filter(telephone__startswith="+23769900000")
+        self.assertEqual(comptes.count(), 3)
+        self.assertTrue(all(check_password("Mot2Passe-Commun-Test", c.mot_de_passe_hache) for c in comptes))
+
+    def test_too_short_shared_password_is_refused(self):
+        from django.core.management.base import CommandError
+
+        with patch.dict(os.environ, {"SEED_TEST_PASSWORD": "court"}, clear=False):
+            with self.assertRaises(CommandError):
+                call_command("seed_test_accounts")
+        self.assertEqual(CompteUtilisateur.objects.filter(telephone__startswith="+23769900000").count(), 0)
+
+
+class SeedRandomTestAccountsTests(APITestCase):
+    PATCH = "accounts.management.commands.seed_test_accounts.call_internal_service"
+
+    def _run(self, *args, env=None):
+        from io import StringIO
+
+        with patch(self.PATCH, return_value=(201, {})), patch.dict(os.environ, env or {}, clear=False):
+            call_command("seed_random_test_accounts", *args, stdout=StringIO(), stderr=StringIO())
+
+    def test_creates_requested_count_with_rotating_roles_and_unique_phones(self):
+        self._run("--count", "6")
+        comptes = CompteUtilisateur.objects.filter(telephone__startswith="+2376991")
+        self.assertEqual(comptes.count(), 6)
+        self.assertEqual(len({c.telephone for c in comptes}), 6)
+        self.assertEqual(sorted(c.role.code_role for c in comptes), ["CLIENT"] * 2 + ["FOURNISSEUR"] * 2 + ["LIVREUR"] * 2)
+        self.assertTrue(all(c.statut_compte == CompteUtilisateur.Statut.ACTIF and not c.doit_changer_mdp for c in comptes))
+
+    def test_role_option_restricts_roles(self):
+        self._run("--count", "3", "--role", "CLIENT")
+        roles = set(CompteUtilisateur.objects.filter(telephone__startswith="+2376991").values_list("role__code_role", flat=True))
+        self.assertEqual(roles, {"CLIENT"})
+
+    def test_shared_password_applies_and_login_hash_matches(self):
+        from django.contrib.auth.hashers import check_password
+
+        self._run("--count", "2", env={"SEED_TEST_PASSWORD": "Mot2Passe-Commun-Test"})
+        for c in CompteUtilisateur.objects.filter(telephone__startswith="+2376991"):
+            self.assertTrue(check_password("Mot2Passe-Commun-Test", c.mot_de_passe_hache))
+
+    def test_count_out_of_range_is_refused(self):
+        from django.core.management.base import CommandError
+
+        for bad in ("0", "51"):
+            with self.assertRaises(CommandError):
+                self._run("--count", bad)
+        self.assertEqual(CompteUtilisateur.objects.filter(telephone__startswith="+2376991").count(), 0)
+
+    def test_purge_removes_only_random_range(self):
+        self._run()
+        fixe = CompteUtilisateur.objects.create(
+            role=RoleActeur.objects.get(code_role="CLIENT"), nom="Fixe", telephone="+237699000001",
+            mot_de_passe_hache="x", statut_compte=CompteUtilisateur.Statut.ACTIF,
+        )
+        self._run("--purge")
+        self.assertEqual(CompteUtilisateur.objects.filter(telephone__startswith="+2376991").count(), 0)
+        self.assertTrue(CompteUtilisateur.objects.filter(pk=fixe.pk).exists())
+
+
+@override_settings(JWT_PRIVATE_KEY=_PRIV_PEM, JWT_PUBLIC_KEY=_PUB_PEM)
+class OtpEmailCopyTests(APITestCase):
+    """Un compte avec e-mail recoit aussi son code OTP par e-mail (canal EMAIL)."""
+
+    @staticmethod
+    def _events(mock_pub):
+        return [c.args[1] for c in mock_pub.call_args_list if c.args and c.args[0] == "events:notification"]
+
+    @patch("accounts.services.publish_domain_event")
+    def test_register_with_email_publishes_sms_and_email(self, mock_pub):
+        r = self.client.post(
+            "/api/v1/auth/register",
+            {"nom": "Ndi", "telephone": "+237690004001", "email": "ndi@example.com", "motDePasse": "SecretOkok123!", "confirmationMotDePasse": "SecretOkok123!"},
+            format="json",
+        )
+        self.assertEqual(r.status_code, 201)
+        otp_events = [e for e in self._events(mock_pub) if e["code_evenement"] == "OTP_INSCRIPTION"]
+        self.assertEqual({(e["canal"], e["contact_destinataire"]) for e in otp_events}, {("SMS", "+237690004001"), ("EMAIL", "ndi@example.com")})
+        self.assertEqual(otp_events[0]["variables"], otp_events[1]["variables"])  # meme code sur les deux canaux
+
+    @patch("accounts.services.publish_domain_event")
+    def test_register_without_email_publishes_sms_only(self, mock_pub):
+        self.client.post(
+            "/api/v1/auth/register",
+            {"nom": "Ndi", "telephone": "+237690004002", "motDePasse": "SecretOkok123!", "confirmationMotDePasse": "SecretOkok123!"},
+            format="json",
+        )
+        self.assertEqual([e["canal"] for e in self._events(mock_pub) if e["code_evenement"] == "OTP_INSCRIPTION"], ["SMS"])

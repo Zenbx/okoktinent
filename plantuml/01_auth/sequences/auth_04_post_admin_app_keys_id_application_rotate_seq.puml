@@ -1,0 +1,50 @@
+@startuml
+title Séquence : POST /api/v1/admin/app-keys/{id_application}/rotate (régénérer une clé d'application)
+skinparam shadowing false
+skinparam defaultFontName SansSerif
+skinparam sequenceMessageAlign left
+skinparam maxMessageSize 180
+actor "Administrateur" as C
+participant "Nginx\n(passerelle)" as N
+participant "Auth\n(Django/DRF)" as S
+database "schema_auth\n(PostgreSQL)" as D
+database "Redis" as R
+
+C -> N : HTTPS POST /api/v1/admin/app-keys/{id_application}/rotate\nEn-têtes : Authorization: Bearer
+alt limite de débit dépassée (zone api_limit)
+  N --> C : 429
+end
+note over N : Route exemptée de X-App-Key (protégée par le jeton JWT du rôle ADMIN)
+N -> S : proxy_pass (X-Correlation-ID, X-Forwarded-For)
+S -> S : verifierJwtRS256(jeton: String): Claims
+S -> R : estRevoque(jti: String, idUtilisateur: String): Boolean
+R --> S : Boolean
+alt jeton absent, expiré, invalide ou révoqué
+  S --> N : 401
+  N --> C : 401
+end
+alt Redis indisponible (politique fail-closed sur les écritures)
+  S --> N : 503
+  N --> C : 503
+end
+alt rôle du jeton différent de ADMIN
+  S --> N : 403
+  N --> C : 403
+end
+S -> D : chercherParId(idApplication: UUID): ApplicationClient
+alt clé introuvable
+  S --> N : 404
+  N --> C : 404
+end
+alt clé déjà révoquée
+  S --> N : 409
+  N --> C : 409
+end
+S -> S : genererCle(): (clair, prefixe, nouvelleEmpreinte)
+S -> D : remplacerCle(prefixeCle, cleHachee)
+S -> D : journaliser(action: "ROTATION_CLE_APP", ip: String): JournalActivite
+S -> R : ecrireCache(ancienneEmpreinte, "revoked", 60 s)
+S -> R : ecrireCache(nouvelleEmpreinte, "active", 60 s)
+S --> N : 200 ApplicationClient + cle (en clair, une seule fois)
+N --> C : 200
+@enduml

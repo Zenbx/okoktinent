@@ -11,7 +11,6 @@ from .views import (
     CommandesView,
     CommandeSuiviVisiteurView,
     FournisseurDashboardView,
-    MediaUploadView,
     InternalClientActiveOrdersView,
     InternalCommandePaymentInfoView,
     InternalCommandeStatusView,
@@ -20,7 +19,14 @@ from .views import (
     InternalVerifyPinView,
     MenuDetailView,
     MenuOptionsView,
+    MediaUploadView,
+    IaCatalogueView,
+    IaRecommandationsView,
+    AccompagnementAdminView,
+    FournisseurAdminDetailView,
+    FournisseursAdminView,
     MenusView,
+    SupplementAdminView,
     PanierLigneDetailView,
     PanierLignesView,
     ProduitAvisView,
@@ -32,7 +38,14 @@ from .views import (
 
 urlpatterns = [
     path("menus", MenusView.as_view(), name="menus"),
+    path("medias", MediaUploadView.as_view(), name="medias-upload"),
+    path("ia/recommendations", IaRecommandationsView.as_view(), name="ia-recommendations"),
+    path("ia/catalogue", IaCatalogueView.as_view(), name="ia-catalogue"),
     path("menus/options", MenuOptionsView.as_view(), name="menus-options"),
+    path("menus/options/accompagnements/<uuid:id_accompagnement>", AccompagnementAdminView.as_view(), name="accompagnement-admin"),
+    path("menus/options/supplements/<uuid:id_supplement>", SupplementAdminView.as_view(), name="supplement-admin"),
+    path("fournisseurs", FournisseursAdminView.as_view(), name="fournisseurs-admin"),
+    path("fournisseurs/<uuid:id_fournisseur>", FournisseurAdminDetailView.as_view(), name="fournisseur-admin-detail"),
     path("menus/<uuid:id_menu>", MenuDetailView.as_view(), name="menu-detail"),
     path("produits", ProduitsListCreateView.as_view(), name="produits"),
     path("produits/<uuid:id_produit>", ProduitDetailView.as_view(), name="produit-detail"),
@@ -51,7 +64,6 @@ urlpatterns = [
     path("commandes/<uuid:id_commande>/paiement", CommandePaiementView.as_view(), name="commande-paiement"),
     path("admin/tableau-de-bord", AdminDashboardView.as_view(), name="admin-dashboard"),
     path("fournisseur/tableau-de-bord", FournisseurDashboardView.as_view(), name="fournisseur-dashboard"),
-    path("medias", MediaUploadView.as_view(), name="medias"),
 ]
 
 internal_urlpatterns = [

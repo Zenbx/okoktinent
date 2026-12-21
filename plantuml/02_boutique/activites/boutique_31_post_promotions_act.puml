@@ -1,0 +1,50 @@
+@startuml
+title Activité : POST /api/v1/promotions (Créer une promotion)
+skinparam shadowing false
+start
+:Vérifier la clé d'application (Nginx);
+if (clé valide ?) then (non)
+  :Répondre 401;
+  stop
+endif
+:Vérifier le jeton JWT et le rôle ADMIN;
+if (jeton valide et rôle ADMIN ?) then (non)
+  :Répondre 401 ou 403;
+  stop
+endif
+if (exactement une cible : produits OU menus ?) then (non)
+  :Répondre 422;
+  stop
+endif
+if (nom non vide ?) then (non)
+  :Répondre 422;
+  stop
+endif
+if (typeReduction POURCENTAGE ou MONTANT_FIXE ?) then (non)
+  :Répondre 422;
+  stop
+endif
+if (valeur > 0 et, en pourcentage, <= 100 ?) then (non)
+  :Répondre 422;
+  stop
+endif
+if (dateDebut et dateFin valides, dateFin > dateDebut ?) then (non)
+  :Répondre 422;
+  stop
+endif
+:Ouvrir une transaction;
+if (dateDebut dans le futur ?) then (oui)
+  :Statut initial PROGRAMMEE;
+else (non)
+  :Statut initial ACTIVE;
+endif
+:Enregistrer l'offre;
+:Rattacher chaque produit (non retiré)\nou chaque menu (ACTIF) à l'offre;
+if (une cible introuvable ?) then (oui)
+  :Annuler la transaction et répondre 404 (422 si UUID invalide);
+  stop
+endif
+:Valider la transaction;
+:Répondre 201 avec la promotion;
+stop
+@enduml

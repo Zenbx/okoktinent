@@ -17,7 +17,6 @@ from rest_framework.exceptions import (
     ValidationError,
 )
 from rest_framework.response import Response
-from rest_framework.views import exception_handler
 
 logger = logging.getLogger("okok.errors")
 
@@ -226,6 +225,7 @@ def rfc7807_exception_handler(exc: Exception, context: dict[str, Any]) -> Respon
             content_type="application/problem+json",
         )
 
+    from rest_framework.views import exception_handler
     response = exception_handler(exc, context)
     if response is not None:
         code = response.status_code

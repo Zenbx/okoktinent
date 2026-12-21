@@ -6,6 +6,8 @@ from .views import (
     IncidentDetailView,
     IncidentsListView,
     InternalCreneauDispoView,
+    InternalCreneauConfirmView,
+    InternalCreneauDetailView,
     InternalCreneauReleaseView,
     InternalCreneauReserveView,
     InternalLivraisonByCommandeView,
@@ -26,7 +28,9 @@ from .views import (
     LivraisonSuiviView,
     LivraisonTerminerView,
     LivraisonTourneeView,
+    LivreurAdminDetailView,
     LivreurMeView,
+    LivreursAdminView,
     ZoneDetailView,
     ZonesView,
 )
@@ -36,7 +40,9 @@ urlpatterns = [
     path("creneaux/<uuid:id_creneau>", CreneauDetailView.as_view(), name="creneau-detail"),
     path("zones", ZonesView.as_view(), name="zones"),
     path("zones/<uuid:id_zone>", ZoneDetailView.as_view(), name="zone-detail"),
+    path("livreurs", LivreursAdminView.as_view(), name="livreurs-admin"),
     path("livreurs/me", LivreurMeView.as_view(), name="livreurs-me"),
+    path("livreurs/<uuid:id_livreur>", LivreurAdminDetailView.as_view(), name="livreur-admin-detail"),
     path("livraisons", LivraisonsAdminListView.as_view(), name="livraisons-list"),
     path("livraisons/disponibles", LivraisonsDisponiblesView.as_view(), name="livraisons-disponibles"),
     path("livraisons/active", LivraisonActiveView.as_view(), name="livraisons-active"),
@@ -55,9 +61,11 @@ urlpatterns = [
 ]
 
 internal_urlpatterns = [
+    path("creneaux/<uuid:id_creneau>", InternalCreneauDetailView.as_view(), name="internal-creneau-detail"),
     path("creneaux/<uuid:id_creneau>/disponibilite", InternalCreneauDispoView.as_view(), name="internal-creneau-dispo"),
     path("creneaux/<uuid:id_creneau>/reserve", InternalCreneauReserveView.as_view(), name="internal-creneau-reserve"),
     path("creneaux/reservations/<uuid:id_commande>", InternalCreneauReleaseView.as_view(), name="internal-creneau-release"),
+    path("creneaux/reservations/<uuid:id_commande>/confirm", InternalCreneauConfirmView.as_view(), name="internal-creneau-confirm"),
     path("zones/<uuid:id_zone>", InternalZoneDetailView.as_view(), name="internal-zone-detail"),
     path("livraisons", InternalLivraisonCreateView.as_view(), name="internal-livraison-create"),
     path("livraisons/by-commande/<uuid:id_commande>", InternalLivraisonByCommandeView.as_view(), name="internal-livraison-by-cmd"),

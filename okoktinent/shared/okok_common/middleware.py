@@ -21,10 +21,10 @@ class CorrelationIdMiddleware:
 
 
 class PIIRedactionFilter(logging.Filter):
-    """Mask sensitive tokens, OTPs, PINs, and passwords in formatted log messages (M-03)."""
+    """Mask sensitive tokens, API keys, OTPs, PINs, and passwords in log messages (M-03)."""
 
     _SENSITIVE_PATTERN = re.compile(
-        r"(?i)(password|mot_de_passe|motDePasse|otp|codeOtp|pin|codePin|code_remise|token|authorization|secret)['\"]?\s*[:=]\s*['\"]?([^\s,;'\"}]+)",
+        r"(?i)(password|mot_de_passe|motDePasse|otp|codeOtp|pin|codePin|code_remise|token|authorization|secret|x-app-key|x_app_key|cle_application|app_key)['\"]?\s*[:=]\s*['\"]?([^\s,;'\"}]+)",
     )
 
     def filter(self, record: logging.LogRecord) -> bool:

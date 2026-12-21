@@ -1,0 +1,26 @@
+@startuml
+title Activité : GET /api/v1/admin/app-keys (lister les clés d'application)
+skinparam shadowing false
+skinparam defaultFontName SansSerif
+start
+:Requête HTTPS reçue par la passerelle Nginx;
+if (Débit dans la limite de la zone api_limit ?) then (non)
+  #pink:Réponse 429 (trop de requêtes);
+  stop
+endif
+note right : Route exemptée de X-App-Key, protégée par le jeton JWT ADMIN
+if (Jeton JWT RS256 valide, non expiré et non révoqué ?) then (non)
+  #pink:Réponse 401 (jeton refusé);
+  stop
+endif
+if (Rôle du jeton : ADMIN ?) then (non)
+  #pink:Réponse 403 (rôle insuffisant);
+  stop
+endif
+:Lire les filtres nom, cursor et limit (limit borné entre 1 et 100, 20 par défaut);
+:Filtrer ApplicationClient sur le nom (insensible à la casse);
+:Lire une page de limit éléments avec un élément de plus pour détecter la suite;
+:Calculer next_cursor et has_more;
+:Réponse 200 avec data et pagination (la clé en clair n'est jamais renvoyée);
+stop
+@enduml

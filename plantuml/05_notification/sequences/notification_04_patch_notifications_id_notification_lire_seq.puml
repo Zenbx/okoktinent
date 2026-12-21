@@ -1,0 +1,36 @@
+@startuml
+skinparam shadowing false
+skinparam sequenceMessageAlign left
+skinparam maxMessageSize 200
+title Séquence : PATCH /api/v1/notifications/{id_notification}/lire (Marquer une notification comme lue)
+
+actor "Utilisateur connecté" as C
+participant "Nginx\n(passerelle)" as N
+participant "Service Notification" as S
+database "schema_notification" as DB
+participant "Redis" as R
+
+C -> N : PATCH /api/v1/notifications/{id_notification}/lire\nX-App-Key, Authorization: Bearer
+N -> N : auth_request : verifierCleApplication(cle: String): Boolean
+alt clé absente, invalide ou révoquée
+  N --> C : 401 Non autorisé
+else clé valide
+  N -> S : transmettre la requête
+  S -> S : verifierJwtRs256(jeton: String): Principal
+  S -> R : estJetonRevoque(jti: String): Boolean\n(échec fermé car méthode PATCH)
+  R --> S : booleen
+  alt jeton absent, invalide, expiré ou révoqué
+    S --> C : 401 Non autorisé
+  else utilisateur authentifié
+    S -> DB : SELECT * FROM notification\nWHERE id_notification = :id
+    alt notification inexistante
+      S --> C : 404 Non trouvé
+    else notification d'un autre utilisateur
+      S --> C : 403 Interdit
+    else notification de l'utilisateur
+      S -> DB : UPDATE notification SET est_lue = true
+      S --> C : 200 OK (notification lue)
+    end
+  end
+end
+@enduml

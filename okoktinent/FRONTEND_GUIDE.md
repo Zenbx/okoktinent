@@ -15,7 +15,9 @@ make migrate   # Exécute les migrations des 5 schémas isolés
 make views     # Crée les 4 vues PostgreSQL lecture seule pour le module IA
 ```
 
-* **URL d'accès unique côté Frontend** : `http://localhost:8080/api/v1` (Nginx).
+* **URL d'accès unique côté Frontend** : `https://localhost:8443/api/v1` (HTTPS Nginx local auto-signé, redirection depuis `http://localhost:8080`) ou `https://<VOTRE_DOMAINE_OU_EB>/api/v1` en production/AWS.
+* **Swagger UI unifié** : `/docs` (boutons **Authorize** pour `AppKeyAuth` + `BearerAuth`).
+* **En-tête applicatif obligatoire (`X-App-Key`)** : pour communiquer avec l'API depuis n'importe quelle IP ou domaine Frontend, toute requête `/api/v1/*` (hors `/api/v1/admin/app-keys*` et webhooks) doit inclure l'en-tête HTTP **`X-App-Key: <cle_application>`** générée par un administrateur.
 * **Ne jamais appeler directement** les ports internes ni les chemins `/internal/*` (bloqués `403` par Nginx).
 * **Documentation détaillée par service** :
   * [services/auth/README.md](services/auth/README.md) — Inscription, OTP, JWT RS256, Profils, Staff
@@ -26,20 +28,26 @@ make views     # Crée les 4 vues PostgreSQL lecture seule pour le module IA
 
 ---
 
-## 2. Configuration Angular (`proxy.conf.json`)
+## 2. Configuration Angular (`proxy.conf.json`) & CORS HTTPS
 
-Pour éviter tout problème CORS en développement (`ng serve`), configurer un proxy dans `angular.json` pointant vers Nginx `:8080` :
+### En développement (`ng serve`)
+Pour éviter les problèmes de certificat auto-signé en local, pointer le proxy Angular vers Nginx `:8443` avec `"secure": false` :
 
 ```json
 {
   "/api/v1": {
-    "target": "http://localhost:8080",
+    "target": "https://localhost:8443",
     "secure": false,
     "changeOrigin": true
   }
 }
 ```
 Lancer ensuite : `ng serve --proxy-config proxy.conf.json`.
+
+### En production / intégration multi-IP (HTTPS + CORS)
+* Nginx gère centralement CORS (`CORS_ALLOW_ORIGIN`) et accepte les requêtes preflight `OPTIONS` (`204`) depuis toute IP ou origine autorisée pour les en-têtes `Authorization`, `Content-Type`, `X-App-Key`, `Idempotency-Key`, `X-Correlation-ID` et `X-Visitor-Token`.
+* Configurer `environment.prod.ts` avec l'URL HTTPS publique (`https://api.okoktinent.cm/api/v1` ou URL Elastic Beanstalk HTTPS) et injecter l'`appKey` générée par l'administrateur.
+* *Note sécurité SPA vs BFF* : dans une SPA Angular pure navigateur, `X-App-Key` est visible dans le trafic réseau/JS (filtrage applicatif & révocation rapide) et ne remplace pas le JWT RS256 utilisateur ; en mode Angular SSR / BFF, conserver `X-App-Key` exclusivement côté serveur Node.
 
 ---
 
@@ -60,6 +68,36 @@ Lancer ensuite : `ng serve --proxy-config proxy.conf.json`.
 ### C. `Idempotency-Key` sur Commandes & Paiements
 * Avant d'appeler `POST /api/v1/commandes` ou `POST /api/v1/paiements`, générer un `crypto.randomUUID()` côté client et le placer dans l'en-tête HTTP **`Idempotency-Key`**.
 * Conserver cette même clé tant que l'utilisateur clique sur « Réessayer » pour la même opération afin d'éviter toute double commande ou double débit (`409`).
+
+### D. `appKeyInterceptor` (En-tête obligatoire `X-App-Key`)
+1. Injecter **`X-App-Key: environment.appKey`** sur toutes les requêtes vers `/api/v1/*` (sauf appels admin `/api/v1/admin/app-keys*` si l'administrateur opère sans clé bootstrap).
+2. Si Nginx répond **`401 Unauthorized`** avec `detail` mentionnant `X-App-Key`, vérifier que la clé d'application n'a pas été révoquée ou tournée par l'administrateur (`POST /api/v1/admin/app-keys/{id}/rotate`).
+
+### Obtention de la première clé applicative (Admin)
+1. Récupérer le mot de passe du compte `ADMIN` seedé au démarrage (`SEED_ADMIN_TELEPHONE=+237600000000`) et la clé initiale `BOOTSTRAP_APP_KEY` dans les logs de premier déploiement Elastic Beanstalk.
+2. Se connecter sur `POST /api/v1/auth/login` avec `X-App-Key: <BOOTSTRAP_APP_KEY>` pour obtenir le `Bearer` JWT `ADMIN`.
+3. Appeler `POST /api/v1/admin/app-keys` avec `{"nom": "front-angular"}` et copier la clé retournée **une seule fois** dans `environment.ts` / `environment.prod.ts`.
+4. Révoquer la clé `bootstrap` via `DELETE /api/v1/admin/app-keys/{id_bootstrap}`.
+
+### Comptes de test et données de démonstration
+Pour tester sans passer par l'inscription et l'OTP, le propriétaire du serveur crée **un compte actif par rôle** et un jeu de données de démonstration. Il lance, sur l'instance :
+```bash
+docker compose exec -T livraison python manage.py seed_demo          # 1. 2 zones de Yaoundé + créneaux mardi et jeudi 12h-14h
+docker compose exec -T auth python manage.py seed_test_accounts      # 2. 3 comptes (CLIENT, FOURNISSEUR, LIVREUR), mots de passe affichés une seule fois
+docker compose exec -T boutique python manage.py seed_demo           # 3. 5 menus et produits de démonstration (prix fictifs)
+```
+L'ordre compte : sans zone existante, la création du livreur ajoute une « Zone Défaut Yaoundé » ; le catalogue a besoin du compte fournisseur.
+En local, `make seed-demo` lance les trois. Les commandes sont idempotentes : les relancer ne duplique rien.
+
+| Rôle | Téléphone de connexion |
+|---|---|
+| `CLIENT` | `+237699000001` |
+| `FOURNISSEUR` | `+237699000002` (propriétaire du catalogue de démo) |
+| `LIVREUR` | `+237699000003` |
+
+* Les mots de passe sont transmis **par canal privé**. Ils ne figurent jamais dans le dépôt.
+* `seed_test_accounts --reset-passwords` en génère de nouveaux.
+* `--email CLIENT=adresse@exemple.com` associe une adresse e-mail à un compte. Utile pour recevoir l'OTP par e-mail une fois le canal `EMAIL` activé.
 
 ---
 
@@ -89,6 +127,18 @@ export interface ProblemDetails {
 | `429` | Limite de débit ou verrouillage (OTP 60s, login 15 min, PIN 5 essais) | Lire le header HTTP `Retry-After` et afficher un compte à rebours |
 
 ---
+
+## 4 bis. Photos (produits et profils)
+| Action | Route | Qui | Réponse |
+|---|---|---|---|
+| Envoyer une photo de produit ou de menu | `POST /api/v1/medias` (multipart, champ `file`) | `FOURNISSEUR`, `ADMIN` | `201 {"imageUrl": "/media/produits/<nom>.jpg"}` |
+| Changer sa photo de profil | `POST /api/v1/users/me/photo` (multipart, champ `file`) | tout compte connecté | `200` profil à jour, avec `photo_url` |
+| Supprimer sa photo de profil | `DELETE /api/v1/users/me/photo` | tout compte connecté | `200` profil avec `photo_url: ""` |
+
+* **Formats :** JPEG, PNG ou WebP, 4 Mo au plus. Le type est vérifié sur le contenu du fichier : un fichier renommé en `.jpg` est refusé (`422`).
+* **Photo de produit :** après l'envoi, mettre l'URL reçue dans `imageUrl` du produit (`PATCH /api/v1/produits/{id}`) ou du menu.
+* **Affichage :** les images sont servies **sans clé d'application**, directement par Nginx, avec un cache de 7 jours. On affiche `https://<hôte>` + l'URL, par exemple `<img [src]="apiBase + produit.image_url">`.
+* **Envoi depuis Angular :** utiliser `FormData` (`fd.append('file', fichier)`) **sans** fixer `Content-Type`. Le navigateur ajoute lui-même la frontière du multipart.
 
 ## 5. Pagination par curseur opaque
 
@@ -220,3 +270,14 @@ export interface SuiviLivraison {
    * Encaissement espèces via `GET /commandes/{id}/paiement` → `POST /paiements/{id}/encaisser-especes`, puis remise (`POST /livraisons/{id}/terminer` avec `codeRemise`, `tempArriveeC >= 60`, `integriteScelle`) ou incident (`POST /incidents`).
 4. **Back-office Admin (`/admin`, `/admin/users`, `/admin/menus`, `/admin/promos`, `/admin/creneaux-zones`, `/admin/livraisons`)** :
    * Tableau de bord (`GET /admin/tableau-de-bord`), gestion clients & staff (`GET /users`, `GET /users/{id}`, `/users/staff`, `/users/{id}/statut`), menus/options (`GET ?inclureInactifs=true`, `PATCH/DELETE /menus/{id}`), promotions, créneaux/zones (`PATCH /zones/{id}`, `?inclureInactifs=true`, `?inclureInactives=true`), suivi livraisons & incidents (`GET /livraisons`, `GET /incidents`, `PATCH /incidents/{id}`), modération avis (`GET /avis`), paiements & remboursements (`GET /paiements`, `POST /paiements/{id}/rembourser`) et templates.
+   * Compléments d'administration (tous réservés au rôle `ADMIN`) :
+
+     | Écran | Routes |
+     |---|---|
+     | Fournisseurs | `GET /fournisseurs?statut=`, `PATCH /fournisseurs/{id}` (`SUSPENDU` dépublie ses produits) |
+     | Livreurs | `GET /livreurs?idZone=&disponible=&statut=`, `PATCH /livreurs/{id}` (zone, véhicule, plaque, `ACTIF`/`INACTIF`) |
+     | Accompagnements et suppléments | `PATCH/DELETE /menus/options/accompagnements/{id}`, `PATCH/DELETE /menus/options/supplements/{id}` (409 si déjà commandé) |
+     | Promotions | `PATCH /promotions/{id}` (nom, valeur, dates) |
+     | Remboursements | `GET /paiements/remboursements?statut=A_TRAITER_MANUELLEMENT`, `POST /paiements/remboursements/{id}/traiter` (`decision` : `EFFECTUE` ou `REFUSE`) |
+     | Notifications | `GET /notifications/templates`, `PUT /notifications/templates/{code}`, `GET /notifications/envois?statut=ECHEC_DEFINITIF` (texte masqué) |
+     | Sécurité | `GET /admin/journal?typeAction=LOGIN_FAILED&depuis=2026-12-01`, `GET/POST/DELETE /admin/app-keys` |

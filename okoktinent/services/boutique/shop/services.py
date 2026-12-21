@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import logging
 import secrets
 import uuid
 from datetime import timedelta
@@ -22,6 +23,7 @@ from okok_common.exceptions import (
     require_uuid,
 )
 
+from . import ia
 from .models import (
     Commande,
     EvenementOutbox,
@@ -34,6 +36,65 @@ from .models import (
     Produit,
     Supplement,
 )
+
+
+logger = logging.getLogger("okok.boutique")
+
+# Appels inter-services rates, rejoues par replay_outbox() (commande run_scheduler).
+OUTBOX_CRENEAU_A_CONFIRMER = "CRENEAU_A_CONFIRMER"
+OUTBOX_LIVRAISON_A_CREER = "LIVRAISON_A_CREER"
+OUTBOX_REMBOURSEMENT_A_RELANCER = "REMBOURSEMENT_A_RELANCER"
+OUTBOX_REJOUABLES = (OUTBOX_CRENEAU_A_CONFIRMER, OUTBOX_LIVRAISON_A_CREER, OUTBOX_REMBOURSEMENT_A_RELANCER)
+OUTBOX_MAX_TENTATIVES = 10
+OUTBOX_DELAI_MAX_SEC = 3600
+
+
+def schedule_outbox_retry(type_evenement: str, charge_json: dict[str, Any]) -> EvenementOutbox:
+    """Enregistre un appel inter-services rate pour qu'il soit retente dans 60 s."""
+    return EvenementOutbox.objects.create(
+        type_evenement=type_evenement,
+        charge_json=charge_json,
+        nb_tentatives=1,
+        prochaine_tentative=timezone.now() + timedelta(seconds=60),
+    )
+
+
+def request_delivery_creation(cmd: Commande, correlation_id: str = "") -> bool:
+    """Demande a Livraison de creer la course d'une commande prete. True si la course existe."""
+    nb_articles = sum(lc.quantite for lc in cmd.lignes.all())
+    code_http, _ = call_internal_service(
+        f"{settings.LIVRAISON_INTERNAL_URL}/livraisons",
+        method="POST",
+        payload={
+            "idCommande": str(cmd.id_commande),
+            "referenceCommande": cmd.reference,
+            "idClientRef": str(cmd.id_client_ref) if cmd.id_client_ref else None,
+            "idCreneauRef": str(cmd.id_creneau_ref),
+            "idZoneRef": str(cmd.id_zone_ref),
+            "fraisLivraison": str(cmd.frais_livraison),
+            "nomDestinataire": cmd.nom_visiteur or "Client",
+            "telDestinataire": cmd.tel_visiteur or "",
+            "adresseLivraison": cmd.adresse_livraison,
+            "repereLivraison": cmd.repere_livraison,
+            "nbArticles": nb_articles,
+        },
+        correlation_id=correlation_id,
+    )
+    return code_http in (200, 201)
+
+
+def confirm_slot_reservation(id_commande: str, correlation_id: str = "") -> bool:
+    """Demande a Livraison de rendre definitive la reservation de creneau d'une commande payee.
+
+    Renvoie False seulement si l'appel doit etre retente (Livraison injoignable ou en erreur).
+    404 = aucune reservation pour cette commande : rien a confirmer, pas de nouvel essai.
+    """
+    code_http, _ = call_internal_service(
+        f"{settings.LIVRAISON_INTERNAL_URL}/creneaux/reservations/{id_commande}/confirm",
+        method="POST",
+        correlation_id=correlation_id,
+    )
+    return code_http in (200, 404)
 
 
 def _hash_pin(pin: str) -> str:
@@ -128,7 +189,7 @@ class BoutiqueService:
         if mode == "LIVRAISON":
             zone_uuid = require_uuid(id_zone_ref, "idZone")
 
-        # B-07 : Préremplissage depuis Auth si client connecté et champs manquants
+        # Préremplissage depuis Auth si client connecté et champs manquants
         final_nom = nom_destinataire.strip()
         final_tel = tel_destinataire.strip()
         final_addr = adresse_livraison.strip()
@@ -165,7 +226,7 @@ class BoutiqueService:
                 correlation_id=correlation_id,
             )
             if dispo_code == 200 and not dispo_resp.get("disponible"):
-                raise UnprocessableProblem("Commandes fermées ou créneau indisponible (EF-11).")
+                raise UnprocessableProblem("Commandes fermées ou créneau indisponible.")
 
         frais = Decimal("0")
         if mode == "LIVRAISON":
@@ -356,14 +417,14 @@ class BoutiqueService:
     @transaction.atomic
     def cancel_order(*, id_commande: str, motif: str, actor_id: str | None, actor_role: str = "CLIENT", correlation_id: str = "") -> Commande:
         if not motif.strip():
-            raise UnprocessableProblem("Le motif d'annulation est obligatoire (UC-18 4a).")
+            raise UnprocessableProblem("Le motif d'annulation est obligatoire.")
         cmd = Commande.objects.select_for_update().filter(id_commande=id_commande).first()
         if not cmd:
             raise NotFoundProblem("Commande introuvable.")
         if cmd.statut_commande in ("EN_LIVRAISON", "LIVREE", "ANNULEE", "EXPIREE"):
             raise ConflictProblem(f"Commande non annulable au statut {cmd.statut_commande}.")
         if actor_role.upper() != "ADMIN" and cmd.statut_commande in ("EN_PREPARATION", "PRETE"):
-            raise ConflictProblem("Annulation client impossible après le début de la préparation (UC-15).")
+            raise ConflictProblem("Annulation client impossible après le début de la préparation.")
 
         was_paid = cmd.statut_commande in ("CONFIRMEE", "EN_PREPARATION", "PRETE")
         ancien = cmd.statut_commande
@@ -392,16 +453,13 @@ class BoutiqueService:
                 correlation_id=correlation_id,
             )
             if pay_code >= 500:
-                EvenementOutbox.objects.create(
-                    type_evenement="REMBOURSEMENT_A_RELANCER",
-                    charge_json={"id_commande": str(cmd.id_commande), "motif": motif},
-                    nb_tentatives=1,
-                    prochaine_tentative=timezone.now() + timedelta(seconds=60),
-                )
+                schedule_outbox_retry(OUTBOX_REMBOURSEMENT_A_RELANCER, {"id_commande": str(cmd.id_commande), "motif": motif})
 
         HistoriqueStatutCommande.objects.create(
             commande=cmd, ancien_statut=ancien, nouveau_statut="ANNULEE", auteur_ref=actor_id
         )
+        if was_paid:
+            ia.queue_cancellation(cmd)
         EvenementOutbox.objects.create(
             type_evenement="COMMANDE_ANNULEE",
             charge_json={"id_commande": str(cmd.id_commande), "motif": motif, "liv_sync_code": liv_code},
@@ -431,6 +489,10 @@ class BoutiqueService:
             )
 
         HistoriqueStatutCommande.objects.create(commande=cmd, ancien_statut=ancien, nouveau_statut="CONFIRMEE")
+        # La reservation de creneau devient definitive : sinon Livraison la rend apres le TTL de 15 min.
+        if not confirm_slot_reservation(str(cmd.id_commande)):
+            schedule_outbox_retry(OUTBOX_CRENEAU_A_CONFIRMER, {"id_commande": str(cmd.id_commande)})
+        ia.queue_sale(cmd)
         EvenementOutbox.objects.create(
             type_evenement="COMMANDE_CONFIRMEE",
             charge_json={"id_commande": str(cmd.id_commande), "ref_tx": ref_tx},
@@ -465,7 +527,11 @@ class BoutiqueService:
         count = 0
         for cid in expired_ids:
             with transaction.atomic():
-                cmd = Commande.objects.select_for_update().filter(id_commande=cid, statut_commande="EN_ATTENTE_PAIEMENT").first()
+                cmd = (
+                    Commande.objects.select_for_update(skip_locked=True)
+                    .filter(id_commande=cid, statut_commande="EN_ATTENTE_PAIEMENT")
+                    .first()
+                )
                 if not cmd:
                     continue
                 cmd.statut_commande = "EXPIREE"
@@ -481,3 +547,73 @@ class BoutiqueService:
             call_internal_service(f"{settings.LIVRAISON_INTERNAL_URL}/creneaux/reservations/{cid}", method="DELETE")
             count += 1
         return count
+
+    @staticmethod
+    def replay_outbox(limit: int = 50) -> int:
+        """Rejoue les appels inter-services rates dont l'heure de nouvelle tentative est passee.
+
+        Delai exponentiel (60 s, 120 s, ... plafonne a 1 h). Apres OUTBOX_MAX_TENTATIVES essais,
+        la ligne passe en ECHEC et une erreur est journalisee pour traitement manuel.
+        Renvoie le nombre d'appels aboutis.
+        """
+        now = timezone.now()
+        ids = list(
+            EvenementOutbox.objects.filter(
+                type_evenement__in=OUTBOX_REJOUABLES,
+                statut_publication="EN_ATTENTE",
+                prochaine_tentative__lte=now,
+            )
+            .order_by("prochaine_tentative")
+            .values_list("id_evenement", flat=True)[:limit]
+        )
+        reussis = 0
+        for id_evt in ids:
+            with transaction.atomic():
+                evt = (
+                    EvenementOutbox.objects.select_for_update(skip_locked=True)
+                    .filter(id_evenement=id_evt, statut_publication="EN_ATTENTE")
+                    .first()
+                )
+                if not evt:
+                    continue
+                ok = _replay_outbox_event(evt)
+                evt.nb_tentatives += 1
+                if ok:
+                    evt.statut_publication = "PUBLIE"
+                    evt.publie_a = timezone.now()
+                    reussis += 1
+                elif evt.nb_tentatives >= OUTBOX_MAX_TENTATIVES:
+                    evt.statut_publication = "ECHEC"
+                    logger.error(
+                        "Outbox %s %s abandonne apres %s tentatives : traitement manuel requis.",
+                        evt.type_evenement, evt.id_evenement, evt.nb_tentatives,
+                    )
+                else:
+                    delai = min(60 * 2 ** (evt.nb_tentatives - 1), OUTBOX_DELAI_MAX_SEC)
+                    evt.prochaine_tentative = timezone.now() + timedelta(seconds=delai)
+                evt.save(update_fields=["statut_publication", "publie_a", "nb_tentatives", "prochaine_tentative"])
+        return reussis
+
+
+def _replay_outbox_event(evt: EvenementOutbox) -> bool:
+    """Execute l'appel d'une ligne d'outbox. True si l'action est faite ou n'a plus lieu d'etre."""
+    id_commande = str(evt.charge_json.get("id_commande", ""))
+    if evt.type_evenement == OUTBOX_CRENEAU_A_CONFIRMER:
+        return confirm_slot_reservation(id_commande)
+    if evt.type_evenement == OUTBOX_LIVRAISON_A_CREER:
+        cmd = Commande.objects.filter(id_commande=id_commande).first()
+        if not cmd or cmd.statut_commande != "PRETE":
+            return True  # commande annulee ou deja partie : plus de course a creer
+        return request_delivery_creation(cmd)
+    if evt.type_evenement == OUTBOX_REMBOURSEMENT_A_RELANCER:
+        code_http, _ = call_internal_service(
+            f"{settings.PAIEMENT_INTERNAL_URL}/paiements/refund",
+            method="POST",
+            payload={"idCommande": id_commande, "motif": str(evt.charge_json.get("motif", ""))},
+        )
+        if 400 <= code_http < 500:
+            # 409 : deja rembourse ou aucun paiement remboursable. Rejouer ne changera rien.
+            logger.warning("Remboursement de %s refuse par Paiement (HTTP %s), relance arretee.", id_commande, code_http)
+        return code_http < 500
+    logger.warning("Type d'outbox non rejouable : %s", evt.type_evenement)
+    return True

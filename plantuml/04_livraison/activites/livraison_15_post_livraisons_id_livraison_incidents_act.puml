@@ -1,0 +1,55 @@
+@startuml
+title Activité : POST /api/v1/livraisons/{id_livraison}/incidents (Signaler un incident de livraison)
+skinparam shadowing false
+skinparam defaultFontName SansSerif
+skinparam ActivityBackgroundColor #F7F7F7
+skinparam ActivityBorderColor #444444
+start
+:Vérifier la clé d'application (X-App-Key);
+if (clé valide ?) then (non)
+  :Répondre 401 Non autorisé;
+  stop
+endif
+:Appliquer la limitation de débit;
+if (débit respecté ?) then (non)
+  :Répondre 429 Trop de requêtes;
+  stop
+endif
+:Décoder le jeton JWT RS256 et contrôler la révocation;
+if (jeton valide et non révoqué ?) then (non)
+  :Répondre 401 Non autorisé;
+  stop
+endif
+:Contrôler le rôle (LIVREUR, ADMIN, SUPERVISEUR);
+if (rôle autorisé ?) then (non)
+  :Répondre 403 Accès refusé;
+  stop
+endif
+:Ouvrir une transaction et verrouiller la livraison;
+if (livraison trouvée ?) then (non)
+  :Répondre 404 Livraison introuvable;
+  stop
+endif
+if (appelant livreur d'une autre course ?) then (oui)
+  :Répondre 403 Incident possible seulement sur sa propre course;
+  stop
+endif
+if (description renseignée ?) then (non)
+  :Répondre 422 Description d'incident requise;
+  stop
+endif
+if (typeIncident valide et repasIsole booléen ?) then (non)
+  :Répondre 422 Valeur invalide;
+  stop
+endif
+:Enregistrer l'incident;
+:Passer la livraison au statut INCIDENT;
+if (repas isolé ?) then (oui)
+  :Demander au paiement le remboursement;
+  :Demander à la boutique le statut ECHEC_LIVRAISON;
+endif
+:Publier l'événement de notification (IN_APP, administration);
+:Valider la transaction;
+:Répondre 201 avec l'incident;
+stop
+@enduml

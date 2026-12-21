@@ -1,0 +1,34 @@
+@startuml
+title Activité : GET /api/v1/livraisons/{id_livraison}/suivi (Suivre une livraison (par identifiant))
+skinparam shadowing false
+skinparam defaultFontName SansSerif
+skinparam ActivityBackgroundColor #F7F7F7
+skinparam ActivityBorderColor #444444
+start
+:Vérifier la clé d'application (X-App-Key);
+if (clé valide ?) then (non)
+  :Répondre 401 Non autorisé;
+  stop
+endif
+:Appliquer la limitation de débit;
+if (débit respecté ?) then (non)
+  :Répondre 429 Trop de requêtes;
+  stop
+endif
+:Rechercher la livraison par identifiant;
+if (livraison trouvée ?) then (non)
+  :Répondre 404 Référence de suivi introuvable;
+  stop
+endif
+if (appelant ni propriétaire, ni administrateur, ni superviseur ?) then (oui)
+  if (reference et telephone fournis\net identiques à ceux de la livraison ?) then (non)
+    :Répondre 403 Accès au suivi refusé;
+    stop
+  endif
+endif
+if (statut ASSIGNEE ou EN_COURS ?) then (oui)
+  :Lire la position dans Redis,\nsinon la dernière position en base;
+endif
+:Répondre 200 avec le suivi public;
+stop
+@enduml

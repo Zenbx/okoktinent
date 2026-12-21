@@ -1,0 +1,62 @@
+@startuml
+title Séquence : PATCH /api/v1/creneaux/{id_creneau} (Modifier un créneau de livraison)
+skinparam shadowing false
+skinparam sequenceMessageAlign left
+skinparam maxMessageSize 230
+skinparam defaultFontName SansSerif
+hide footbox
+actor "Administrateur" as C
+participant "Nginx" as N
+participant "auth" as A
+participant "livraison" as L
+database "schema_livraison" as DB
+queue "Redis" as R
+
+C -> N : PATCH /api/v1/creneaux/{id_creneau}\nX-App-Key, Authorization: Bearer <JWT>
+N -> A : verifierCleApplication(xAppKey: String): Boolean
+alt clé d'application absente ou invalide
+  A --> N : 401
+  N --> C : 401 Non autorisé
+end
+N -> N : limiterDebit(zone: api_limit (120 requêtes/min, rafale 40), ip: String)
+alt débit dépassé
+  N --> C : 429 Trop de requêtes
+end
+N -> L : transmettre la requête (X-Correlation-ID)
+L -> L : decoderJwtRS256(jeton: String, clePublique: String): Claims
+L -> R : verifierRevocationJeton(jti: String, idUtilisateur: String): Boolean
+alt jeton absent, invalide, expiré ou révoqué
+  L --> C : 401 Non autorisé (problème RFC 7807)
+else Redis injoignable (méthode d'écriture, refus par précaution)
+  L --> C : 503 Service d'autorisation indisponible
+end
+L -> L : exigerRole(roles: ADMIN)
+alt rôle non autorisé
+  L --> C : 403 Accès refusé
+end
+L -> DB : SELECT CreneauHoraire WHERE id_creneau = idCreneau
+alt créneau inexistant
+  L --> C : 404 Créneau introuvable
+end
+L -> L : verifierAbsenceChevauchement(jourSemaine: Int, dateSpecifique: Date, heureDebut: Time, heureFin: Time, exclureId: UUID)
+L -> DB : SELECT CreneauHoraire ACTIF recoupant la plage, hors le créneau modifié
+alt heureFin <= heureDebut
+  L --> C : 422 Heure de fin invalide
+else chevauchement détecté
+  L --> C : 409 Chevauchement détecté
+end
+opt capaciteMax fourni
+  alt capaciteMax < reservations_actuelles
+    L --> C : 409 Capacité inférieure aux réservations actives
+  end
+end
+opt statutCreneau fourni
+  alt valeur différente de ACTIF ou INACTIF
+    L --> C : 422 statutCreneau invalide
+  else INACTIF avec des réservations en cours
+    L --> C : 409 Désactivation impossible
+  end
+end
+L -> DB : UPDATE CreneauHoraire SET heure_debut, heure_fin, capacite_max, statut_creneau
+L --> C : 200 Créneau mis à jour
+@enduml

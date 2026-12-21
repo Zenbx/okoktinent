@@ -1,0 +1,46 @@
+@startuml
+title Activité : POST /api/v1/users/staff (créer un compte de personnel)
+skinparam shadowing false
+skinparam defaultFontName SansSerif
+start
+:Requête HTTPS reçue par la passerelle Nginx;
+if (Débit dans la limite de la zone api_limit ?) then (non)
+  #pink:Réponse 429 (trop de requêtes);
+  stop
+endif
+if (En-tête X-App-Key présent, valide et non révoqué ?) then (non)
+  #pink:Réponse 401 (clé d'application refusée);
+  stop
+endif
+if (Jeton JWT RS256 valide, non expiré et non révoqué ?) then (non)
+  #pink:Réponse 401 (jeton refusé);
+  stop
+endif
+if (Rôle du jeton : ADMIN ?) then (non)
+  #pink:Réponse 403 (rôle insuffisant);
+  stop
+endif
+if (Corps valide ?) then (non)
+  #pink:Réponse 422;
+  stop
+endif
+if (Rôle demandé : LIVREUR ou FOURNISSEUR ?) then (non)
+  #pink:Réponse 422;
+  stop
+endif
+if (Téléphone et e-mail encore libres ?) then (non)
+  #pink:Réponse 409;
+  stop
+endif
+:Générer un mot de passe provisoire aléatoire valable 72 heures;
+:Créer le compte au statut NON_ACTIVE avec changement de mot de passe obligatoire;
+if (Rôle FOURNISSEUR ?) then (oui)
+  :Créer la fiche fournisseur dans Boutique (appel interne);
+else (non)
+  :Créer la fiche livreur dans Livraison (appel interne);
+endif
+:Publier l'événement IDENTIFIANTS_STAFF (SMS avec le mot de passe provisoire);
+:Journaliser STAFF_CREATED;
+:Réponse 201 avec le profil;
+stop
+@enduml

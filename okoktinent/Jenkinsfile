@@ -1,0 +1,52 @@
+pipeline {
+  agent any
+  options { disableConcurrentBuilds() }
+  parameters {
+    choice(name: 'SERVICE', choices: ['auto', 'full', 'auth', 'boutique', 'paiement', 'livraison', 'notification'],
+           description: 'auto = detection des changements depuis le dernier build reussi ; full = deploiement Elastic Beanstalk complet ; un nom = redeployer ce seul microservice')
+  }
+  environment {
+    AWS_REGION = 'eu-north-1'
+    S3_BUCKET  = 'okoktinent-eb-artifacts-320419634672'
+    EB_APP     = 'okoktinent'
+    EB_ENV     = 'okoktinent-prod'
+  }
+  stages {
+    stage('Decide') {
+      steps {
+        script {
+          if (params.SERVICE != 'auto') {
+            env.PLAN = params.SERVICE
+          } else {
+            def base = env.GIT_PREVIOUS_SUCCESSFUL_COMMIT ?: sh(script: 'git rev-parse HEAD~1', returnStdout: true).trim()
+            env.PLAN = sh(script: "./okoktinent/infra/scripts/classify_changes.sh ${base} ${env.GIT_COMMIT} || echo full", returnStdout: true).trim().split('\n').last()
+          }
+          echo "Plan de deploiement : ${env.PLAN}  (none = rien, full = tout le projet, sinon liste de microservices)"
+        }
+      }
+    }
+    stage('Build bundle') {
+      when { expression { env.PLAN == 'full' } }
+      steps {
+        sh 'cd okoktinent && ./infra/scripts/package_eb.sh'
+      }
+    }
+    stage('Deploy full (Elastic Beanstalk)') {
+      when { expression { env.PLAN == 'full' } }
+      steps {
+        sh '''
+          VERSION="v-${BUILD_NUMBER}-$(git rev-parse --short HEAD)"
+          aws s3 cp okoktinent/okoktinent-eb-bundle.zip s3://$S3_BUCKET/$VERSION.zip --region $AWS_REGION
+          aws elasticbeanstalk create-application-version --application-name $EB_APP --version-label $VERSION --source-bundle S3Bucket=$S3_BUCKET,S3Key=$VERSION.zip --region $AWS_REGION
+          aws elasticbeanstalk update-environment --application-name $EB_APP --environment-name $EB_ENV --version-label $VERSION --region $AWS_REGION
+        '''
+      }
+    }
+    stage('Deploy microservices (cible)') {
+      when { expression { env.PLAN != 'none' && env.PLAN != 'full' } }
+      steps {
+        sh 'SHA=$GIT_COMMIT ./okoktinent/infra/scripts/deploy_service.sh $PLAN'
+      }
+    }
+  }
+}

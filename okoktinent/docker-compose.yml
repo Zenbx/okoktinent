@@ -11,6 +11,8 @@ x-django-env: &django-env
   REDIS_BROKER_URL: redis://:${REDIS_BROKER_PASSWORD:-dev_broker_pass}@redis-broker:6379/0
   REDIS_CACHE_URL: redis://:${REDIS_CACHE_PASSWORD:-dev_cache_pass}@redis-cache:6379/0
   INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:-dev_internal_s2s_token}
+  HTTPS_ENABLED: ${HTTPS_ENABLED:-false}
+  JWT_PUBLIC_KEY_PEM: ${JWT_PUBLIC_KEY_PEM:-}
   JWT_PUBLIC_KEY_FILE: /run/secrets_dev/jwt_public.pem
   AUTH_INTERNAL_URL: http://auth:8000/internal
   BOUTIQUE_INTERNAL_URL: http://boutique:8000/internal
@@ -25,9 +27,15 @@ services:
       POSTGRES_DB: ${POSTGRES_DB:-okoktinent}
       POSTGRES_USER: ${POSTGRES_USER:-postgres}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-dev_pg_superpass}
+      SVC_AUTH_DB_PASS: ${SVC_AUTH_DB_PASS:-CHANGE_ME_AUTH_PASS}
+      SVC_BOUTIQUE_DB_PASS: ${SVC_BOUTIQUE_DB_PASS:-CHANGE_ME_BOUTIQUE_PASS}
+      SVC_PAIEMENT_DB_PASS: ${SVC_PAIEMENT_DB_PASS:-CHANGE_ME_PAIEMENT_PASS}
+      SVC_LIVRAISON_DB_PASS: ${SVC_LIVRAISON_DB_PASS:-CHANGE_ME_LIVRAISON_PASS}
+      SVC_NOTIFICATION_DB_PASS: ${SVC_NOTIFICATION_DB_PASS:-CHANGE_ME_NOTIF_PASS}
+      IA_READONLY_DB_PASS: ${IA_READONLY_DB_PASS:-CHANGE_ME_IA_RO_PASS}
     volumes:
       - pgdata:/var/lib/postgresql/data
-      - ./infra/postgres/init.sql:/docker-entrypoint-initdb.d/01_init.sql:ro
+      - ./infra/postgres/init.sh:/docker-entrypoint-initdb.d/01_init.sh:ro
     ports:
       - "127.0.0.1:5432:5432"
     networks:
@@ -83,9 +91,16 @@ services:
       POSTGRES_USER: svc_auth
       POSTGRES_PASSWORD: ${SVC_AUTH_DB_PASS:-CHANGE_ME_AUTH_PASS}
       DB_SCHEMA: schema_auth
+      JWT_PRIVATE_KEY_PEM: ${JWT_PRIVATE_KEY_PEM:-}
       JWT_PRIVATE_KEY_FILE: /run/secrets_dev/jwt_private.pem
+      APP_KEY_PEPPER: ${APP_KEY_PEPPER:-}
+      BOOTSTRAP_APP_KEY: ${BOOTSTRAP_APP_KEY:-}
+      SEED_ADMIN_TELEPHONE: ${SEED_ADMIN_TELEPHONE:-+237600000000}
+      SEED_ADMIN_PASSWORD: ${SEED_ADMIN_PASSWORD:-}
+      SEED_ADMIN_NOM: ${SEED_ADMIN_NOM:-Administrateur}
     volumes:
       - ./infra/keys:/run/secrets_dev:ro
+      - media_profils:/app/media
     depends_on:
       postgres: { condition: service_healthy }
       redis-broker: { condition: service_healthy }
@@ -112,9 +127,12 @@ services:
       DB_SCHEMA: schema_boutique
       LIVRAISON_INTERNAL_URL: http://livraison:8000/internal
       PAIEMENT_INTERNAL_URL: http://paiement:8000/internal
+      OKOK_IA_BASE_URL: ${OKOK_IA_BASE_URL:-https://okok-ia-kjab.onrender.com}
+      AI_SERVICE_TOKEN: ${AI_SERVICE_TOKEN:-}
+      IA_CATALOGUE_TOKEN: ${IA_CATALOGUE_TOKEN:-}
     volumes:
       - ./infra/keys:/run/secrets_dev:ro
-      - boutique_media:/app/service/media
+      - media_produits:/app/media
     depends_on:
       postgres: { condition: service_healthy }
       redis-broker: { condition: service_healthy }
@@ -122,11 +140,39 @@ services:
     networks:
       - backend_net
       - data_net
+      - egress_net
     healthcheck:
       test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/live')\""]
       interval: 15s
       timeout: 5s
       retries: 3
+
+  # Taches periodiques de Boutique : expiration des commandes non payees (libere stock et creneau)
+  # et nouvelle tentative des appels inter-services rates (outbox). Meme code que boutique.
+  boutique-scheduler:
+    build:
+      context: .
+      dockerfile: services/boutique/Dockerfile
+    restart: unless-stopped
+    command: ["python", "manage.py", "run_scheduler", "--interval", "30"]
+    environment:
+      <<: *django-env
+      DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY_BOUTIQUE:-dev_secret_boutique_key_change_in_prod_32ch}
+      POSTGRES_USER: svc_boutique
+      POSTGRES_PASSWORD: ${SVC_BOUTIQUE_DB_PASS:-CHANGE_ME_BOUTIQUE_PASS}
+      DB_SCHEMA: schema_boutique
+      LIVRAISON_INTERNAL_URL: http://livraison:8000/internal
+      PAIEMENT_INTERNAL_URL: http://paiement:8000/internal
+      OKOK_IA_BASE_URL: ${OKOK_IA_BASE_URL:-https://okok-ia-kjab.onrender.com}
+      AI_SERVICE_TOKEN: ${AI_SERVICE_TOKEN:-}
+      IA_CATALOGUE_TOKEN: ${IA_CATALOGUE_TOKEN:-}
+    volumes:
+      - ./infra/keys:/run/secrets_dev:ro
+    depends_on:
+      boutique: { condition: service_healthy }
+    networks:
+      - backend_net
+      - data_net
 
   paiement:
     build:
@@ -199,6 +245,9 @@ services:
       POSTGRES_PASSWORD: ${SVC_NOTIFICATION_DB_PASS:-CHANGE_ME_NOTIF_PASS}
       DB_SCHEMA: schema_notification
       SMS_PROVIDER: ${SMS_PROVIDER:-CONSOLE}
+      EMAIL_PROVIDER: ${EMAIL_PROVIDER:-CONSOLE}
+      EMAIL_HOST_USER: ${EMAIL_HOST_USER:-}
+      EMAIL_HOST_PASSWORD: ${EMAIL_HOST_PASSWORD:-}
     volumes:
       - ./infra/keys:/run/secrets_dev:ro
     depends_on:
@@ -208,6 +257,7 @@ services:
     networks:
       - backend_net
       - data_net
+      - egress_net
     healthcheck:
       test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/live')\""]
       interval: 15s
@@ -227,20 +277,41 @@ services:
       POSTGRES_PASSWORD: ${SVC_NOTIFICATION_DB_PASS:-CHANGE_ME_NOTIF_PASS}
       DB_SCHEMA: schema_notification
       SMS_PROVIDER: ${SMS_PROVIDER:-CONSOLE}
+      EMAIL_PROVIDER: ${EMAIL_PROVIDER:-CONSOLE}
+      EMAIL_HOST_USER: ${EMAIL_HOST_USER:-}
+      EMAIL_HOST_PASSWORD: ${EMAIL_HOST_PASSWORD:-}
     depends_on:
       notification: { condition: service_healthy }
       redis-broker: { condition: service_healthy }
     networks:
       - backend_net
       - data_net
+      - egress_net
 
   nginx:
-    image: nginx:1.27-alpine
+    build:
+      context: .
+      dockerfile: infra/nginx/Dockerfile
     restart: unless-stopped
+    entrypoint: ["/bin/sh", "/etc/nginx/entrypoint.sh"]
+    environment:
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:-dev_internal_s2s_token}
+      CORS_ALLOW_ORIGIN: ${CORS_ALLOW_ORIGIN:-*}
+      HTTPS_ENABLED: ${HTTPS_ENABLED:-true}
+      TLS_MODE: ${TLS_MODE:-selfsigned}
+      APP_KEY_REQUIRED_ON_LOGIN: ${APP_KEY_REQUIRED_ON_LOGIN:-true}
     ports:
-      - "8080:80"
+      - "${NGINX_HOST_PORT:-8080}:80"
+      - "${NGINX_HTTPS_PORT:-8443}:443"
     volumes:
-      - ./infra/nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./infra/nginx/nginx.conf.template:/etc/nginx/nginx.conf.template:ro
+      - ./infra/nginx/routes.conf.template:/etc/nginx/routes.conf.template:ro
+      - ./infra/nginx/entrypoint.sh:/etc/nginx/entrypoint.sh:ro
+      - ./infra/nginx/swagger:/usr/share/nginx/html/docs:ro
+      - ./infra/nginx/certs:/etc/nginx/certs
+      # Images servies directement par Nginx (lecture seule) : /media/produits et /media/profils.
+      - media_produits:/var/www/media/produits:ro
+      - media_profils:/var/www/media/profils:ro
     depends_on:
       auth: { condition: service_healthy }
       boutique: { condition: service_healthy }
@@ -257,8 +328,12 @@ networks:
     internal: true
   data_net:
     internal: true
+  # Sortie vers Internet (SMTP pour notification, API IA pour boutique). Aucun port n'est publie par ces
+  # services : le reseau ne permet que les connexions sortantes.
+  egress_net:
 
 volumes:
   pgdata:
+  media_produits:
+  media_profils:
   redis_broker_data:
-  boutique_media:

@@ -1,0 +1,37 @@
+@startuml
+title Activité : GET /api/v1/livraisons/disponibles (Lister les courses disponibles)
+skinparam shadowing false
+skinparam defaultFontName SansSerif
+skinparam ActivityBackgroundColor #F7F7F7
+skinparam ActivityBorderColor #444444
+start
+:Vérifier la clé d'application (X-App-Key);
+if (clé valide ?) then (non)
+  :Répondre 401 Non autorisé;
+  stop
+endif
+:Appliquer la limitation de débit;
+if (débit respecté ?) then (non)
+  :Répondre 429 Trop de requêtes;
+  stop
+endif
+:Décoder le jeton JWT RS256 et contrôler la révocation;
+if (jeton valide et non révoqué ?) then (non)
+  :Répondre 401 Non autorisé;
+  stop
+endif
+:Contrôler le rôle (LIVREUR);
+if (rôle autorisé ?) then (non)
+  :Répondre 403 Accès refusé;
+  stop
+endif
+:Chercher le profil livreur de l'utilisateur connecté;
+if (profil présent, statut ACTIF et disponible ?) then (non)
+  :Répondre 403 Livreur suspendu ou indisponible;
+  stop
+endif
+:Sélectionner les livraisons DISPONIBLE sans livreur,\ntriées par date de livraison;
+:Paginer (curseur opaque, limite 20 par défaut, 100 maximum);
+:Répondre 200 sans les coordonnées du client;
+stop
+@enduml

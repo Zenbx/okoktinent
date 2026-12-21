@@ -1,0 +1,62 @@
+@startuml
+title Séquence : POST /api/v1/livraisons/{id_livraison}/incidents (Signaler un incident de livraison)
+skinparam shadowing false
+skinparam sequenceMessageAlign left
+skinparam maxMessageSize 230
+skinparam defaultFontName SansSerif
+hide footbox
+actor "Livreur, Administrateur ou Superviseur" as C
+participant "Nginx" as N
+participant "auth" as A
+participant "livraison" as L
+database "schema_livraison" as DB
+queue "Redis" as R
+participant "boutique" as B
+participant "paiement" as P
+
+C -> N : POST /api/v1/livraisons/{id_livraison}/incidents\nX-App-Key, Authorization: Bearer <JWT>
+N -> A : verifierCleApplication(xAppKey: String): Boolean
+alt clé d'application absente ou invalide
+  A --> N : 401
+  N --> C : 401 Non autorisé
+end
+N -> N : limiterDebit(zone: api_limit (120 requêtes/min, rafale 40), ip: String)
+alt débit dépassé
+  N --> C : 429 Trop de requêtes
+end
+N -> L : transmettre la requête (X-Correlation-ID)
+L -> L : decoderJwtRS256(jeton: String, clePublique: String): Claims
+L -> R : verifierRevocationJeton(jti: String, idUtilisateur: String): Boolean
+alt jeton absent, invalide, expiré ou révoqué
+  L --> C : 401 Non autorisé (problème RFC 7807)
+else Redis injoignable (méthode d'écriture, refus par précaution)
+  L --> C : 503 Service d'autorisation indisponible
+end
+L -> L : exigerRole(roles: LIVREUR, ADMIN, SUPERVISEUR)
+alt rôle non autorisé
+  L --> C : 403 Accès refusé
+end
+L -> DB : BEGIN (transaction)
+L -> DB : SELECT Livraison WHERE id_livraison = idLivraison FOR UPDATE
+alt livraison inexistante
+  L --> C : 404 Livraison introuvable
+else rôle LIVREUR et course d'un autre livreur
+  L --> C : 403 Incident possible seulement sur sa propre course
+end
+L -> L : validerIncident(description: String, typeIncident: String, repasIsole: Boolean)
+note right of L : types : RETARD, CLIENT_ABSENT, COLIS_ENDOMMAGE,\nNON_CONFORMITE_CHAINE_CHAUD, AUTRE (RETARD par défaut)
+alt description vide
+  L --> C : 422 Description d'incident requise
+else typeIncident hors liste ou repasIsole non booléen
+  L --> C : 422 Valeur invalide
+end
+L -> DB : INSERT IncidentLivraison(type_incident, description, repas_isole)
+L -> DB : UPDATE Livraison SET statut_livraison = 'INCIDENT'
+opt repasIsole = true
+  L -> P : POST /paiements/refund {idCommande: UUID, motif: String}
+  L -> B : POST /commandes/{idCommande}/status {statut: ECHEC_LIVRAISON}
+end
+L -> R : XADD events:notification (INCIDENT_LIVRAISON, canal IN_APP)
+L -> DB : COMMIT
+L --> C : 201 Incident créé
+@enduml

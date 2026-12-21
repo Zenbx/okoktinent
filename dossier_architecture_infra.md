@@ -68,6 +68,24 @@ Grâce à l'instance PostgreSQL unique et à la fusion `Catalogue + Commande`, l
 - **Observabilité & Supervision :** chaque microservice expose les sondes `/health/live` (processus actif) et `/health/ready` (connexion à son schéma PostgreSQL + Redis), et journalise chaque requête avec l'identifiant distribué `X-Correlation-ID`.
 - **Sauvegardes :** `pg_dump` automatisé par schéma et global quotidiennement, avec rétention chiffrée hors conteneur avant et après les créneaux pilotes du mardi et du jeudi (12 h–14 h).
 
+### 2.4 Protocole d'Échange HTTPS/TLS, CORS Centralisé & Clé d'Application (`ADR-006`, `ADR-007`)
+
+#### ADR-006 — Protocole HTTPS & Établissement des Certificats TLS (`TLS_MODE`)
+Le trafic public entre le frontend Angular (quelle que soit son IP) et la passerelle Nginx est chiffré en **TLS 1.2 / 1.3** (`port 443`, HSTS `max-age=31536000; includeSubDomains`) selon le mode configuré (`TLS_MODE`) :
+* **`selfsigned` (Pilote / EB Single Instance sans domaine)** : `infra/nginx/entrypoint.sh` génère un certificat RSA 2048 (`/etc/nginx/certs/okok.crt` / `okok.key`) si absent, redirige HTTP `:80` → HTTPS `:443` (tout en servant `/healthz` en `200` direct pour la sonde Elastic Beanstalk et `/.well-known/acme-challenge/` pour une transition Let's Encrypt), et ouvre TCP `443` dans `AWSEBSecurityGroup` (`.ebextensions/03_https_security_group.config`).
+* **`certbot` (EC2 autonome avec domaine)** : certificats Let's Encrypt montés dans `/etc/nginx/certs`, renouvelés automatiquement via le défi HTTP-01.
+* **`alb` (Production AWS avec domaine personnalisé)** : terminaison TLS gérée par AWS Application Load Balancer + certificat **AWS Certificate Manager (ACM)** renouvelé automatiquement, propagation `X-Forwarded-Proto: https` vers Nginx `:80` (sans boucle 301).
+* **Django (`shared/okok_common/settings_helper.py`)** : quand `HTTPS_ENABLED=true`, tous les services appliquent `SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")`, HSTS et cookies `SESSION_COOKIE_SECURE` / `CSRF_COOKIE_SECURE`.
+
+#### CORS Centralisé Nginx (Accès Frontend Multi-IP / Multi-Origine)
+La passerelle Nginx gère centralement les requêtes preflight `OPTIONS` (`204 No Content`) et injecte les en-têtes CORS (`Access-Control-Allow-Origin` contrôlé par `CORS_ALLOW_ORIGIN`, défaut `*` en phase d'intégration, `Access-Control-Allow-Headers: Authorization, Content-Type, X-App-Key, Idempotency-Key, X-Correlation-ID, X-Visitor-Token`) de façon uniforme sur l'ensemble des 5 microservices. Aucun cookie cross-site n'étant utilisé (authentification pure par en-têtes), le frontend peut communiquer depuis n'importe quelle adresse IP ou origine autorisée.
+
+#### ADR-007 — Clé d'Application (`X-App-Key`), Bootstrap Admin Seed & Modèle de Menace
+* **Contrat HTTP** : toute requête vers `/api/v1/*` doit transporter l'en-tête **`X-App-Key: ok_app_...`** (validé par Nginx via `auth_request /_verify_app_key` → `auth:/internal/app-keys/verify`, mis en cache Redis 60 s puis vérifié dans `schema_auth.application_client` via HMAC-SHA256 + `APP_KEY_PEPPER`). Absence/révocation → `401 Unauthorized` en RFC 7807 `application/problem+json`.
+* **Routes exemptées** : `/healthz`, `/health/*`, `/docs*`, `/openapi.json`, `/api/v1/webhooks/*` (signature HMAC opérateur) et `/api/v1/admin/app-keys*` (protégés par JWT `ADMIN`). Avec `APP_KEY_REQUIRED_ON_LOGIN=true`, `/api/v1/auth/login` exige `X-App-Key` (bootstrap initial via `BOOTSTRAP_APP_KEY`, puis création d'une clé dédiée et révocation de `bootstrap`).
+* **Compte Administrateur Seed** : `manage.py seed_admin` et `manage.py seed_bootstrap_app_key` s'exécutent de façon idempotente au `postdeploy`. Les secrets générés la première fois sont journalisés une unique fois lors du premier déploiement.
+* **Modèle de menace (SPA navigateur vs BFF/SSR)** : dans une application Angular exécutée dans le navigateur, toute `X-App-Key` embarquée dans le bundle JS peut être inspectée via les outils développeur ; elle sert donc à identifier/révoquer l'application cliente, appliquer du filtrage anti-abus et segmenter les accès, mais **ne remplace jamais** le JWT RS256 utilisateur, le RBAC ni le rate limiting Nginx. En architecture SSR/BFF, la clé reste strictement secrète côté serveur Angular.
+
 ---
 
 ## Chapitre 3 — Regroupement des Cas d'Utilisation par Microservice

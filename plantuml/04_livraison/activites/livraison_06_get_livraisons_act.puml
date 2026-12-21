@@ -1,0 +1,49 @@
+@startuml
+title Activité : GET /api/v1/livraisons (Lister toutes les livraisons)
+skinparam shadowing false
+skinparam defaultFontName SansSerif
+skinparam ActivityBackgroundColor #F7F7F7
+skinparam ActivityBorderColor #444444
+start
+:Vérifier la clé d'application (X-App-Key);
+if (clé valide ?) then (non)
+  :Répondre 401 Non autorisé;
+  stop
+endif
+:Appliquer la limitation de débit;
+if (débit respecté ?) then (non)
+  :Répondre 429 Trop de requêtes;
+  stop
+endif
+:Décoder le jeton JWT RS256 et contrôler la révocation;
+if (jeton valide et non révoqué ?) then (non)
+  :Répondre 401 Non autorisé;
+  stop
+endif
+:Contrôler le rôle (ADMIN, SUPERVISEUR);
+if (rôle autorisé ?) then (non)
+  :Répondre 403 Accès refusé;
+  stop
+endif
+:Sélectionner les livraisons avec livreur, zone et créneau;
+if (statut fourni ?) then (oui)
+  :Filtrer sur le statut (valeur en majuscules);
+endif
+if (zone fournie ?) then (oui)
+  if (identifiant de zone valide (UUID) ?) then (non)
+    :Répondre 422 zone invalide;
+    stop
+  endif
+  :Filtrer sur la zone;
+endif
+if (date fournie ?) then (oui)
+  if (format AAAA-MM-JJ valide ?) then (non)
+    :Répondre 422 date invalide;
+    stop
+  endif
+  :Filtrer sur la date de livraison;
+endif
+:Paginer (curseur opaque, limite 20 par défaut, 100 maximum);
+:Répondre 200 avec la liste complète des livraisons;
+stop
+@enduml

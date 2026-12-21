@@ -1,0 +1,45 @@
+@startuml
+title Activité : PATCH /api/v1/produits/{id_produit} (Modifier un produit)
+skinparam shadowing false
+start
+:Vérifier la clé d'application (Nginx);
+if (clé valide ?) then (non)
+  :Répondre 401;
+  stop
+endif
+:Vérifier le jeton JWT et le rôle FOURNISSEUR ou ADMIN;
+if (autorisé ?) then (non)
+  :Répondre 401 ou 403;
+  stop
+endif
+:Ouvrir une transaction et verrouiller le produit actif;
+if (produit trouvé ?) then (non)
+  :Répondre 404 "Produit introuvable.";
+  stop
+endif
+if (propriétaire du produit ou ADMIN ?) then (non)
+  :Répondre 403;
+  stop
+endif
+if (version fournie ?) then (oui)
+  if (version égale à celle en base ?) then (non)
+    :Répondre 409 "Modification concurrente détectée";
+    stop
+  endif
+endif
+:Valider chaque champ fourni\n(prix > 0, poids >= 1, stocks >= 0, statut autorisé);
+if (champs valides ?) then (non)
+  :Répondre 422;
+  stop
+endif
+if (stockDisponible = 0 ?) then (oui)
+  :Passer le statut à INDISPONIBLE;
+endif
+:Incrémenter la version et enregistrer;
+if (stock <= seuil critique ?) then (oui)
+  :Publier l'événement ALERTE_STOCK_BAS\nsur le flux Redis events:notification;
+endif
+:Valider la transaction;
+:Répondre 200 avec le détail du produit;
+stop
+@enduml

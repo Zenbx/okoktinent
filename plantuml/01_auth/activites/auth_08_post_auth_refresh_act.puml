@@ -1,0 +1,46 @@
+@startuml
+title Activité : POST /api/v1/auth/refresh (renouveler le jeton d'accès)
+skinparam shadowing false
+skinparam defaultFontName SansSerif
+start
+:Requête HTTPS reçue par la passerelle Nginx;
+if (Débit dans la limite de la zone auth_limit ?) then (non)
+  #pink:Réponse 429 (trop de requêtes);
+  stop
+endif
+if (En-tête X-App-Key présent, valide et non révoqué ?) then (non)
+  #pink:Réponse 401 (clé d'application refusée);
+  stop
+endif
+if (Corps valide (refreshToken) ?) then (non)
+  #pink:Réponse 422;
+  stop
+endif
+if (Jeton de rafraîchissement signé, non expiré et de type refresh ?) then (non)
+  #pink:Réponse 401;
+  stop
+endif
+if (Jeton absent de la liste de révocation Redis ?) then (non)
+  #pink:Réponse 401 (session révoquée, ou 503 si Redis est indisponible);
+  stop
+endif
+if (Session en base présente, non révoquée et non expirée ?) then (non)
+  #pink:Réponse 401;
+  stop
+endif
+if (Compte ACTIF (ou changement de mot de passe requis) ?) then (non)
+  :Révoquer la session;
+  #pink:Réponse 403;
+  stop
+endif
+if (Dernière activité de moins de 30 minutes ?) then (non)
+  :Révoquer la session en base et dans Redis;
+  :Journaliser SESSION_EXPIRED_INACTIVITY;
+  #pink:Réponse 401 (session expirée);
+  stop
+endif
+:Révoquer l'ancien jeton (rotation) en base et dans Redis;
+:Signer et enregistrer une nouvelle paire de jetons;
+:Réponse 200 avec les nouveaux jetons;
+stop
+@enduml

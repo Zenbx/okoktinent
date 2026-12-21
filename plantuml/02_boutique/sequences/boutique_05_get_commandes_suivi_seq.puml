@@ -1,0 +1,35 @@
+@startuml
+title Séquence : GET /api/v1/commandes/suivi (Suivre une commande en tant que visiteur)
+skinparam shadowing false
+skinparam maxMessageSize 160
+skinparam sequenceMessageAlign left
+skinparam defaultFontName SansSerif
+actor "Visiteur" as C
+participant "Nginx\n(passerelle)" as N
+participant "Service auth" as A
+participant "Service boutique" as S
+database "schema_boutique\n(PostgreSQL)" as DB
+
+C -> N : GET /api/v1/commandes/suivi\n(X-App-Key, sans jeton)
+note over N : limit_req api_limit : 429 si le débit est dépassé
+N -> A : verifierCleApplication(X-App-Key: String): Boolean\n[auth_request GET /internal/app-keys/verify]
+alt clé manquante, invalide ou révoquée
+  A --> N : 401
+  N --> C : 401 Unauthorized (RFC 7807)
+else clé valide
+  A --> N : 200
+  N -> S : transmet la requête\n(X-Correlation-ID)
+  S -> S : lireParametres(reference: String, telephone: String)
+  alt référence ou téléphone vide
+    S --> N : 404 Commande introuvable
+    N --> C : 404
+  end
+  S -> DB : commandeParReferenceEtTelephone(reference: String, tel_visiteur: String): Commande?
+  alt aucune commande ne correspond
+    S --> N : 404 Commande introuvable
+    N --> C : 404
+  end
+  S --> N : 200 commande (lignes, suppléments, historique)
+  N --> C : 200 commande (lignes, suppléments, historique)
+end
+@enduml

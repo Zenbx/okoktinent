@@ -1,0 +1,48 @@
+@startuml
+title Séquence : GET /api/v1/commandes/{id_commande}/livraison (Retrouver la livraison d'une commande)
+skinparam shadowing false
+skinparam maxMessageSize 160
+skinparam sequenceMessageAlign left
+skinparam defaultFontName SansSerif
+actor "Client, Fournisseur, Administrateur ou Visiteur" as C
+participant "Nginx\n(passerelle)" as N
+participant "Service auth" as A
+participant "Service boutique" as S
+participant "Service livraison" as L
+database "schema_boutique\n(PostgreSQL)" as DB
+queue "Redis" as R
+
+C -> N : GET /api/v1/commandes/{id_commande}/livraison\n(X-App-Key, Authorization: Bearer (facultatif), ?telephone=)
+note over N : limit_req api_limit : 429 si le débit est dépassé
+N -> A : verifierCleApplication(X-App-Key: String): Boolean\n[auth_request GET /internal/app-keys/verify]
+alt clé manquante, invalide ou révoquée
+  A --> N : 401
+  N --> C : 401 Unauthorized (RFC 7807)
+else clé valide
+  A --> N : 200
+  N -> S : transmet la requête\n(X-Correlation-ID)
+  opt en-tête Authorization fourni
+    S -> S : verifierJetonRS256(jeton: String): Claims\n(émetteur, exp, sub, role, jti, type access)
+    S -> R : estJtiRevoque(jti: String): Boolean
+    alt jeton invalide, expiré ou révoqué
+      S --> N : 401 Unauthorized (RFC 7807)
+      N --> C : 401 Unauthorized
+    end
+  end
+  S -> DB : commandeParId(id_commande: UUID): Commande?
+  alt commande inexistante
+    S --> N : 404 Commande introuvable
+    N --> C : 404
+  end
+  S -> S : autoriserLecteur(commande): même règle que la consultation d'une commande\n(403 ou 404 si non autorisé)
+  S -> L : GET /internal/livraisons/by-commande/{id_commande}
+  alt livraison inexistante (404)
+    S --> N : 200 id_livraison = null, carteDisponible = false, position = null
+    N --> C : 200
+  else livraison trouvée
+    L --> S : données de livraison
+  S --> N : 200 statut commande + données de livraison
+  N --> C : 200 statut commande + données de livraison
+  end
+end
+@enduml

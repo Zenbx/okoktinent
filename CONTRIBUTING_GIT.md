@@ -2,6 +2,8 @@
 
 Ce guide définit l'organisation du travail multi-développeurs sur le dépôt `https://github.com/mayega-git/okoktinant-dev.git`, selon un modèle **GitFlow léger** (`master` + `develop` + branches par squad).
 
+> Passation complète (adresses, Jenkins, tests, actions interdites) : [`HANDOVER_DEV.md`](HANDOVER_DEV.md).
+
 ---
 
 ## 1. Architecture des branches (GitFlow léger)

@@ -1,0 +1,77 @@
+@startuml
+title Séquence : POST /api/v1/livraisons/{id_livraison}/terminer (Terminer une livraison)
+skinparam shadowing false
+skinparam sequenceMessageAlign left
+skinparam maxMessageSize 230
+skinparam defaultFontName SansSerif
+hide footbox
+actor "Livreur" as C
+participant "Nginx" as N
+participant "auth" as A
+participant "livraison" as L
+database "schema_livraison" as DB
+queue "Redis" as R
+participant "boutique" as B
+participant "paiement" as P
+
+C -> N : POST /api/v1/livraisons/{id_livraison}/terminer\nX-App-Key, Authorization: Bearer <JWT>
+N -> A : verifierCleApplication(xAppKey: String): Boolean
+alt clé d'application absente ou invalide
+  A --> N : 401
+  N --> C : 401 Non autorisé
+end
+N -> N : limiterDebit(zone: suivi_limit (20 requêtes/min, rafale 10), ip: String)
+alt débit dépassé
+  N --> C : 429 Trop de requêtes
+end
+N -> L : transmettre la requête (X-Correlation-ID)
+L -> L : decoderJwtRS256(jeton: String, clePublique: String): Claims
+L -> R : verifierRevocationJeton(jti: String, idUtilisateur: String): Boolean
+alt jeton absent, invalide, expiré ou révoqué
+  L --> C : 401 Non autorisé (problème RFC 7807)
+else Redis injoignable (méthode d'écriture, refus par précaution)
+  L --> C : 503 Service d'autorisation indisponible
+end
+L -> L : exigerRole(roles: LIVREUR)
+alt rôle non autorisé
+  L --> C : 403 Accès refusé
+end
+L -> DB : SELECT Livraison JOIN Livreur WHERE id_livraison = idLivraison
+alt livraison inexistante
+  L --> C : 404 Livraison introuvable
+end
+alt tempArriveeC absent
+  L --> C : 422 La température à l'arrivée est obligatoire
+else tempArriveeC ou integriteScelle invalide
+  L --> C : 422 Valeur invalide
+end
+alt course non assignée à ce livreur
+  L --> C : 403 Course non assignée à ce livreur
+else statut différent de ASSIGNEE et EN_COURS
+  L --> C : 409 Clôture impossible à ce statut
+else tentatives_pin >= 5
+  L --> C : 429 Nombre maximal d'essais PIN atteint (Retry-After 900 s)
+end
+L -> B : POST /commandes/{idCommande}/verify-pin {codePin: String}
+alt PIN refusé par la boutique
+  L -> DB : UPDATE Livraison SET tentatives_pin = tentatives_pin + 1 (transaction séparée)
+  alt cinquième échec
+    L --> C : 429 Nombre maximal d'essais PIN atteint
+  else
+    L --> C : 422 Code PIN invalide (essais restants)
+  end
+end
+alt scellé rompu ou température < 60 C
+  L -> DB : INSERT IncidentLivraison(NON_CONFORMITE_CHAINE_CHAUD) ; UPDATE Livraison SET statut_livraison = 'INCIDENT' ; INSERT EvenementOutbox
+  L -> B : POST /commandes/{idCommande}/status {statut: ECHEC_LIVRAISON}
+  L -> P : POST /paiements/refund {idCommande: UUID, motif: String}
+  L -> R : XADD events:notification (INCIDENT_LIVRAISON, canal IN_APP)
+  L --> C : 422 Non-conformité chaîne du chaud ou scellé rompu
+end
+L -> DB : BEGIN ; SELECT Livraison FOR UPDATE
+L -> DB : UPDATE Livraison SET statut_livraison = 'LIVREE', code_remise_valide, heure_remise, temp_arrivee_c ; INSERT EvenementOutbox(LIVRAISON_TERMINEE)
+L -> DB : COMMIT
+L -> B : POST /commandes/{idCommande}/status {statut: LIVREE}
+L -> R : XADD events:notification (LIVRAISON_TERMINEE, canal SMS, client)
+L --> C : 200 Livraison terminée
+@enduml

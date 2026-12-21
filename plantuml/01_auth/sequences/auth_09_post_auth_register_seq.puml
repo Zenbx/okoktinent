@@ -1,0 +1,59 @@
+@startuml
+title Séquence : POST /api/v1/auth/register (inscrire un client)
+skinparam shadowing false
+skinparam defaultFontName SansSerif
+skinparam sequenceMessageAlign left
+skinparam maxMessageSize 180
+actor "Visiteur" as C
+participant "Nginx\n(passerelle)" as N
+participant "Auth\n(Django/DRF)" as S
+database "schema_auth\n(PostgreSQL)" as D
+database "Redis" as R
+
+C -> N : HTTPS POST /api/v1/auth/register\nEn-têtes : X-App-Key
+alt limite de débit dépassée (zone auth_limit)
+  N --> C : 429
+end
+note over N : Contrôle X-App-Key actif tant que APP_KEY_REQUIRED_ON_LOGIN=true (valeur par défaut)
+N -> S : verifierCleApplication(xAppKey: String) [auth_request interne]
+S -> R : lireCache(empreinteCle: String): String
+alt cache absent
+  S -> D : rechercherCle(empreinteCle: String): ApplicationClient
+  D --> S : ApplicationClient ou null
+  alt clé inconnue ou révoquée
+    S -> R : ecrireCache(empreinteCle, "revoked", 60 s)
+  else clé active
+    S -> D : majDateDerniereUtilisation(): void
+    S -> R : ecrireCache(empreinteCle, "active", 60 s)
+  end
+end
+alt clé refusée (préfixe absent, cache "revoked" ou clé inactive)
+  S --> N : 401
+  N --> C : 401 (clé d'application refusée)
+else clé valide
+  S --> N : 204
+end
+N -> S : proxy_pass (X-Correlation-ID, X-Forwarded-For)
+alt corps invalide (nom, téléphone, motDePasse, confirmation ou acceptePolitique)
+  S --> N : 422
+  N --> C : 422
+end
+S -> D : initialiserRolesParDefaut()
+S -> D : chercherParTelephone(tel: String): CompteUtilisateur
+alt téléphone déjà enregistré (compte actif ou non activé)
+  S --> N : 409
+  N --> C : 409
+end
+alt email fourni et déjà enregistré
+  S -> D : existeEmail(email: String): Boolean
+  S --> N : 409
+  N --> C : 409
+end
+S -> D : creerCompte(role: CLIENT, motDePasseHache: String, statut: NON_ACTIVE): CompteUtilisateur
+S -> D : invaliderOtpPrecedents(utilisateur, motif: "INSCRIPTION")
+S -> D : creerOtp(codeHache: String, expiration: 10 min): VerificationOtp
+S -> R : XADD events:notification\n(code_evenement: "OTP_INSCRIPTION", canal: SMS)
+S -> D : journaliser(action: "REGISTER_INITIATED", ip: String): JournalActivite
+S --> N : 201 profil du compte (statut NON_ACTIVE)
+N --> C : 201
+@enduml

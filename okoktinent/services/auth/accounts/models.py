@@ -34,6 +34,7 @@ class CompteUtilisateur(models.Model):
     telephone = models.CharField(max_length=20, unique=True)
     email = models.EmailField(max_length=150, unique=True, null=True, blank=True)
     adresse = models.CharField(max_length=255, blank=True, default="")
+    photo_url = models.CharField(max_length=255, blank=True, default="")
     mot_de_passe_hache = models.CharField(max_length=255)
     statut_compte = models.CharField(max_length=20, choices=Statut.choices, default=Statut.NON_ACTIVE, db_index=True)
     langue_preferee = models.CharField(max_length=2, default="fr")
@@ -104,3 +105,29 @@ class JournalActivite(models.Model):
     class Meta:
         db_table = "journal_activite"
         ordering = ["-horodatage"]
+
+
+class ApplicationClient(models.Model):
+    """Application cliente autorisée via en-tête X-App-Key (ADR-007)."""
+
+    id_application = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    nom = models.CharField(max_length=100, unique=True)
+    description = models.CharField(max_length=255, blank=True, default="")
+    prefixe_cle = models.CharField(max_length=24, db_index=True)
+    cle_hachee = models.CharField(max_length=128, db_index=True)
+    est_active = models.BooleanField(default=True, db_index=True)
+    cree_par = models.ForeignKey(
+        CompteUtilisateur,
+        db_column="id_utilisateur_createur",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="app_keys_crees",
+    )
+    date_creation = models.DateTimeField(auto_now_add=True)
+    date_derniere_utilisation = models.DateTimeField(null=True, blank=True)
+    date_revocation = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        db_table = "application_client"
+        ordering = ["-date_creation"]

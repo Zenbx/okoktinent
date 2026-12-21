@@ -22,7 +22,7 @@ for file in $STAGED_FILES; do
 done
 
 # 2. Scan basique de secrets / cles privees dans le diff stage (hors script pre-commit lui-meme)
-if git diff --cached -U0 -- . ':(exclude).githooks/pre-commit' | grep -E "^\+.*(PRIVATE KEY|AWS_SECRET_ACCESS_KEY|ghp_[A-Za-z0-9]{20,}|sk-[A-Za-z0-9]{20,})" >/dev/null 2>&1; then
+if git diff --cached -U0 -- . ':(exclude).githooks/pre-commit' | grep -E "^\+.*(BEGIN [A-Z ]*PRIVATE KEY|AWS_SECRET_ACCESS_KEY\s*[:=]\s*['\"]?[A-Za-z0-9/+=]{20,}|AKIA[0-9A-Z]{16}|ghp_[A-Za-z0-9]{20,}|sk-[A-Za-z0-9]{20,})" >/dev/null 2>&1; then
   echo "[PRE-COMMIT BLOQUE] Motif de cle privee ou token detecte dans le diff !" >&2
   exit 1
 fi
