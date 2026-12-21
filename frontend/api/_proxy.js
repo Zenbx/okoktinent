@@ -16,6 +16,11 @@ const HOP_BY_HOP = new Set([
 ]);
 
 function readBody(req) {
+  if (req.body !== undefined && req.body !== null) {
+    if (Buffer.isBuffer(req.body)) return Promise.resolve(req.body);
+    if (typeof req.body === 'string') return Promise.resolve(Buffer.from(req.body));
+    return Promise.resolve(Buffer.from(JSON.stringify(req.body)));
+  }
   return new Promise((resolve, reject) => {
     const chunks = [];
     req.on('data', (chunk) => chunks.push(chunk));
@@ -24,9 +29,10 @@ function readBody(req) {
   });
 }
 
-function proxy(req, res, targetPath) {
+function proxy(req, res, targetPath, search) {
   const incoming = new URL(req.url, 'http://localhost');
-  const dest = new URL(targetPath + incoming.search, TARGET);
+  const query = search !== undefined ? search : incoming.search;
+  const dest = new URL(targetPath + query, TARGET);
 
   const headers = {};
   for (const [key, value] of Object.entries(req.headers)) {
