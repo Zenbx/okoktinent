@@ -4,7 +4,7 @@ Ces diagrammes sont la source de la documentation d'architecture (`dossier_archi
 
 ## Fichiers
 
-* Source : `docs/diagrams/src/<id>_<methode>_<ressource>_<type>.puml`
+* Source : `plantuml/<NN_service>/{sequences,activites}/<id>_<methode>_<ressource>_<type>.puml` (le contrôle de la CI compte ces sources et les PNG de `diagrams/`)
 * Image : `diagrams/<même nom>.png` (générée par `build.sh`, versionnée)
 * `<id>` est l'identifiant de `endpoints.json` (ex. `auth_06`). `<methode>_<ressource>` se déduit du chemin : `/api/v1/auth/login` en `POST` donne `post_auth_login` ; une variable `{id}` devient `id`.
 * `<type>` vaut `seq` (séquence technique) ou `act` (activité). Chaque endpoint a exactement les deux.

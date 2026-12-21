@@ -29,7 +29,7 @@ def main(argv: list[str]) -> int:
             total += 1
             base = f"{op['id']}_{slug(op['method'], op['path'])}"
             for kind in KINDS:
-                src = HERE / "src" / f"{base}_{kind}.puml"
+                src = next((ROOT / "plantuml").rglob(f"{base}_{kind}.puml"), ROOT / "plantuml" / f"{base}_{kind}.puml")
                 png = ROOT / "diagrams" / f"{base}_{kind}.png"
                 if not src.exists():
                     missing.append(str(src.relative_to(ROOT)))
