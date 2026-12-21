@@ -69,7 +69,10 @@ class PaiementService:
         if not montant_fcfa.is_finite() or montant_fcfa <= 0:
             raise UnprocessableProblem("Le montant doit être un nombre fini strictement positif.")
 
-        op = operateur.upper()
+        op = operateur.strip().upper()
+        # CASH a ete publie dans une ancienne version du Swagger : meme sens qu'ESPECES.
+        if op == "CASH":
+            op = "ESPECES"
         if op not in ALLOWED_OPERATORS:
             raise UnprocessableProblem("Opérateur invalide (MTN_MOMO, ORANGE_MONEY, SANDBOX, ESPECES).")
 

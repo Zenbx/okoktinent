@@ -153,7 +153,7 @@ class ChangePasswordView(APIView):
 
     @safe_extend_schema(
         summary='Changer son mot de passe',
-        description="Remplace le mot de passe de l'utilisateur connecté après vérification de l'ancien. Les sessions existantes sont invalidées et, pour un membre du personnel provisoire, le compte est activé. Erreurs : 400 ancien mot de passe incorrect ou identique au nouveau, 401 non connecté.",
+        description="Remplace le mot de passe de l'utilisateur connecté après vérification de l'ancien. Les sessions existantes sont invalidées et, pour un membre du personnel provisoire, le compte est activé. Erreurs : 400 ancien mot de passe incorrect, 422 nouveau mot de passe invalide ou identique à l'ancien, 401 non connecté.",
         request=ChangePasswordSerializer,
         responses={200: ProfileOutSerializer},
         tags=[T_PUB],
@@ -259,7 +259,9 @@ class UsersMeView(APIView):
 
     @safe_extend_schema(
         summary='Supprimer mon compte',
-        description="Supprime le compte du client connecté après confirmation par mot de passe, à condition qu'il n'ait aucune commande en cours. Réservé au rôle CLIENT. Erreurs : 400 mot de passe incorrect, 403 rôle non autorisé, 409 commande en cours.",
+        description="Supprime le compte du client connecté après confirmation par mot de passe, à condition qu'il n'ait aucune commande en cours. Réservé au rôle CLIENT. "
+        "Corps JSON obligatoire : {\"motDePasse\": \"...\", \"motif\": \"...\" (facultatif)}. "
+        "Erreurs : 400 mot de passe incorrect, 403 rôle non autorisé, 409 commande en cours, 422 motDePasse absent, 429 après 3 mots de passe incorrects (blocage 15 min).",
         request=DeleteAccountSerializer,
         responses={200: OpenApiTypes.OBJECT},
         tags=[T_ME],
