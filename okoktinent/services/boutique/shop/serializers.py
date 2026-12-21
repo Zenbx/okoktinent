@@ -272,7 +272,7 @@ class PromotionCreateInSerializer(serializers.Serializer):
     nom = serializers.CharField(help_text="Nom de l'offre promotionnelle.")
     typeReduction = serializers.ChoiceField(choices=["POURCENTAGE", "MONTANT_FIXE"])
     valeur = serializers.DecimalField(max_digits=12, decimal_places=2, help_text="Pourcentage (<= 100) ou montant en FCFA.")
-    dateDebut = serializers.DateTimeField(required=False)
+    dateDebut = serializers.DateTimeField(required=False, help_text="Date de debut (ISO 8601). Absente : l'offre commence immediatement.")
     dateFin = serializers.DateTimeField(help_text="Date de fin (ISO 8601).")
     produits = serializers.ListField(child=serializers.UUIDField(), required=False)
     menus = serializers.ListField(child=serializers.UUIDField(), required=False)
