@@ -51,6 +51,19 @@ CELERY_TASK_SERIALIZER = "json"
 CELERY_TASK_ACKS_LATE = True
 CELERY_WORKER_PREFETCH_MULTIPLIER = 1
 
+# Canal EMAIL. EMAIL_PROVIDER=CONSOLE (defaut) : rien n'est envoye. SMTP : envoi reel.
+# Gmail : EMAIL_HOST_USER = l'adresse, EMAIL_HOST_PASSWORD = un mot de passe d'application (jamais
+# le mot de passe du compte). Les deux viennent des variables d'environnement, jamais du depot.
+EMAIL_BACKEND = "django.core.mail.backends.smtp.EmailBackend"
+EMAIL_HOST = os.environ.get("EMAIL_HOST", "smtp.gmail.com")
+EMAIL_PORT = int(os.environ.get("EMAIL_PORT", "587"))
+EMAIL_USE_TLS = os.environ.get("EMAIL_USE_TLS", "true").lower() == "true"
+EMAIL_HOST_USER = os.environ.get("EMAIL_HOST_USER", "")
+# Gmail affiche le mot de passe d'application par groupes de 4 : les espaces sont retires.
+EMAIL_HOST_PASSWORD = os.environ.get("EMAIL_HOST_PASSWORD", "").replace(" ", "")
+EMAIL_TIMEOUT = 10
+DEFAULT_FROM_EMAIL = os.environ.get("EMAIL_FROM") or f"OkokTinent <{EMAIL_HOST_USER or 'no-reply@okoktinent.local'}>"
+
 OKOK_REDIS_BROKER = build_redis_client("REDIS_BROKER_URL")
 OKOK_REDIS_CACHE = build_redis_client("REDIS_CACHE_URL")
 LOGGING = build_logging_config()

@@ -1,0 +1,60 @@
+@startuml
+skinparam shadowing false
+skinparam sequenceMessageAlign left
+skinparam maxMessageSize 200
+title Séquence : POST /api/v1/paiements/{id_paiement}/rembourser (Rembourser un paiement)
+
+actor "Administrateur" as C
+participant "Nginx\n(passerelle)" as N
+participant "Service Paiement" as P
+database "schema_paiement" as DB
+participant "Adaptateur opérateur" as A
+participant "Redis" as R
+
+C -> N : POST /api/v1/paiements/{id_paiement}/rembourser\nX-App-Key, Bearer\n{motif, montantFcfa (facultatif)}
+N -> N : auth_request : verifierCleApplication(cle: String): Boolean
+alt clé absente, invalide ou révoquée
+  N --> C : 401 Non autorisé
+else clé valide
+  N -> P : transmettre la requête
+  P -> P : verifierJwtRs256(jeton: String): Principal
+  P -> R : estJetonRevoque(jti: String): Boolean
+  R --> P : booleen
+  alt jeton absent, invalide ou révoqué
+    P --> C : 401 Non autorisé
+  else rôle différent de ADMIN
+    P --> C : 403 Interdit
+  else administrateur
+    P -> DB : SELECT * FROM paiement WHERE id_paiement = :id FOR UPDATE
+    alt paiement inexistant
+      P --> C : 404 Non trouvé
+    else statut différent de PAYE
+      P --> C : 409 Conflit
+    else motif vide
+      P --> C : 422 Entité non traitable
+    else remboursement manuel déjà en attente
+      P --> C : 409 Conflit
+    else montant nul, négatif ou supérieur au paiement
+      P --> C : 422 Entité non traitable
+    else demande valide
+      P -> A : rembourser(referenceOperateur: String,\nmontantFcfa: Decimal): ReponseOperateur
+      alt remboursement accepté (adaptateur SANDBOX)
+        A --> P : succès
+        P -> DB : INSERT INTO remboursement (statut EFFECTUE)
+        P -> DB : UPDATE paiement SET statut_paiement = REMBOURSE
+        P -> DB : INSERT INTO ecriture_comptable (type REMBOURSEMENT)
+        P -> DB : INSERT INTO evenement_outbox (REMBOURSEMENT_EFFECTUE)
+        P -> R : XADD events:notification (REMBOURSEMENT_EFFECTUE, IN_APP)
+        P --> C : 200 OK (remboursement effectué)
+      else refus de l'adaptateur (MTN MoMo, Orange Money)
+        A --> P : échec (remboursement différé)
+        P -> DB : INSERT INTO remboursement (statut A_TRAITER_MANUELLEMENT)
+        P -> DB : INSERT INTO evenement_outbox (REMBOURSEMENT_MANUEL_REQUIS)
+        P -> R : XADD events:notification (REMBOURSEMENT_MANUEL, IN_APP)
+        P --> C : 202 Accepté (traitement manuel requis)
+      end
+    end
+  end
+end
+note right of A : Les remboursements MTN MoMo et Orange Money\nrépondent toujours par un échec simulé :\nils basculent donc en traitement manuel.
+@enduml

@@ -1,0 +1,32 @@
+@startuml
+skinparam shadowing false
+skinparam sequenceMessageAlign left
+skinparam maxMessageSize 200
+title Séquence : GET /api/v1/notifications (Lister mes notifications)
+
+actor "Utilisateur connecté" as C
+participant "Nginx\n(passerelle)" as N
+participant "Service Notification" as S
+database "schema_notification" as DB
+participant "Redis" as R
+
+C -> N : GET /api/v1/notifications?nonLues=true\nX-App-Key, Authorization: Bearer
+N -> N : auth_request : verifierCleApplication(cle: String): Boolean
+alt clé absente, invalide ou révoquée
+  N --> C : 401 Non autorisé
+else clé valide
+  N -> S : transmettre la requête
+  S -> S : verifierJwtRs256(jeton: String): Principal
+  S -> R : estJetonRevoque(jti: String): Boolean
+  R --> S : booleen
+  alt jeton absent, invalide, expiré ou révoqué
+    S --> C : 401 Non autorisé (RFC 7807)
+  else utilisateur authentifié
+    S -> DB : SELECT * FROM notification JOIN modele\nWHERE id_utilisateur_ref = :idUtilisateur\nAND canal = 'IN_APP'\n[AND est_lue = false]\nORDER BY date de création décroissante
+    DB --> S : liste de Notification
+    S -> S : paginer(liste, page, taille): PageDeNotifications
+    S --> C : 200 OK (page de notifications)
+  end
+end
+note right of DB : Seul le canal IN_APP est exposé :\nles SMS (codes OTP, mots de passe provisoires)\nne sont jamais retournés par cette route.
+@enduml

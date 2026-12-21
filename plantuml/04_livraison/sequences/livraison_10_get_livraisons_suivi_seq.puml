@@ -1,0 +1,41 @@
+@startuml
+title Séquence : GET /api/v1/livraisons/suivi (Suivre une livraison (par référence))
+skinparam shadowing false
+skinparam sequenceMessageAlign left
+skinparam maxMessageSize 230
+skinparam defaultFontName SansSerif
+hide footbox
+actor "Visiteur" as C
+participant "Nginx" as N
+participant "auth" as A
+participant "livraison" as L
+database "schema_livraison" as DB
+queue "Redis" as R
+
+C -> N : GET /api/v1/livraisons/suivi\nX-App-Key
+N -> A : verifierCleApplication(xAppKey: String): Boolean
+alt clé d'application absente ou invalide
+  A --> N : 401
+  N --> C : 401 Non autorisé
+end
+N -> N : limiterDebit(zone: suivi_limit (20 requêtes/min, rafale 10), ip: String)
+alt débit dépassé
+  N --> C : 429 Trop de requêtes
+end
+N -> L : transmettre la requête (X-Correlation-ID)
+L -> L : lireParametres(reference: String, telephone: String)
+alt reference ou telephone vide
+  L --> C : 404 Livraison introuvable
+end
+L -> DB : SELECT Livraison WHERE reference_commande ILIKE reference AND tel_destinataire = telephone
+alt aucune livraison trouvée
+  L --> C : 404 Livraison introuvable
+end
+opt statut ASSIGNEE ou EN_COURS
+  L -> R : lirePositionGps(cle: gps:livraison:<id>): Json
+  alt clé absente ou Redis injoignable
+    L -> DB : SELECT PositionGps WHERE livraison = id (dernière position)
+  end
+end
+L --> C : 200 Suivi public (statut, créneau, position)
+@enduml

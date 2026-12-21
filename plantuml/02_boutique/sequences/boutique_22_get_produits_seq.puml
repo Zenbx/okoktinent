@@ -1,0 +1,43 @@
+@startuml
+title Séquence : GET /api/v1/produits (Lister les produits)
+skinparam shadowing false
+skinparam sequenceMessageAlign left
+actor "Client, visiteur ou fournisseur" as Appelant
+participant Nginx
+participant "Boutique (API)" as API
+database "schema_boutique" as DB
+
+Appelant -> Nginx : GET /api/v1/produits?categorie=&disponible=&mine=&cursor=&limit=\nX-App-Key, Authorization: Bearer <JWT> (si mine=true)
+Nginx -> Nginx : auth_request : verifierCleApplication(X-App-Key): Boolean
+alt clé d'application absente ou invalide
+  Nginx --> Appelant : 401 Unauthorized (problem+json)
+else clé valide
+  Nginx -> API : GET /api/v1/produits
+  note right of API : route publique (AllowAny)
+  API -> DB : SELECT produit JOIN menu, fournisseur\nWHERE statut_publication NOT IN ('SUPPRIME', 'RETIRE')
+  alt mine = true
+    alt utilisateur non authentifié
+      API --> Appelant : 401 "Authentification requise pour ?mine=true."
+    else rôle ni FOURNISSEUR ni ADMIN
+      API --> Appelant : 403 "Filtre mine=true réservé au fournisseur."
+    else FOURNISSEUR
+      API -> DB : filtre fournisseur.id_utilisateur_ref = :idUtilisateur (brouillons inclus)
+    else ADMIN
+      API -> DB : aucun filtre fournisseur (brouillons inclus)
+    end
+  else mine absent ou false
+    API -> DB : exclure statut_publication = 'BROUILLON'
+  end
+  opt categorie fournie
+    API -> DB : filtre menu.categorie ILIKE :categorie
+  end
+  opt disponible = true
+    API -> DB : filtre stock_disponible > 0 AND statut_publication = 'PUBLIE'
+  end
+  API -> DB : SELECT ... LIMIT :limit + 1 OFFSET :curseur
+  DB --> API : produits
+  API -> API : paginerParCurseur(limit 1 à 100, défaut 20): {data, pagination.next_cursor}
+  API --> Appelant : 200 OK {data[], pagination}
+end
+note right of API : le schéma OpenAPI affiche page et size,\nle code lit cursor et limit
+@enduml

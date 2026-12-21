@@ -1,0 +1,26 @@
+@startuml
+skinparam shadowing false
+skinparam ActivityBackgroundColor #FFFFFF
+skinparam ActivityBorderColor #444444
+skinparam ArrowColor #444444
+title Activité : GET /api/v1/notifications (Lister mes notifications)
+
+start
+:Recevoir la demande de liste;
+if (Clé d'application valide ?) then (non)
+  :Répondre 401;
+  stop
+endif
+if (Jeton JWT valide et non révoqué ?) then (non)
+  :Répondre 401;
+  stop
+endif
+:Sélectionner les notifications de l'utilisateur\nconnecté sur le canal IN_APP;
+if (Paramètre nonLues égal à true ?) then (oui)
+  :Ne garder que les notifications non lues;
+endif
+:Trier de la plus récente à la plus ancienne;
+:Paginer le résultat;
+:Répondre 200 avec la page de notifications;
+stop
+@enduml

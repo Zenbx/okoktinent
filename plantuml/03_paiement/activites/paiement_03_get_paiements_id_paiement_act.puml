@@ -1,0 +1,42 @@
+@startuml
+skinparam shadowing false
+skinparam ActivityBackgroundColor #FFFFFF
+skinparam ActivityBorderColor #444444
+skinparam ArrowColor #444444
+title Activité : GET /api/v1/paiements/{id_paiement} (Consulter un paiement)
+
+start
+:Recevoir la demande de consultation;
+if (Clé d'application valide ?) then (non)
+  :Répondre 401;
+  stop
+endif
+:Chercher le paiement par identifiant;
+if (Paiement trouvé ?) then (non)
+  :Répondre 404;
+  stop
+endif
+if (Utilisateur connecté ?) then (oui)
+  if (Administrateur ou propriétaire du paiement ?) then (oui)
+    :Répondre 200 avec le paiement;
+  else (non)
+    :Répondre 403;
+  endif
+  stop
+endif
+if (Paramètre telephone fourni ?) then (non)
+  :Répondre 404;
+  stop
+endif
+if (Téléphone égal à celui du payeur ?) then (oui)
+  :Répondre 200 avec le paiement;
+  stop
+endif
+:Demander à la boutique le téléphone\ndu destinataire de la commande;
+if (Téléphone égal à celui du destinataire ?) then (oui)
+  :Répondre 200 avec le paiement;
+else (non)
+  :Répondre 404\n(le paiement n'est pas révélé);
+endif
+stop
+@enduml

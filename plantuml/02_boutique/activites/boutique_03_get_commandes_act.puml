@@ -1,0 +1,27 @@
+@startuml
+title Activité : GET /api/v1/commandes (Lister les commandes)
+skinparam shadowing false
+skinparam defaultFontName SansSerif
+skinparam ActivityBackgroundColor #F7F7F7
+
+start
+:Lire le jeton et le rôle;
+if (Jeton valide ?) then (non)
+  :Réponse 401 (RFC 7807);
+  stop
+endif
+if (Rôle ?) then (ADMIN)
+  :Toutes les commandes;
+elseif (FOURNISSEUR) then
+  :Commandes contenant ses produits;
+  :Masquer le téléphone du client;
+else (client)
+  :Uniquement ses propres commandes;
+endif
+if (Filtre statut fourni ?) then (oui)
+  :Filtrer sur le statut (majuscules);
+endif
+:Paginer par curseur (limit 20 par défaut, 100 au plus);
+:Réponse 200 avec la page de commandes;
+stop
+@enduml

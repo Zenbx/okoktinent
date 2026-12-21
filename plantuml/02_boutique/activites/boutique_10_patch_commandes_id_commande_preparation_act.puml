@@ -1,0 +1,39 @@
+@startuml
+title Activité : PATCH /api/v1/commandes/{id_commande}/preparation (Faire avancer la préparation d'une commande)
+skinparam shadowing false
+skinparam defaultFontName SansSerif
+skinparam ActivityBackgroundColor #F7F7F7
+
+start
+:Lire le jeton et le rôle;
+if (Rôle FOURNISSEUR ou ADMIN ?) then (non)
+  :Réponse 401 ou 403;
+  stop
+endif
+:Verrouiller la commande;
+if (Commande trouvée ?) then (non)
+  :Réponse 404;
+  stop
+endif
+if (FOURNISSEUR sans produit dans la commande ?) then (oui)
+  :Réponse 403;
+  stop
+endif
+if (Statut demandé EN_PREPARATION ou PRETE ?) then (non)
+  :Réponse 422;
+  stop
+endif
+if (Transition autorisée depuis le statut actuel ?) then (non)
+  :Réponse 409;
+  stop
+endif
+:Enregistrer le nouveau statut et l'historique;
+if (Statut PRETE et mode LIVRAISON ?) then (oui)
+  :Créer la livraison dans le service livraison;
+  if (Création réussie (200 ou 201) ?) then (non)
+    :Enregistrer LIVRAISON_A_CREER dans l'outbox\n(nouvelle tentative dans 60 s);
+  endif
+endif
+:Réponse 200 avec la commande;
+stop
+@enduml

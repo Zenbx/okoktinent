@@ -1,0 +1,50 @@
+@startuml
+title Activité : PATCH /api/v1/livreurs/me (Changer ma disponibilité)
+skinparam shadowing false
+skinparam defaultFontName SansSerif
+skinparam ActivityBackgroundColor #F7F7F7
+skinparam ActivityBorderColor #444444
+start
+:Vérifier la clé d'application (X-App-Key);
+if (clé valide ?) then (non)
+  :Répondre 401 Non autorisé;
+  stop
+endif
+:Appliquer la limitation de débit;
+if (débit respecté ?) then (non)
+  :Répondre 429 Trop de requêtes;
+  stop
+endif
+:Décoder le jeton JWT RS256 et contrôler la révocation;
+if (jeton valide et non révoqué ?) then (non)
+  :Répondre 401 Non autorisé;
+  stop
+endif
+:Contrôler le rôle (LIVREUR);
+if (rôle autorisé ?) then (non)
+  :Répondre 403 Accès refusé;
+  stop
+endif
+:Ouvrir une transaction et verrouiller le profil livreur;
+if (profil trouvé ?) then (non)
+  :Répondre 404 Profil livreur introuvable;
+  stop
+endif
+if (champ disponibilite présent ?) then (non)
+  :Répondre 422 Champ disponibilite requis;
+  stop
+endif
+if (valeur booléenne valide ?) then (non)
+  :Répondre 422 Valeur invalide;
+  stop
+endif
+if (passage à indisponible ?) then (oui)
+  if (aucune course ASSIGNEE, EN_COURS ou INCIDENT ?) then (non)
+    :Répondre 409 Impossible de passer indisponible\navec une course active;
+    stop
+  endif
+endif
+:Enregistrer la disponibilité;
+:Répondre 200 avec le profil;
+stop
+@enduml

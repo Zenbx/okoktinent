@@ -1,6 +1,6 @@
 # OkokTinent — Plateforme Backend Microservices (`okoktinent/`)
 
-Implémentation backend conforme au dossier d'architecture et MLD **`v4.0`** (`dossier_architecture_infra.pdf` / `.tex`).
+Implémentation backend conforme au dossier d'architecture et MLD **`v4.2`** (`dossier_architecture_infra.pdf` / `.tex` : 86 endpoints avec diagrammes de séquence et d'activité, et chapitre Déploiement). Guide de déploiement pas à pas : [`docs/DEPLOIEMENT.md`](../docs/DEPLOIEMENT.md).
 
 > **Périmètre actuel :** socle Docker + PostgreSQL 16 (5 schémas isolés + 4 vues RO `ia_readonly` sans PII) + Redis 7 (broker `AOF`/`noeviction` + cache `allkeys-lru`) + Nginx API Gateway + **5 microservices Django/DRF** (`auth`, `boutique`, `paiement`, `livraison`, `notification`) + suites de tests unitaires/intégration locales.
 > Le frontend Angular 17+, le module IA (lecture seule uniquement sur les 4 vues RO) ainsi que le déploiement et les tests sur instance **EC2** sont exclus de cette étape.

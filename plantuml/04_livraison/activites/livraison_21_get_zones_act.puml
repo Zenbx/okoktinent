@@ -1,0 +1,31 @@
+@startuml
+title Activité : GET /api/v1/zones (Lister les zones de livraison)
+skinparam shadowing false
+skinparam defaultFontName SansSerif
+skinparam ActivityBackgroundColor #F7F7F7
+skinparam ActivityBorderColor #444444
+start
+:Vérifier la clé d'application (X-App-Key);
+if (clé valide ?) then (non)
+  :Répondre 401 Non autorisé;
+  stop
+endif
+:Appliquer la limitation de débit;
+if (débit respecté ?) then (non)
+  :Répondre 429 Trop de requêtes;
+  stop
+endif
+:Lire inclureInactives;
+if (inclureInactives = true ?) then (oui)
+  if (appelant administrateur ?) then (non)
+    :Répondre 403 Paramètre réservé à l'administrateur;
+    stop
+  endif
+  :Sélectionner toutes les zones;
+else (non)
+  :Sélectionner les zones actives;
+endif
+:Paginer (curseur opaque, limite 20 par défaut, 100 maximum);
+:Répondre 200 avec les zones (tarif en francs CFA);
+stop
+@enduml

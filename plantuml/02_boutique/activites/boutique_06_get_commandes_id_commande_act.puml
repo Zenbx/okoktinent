@@ -1,0 +1,31 @@
+@startuml
+title Activité : GET /api/v1/commandes/{id_commande} (Consulter une commande)
+skinparam shadowing false
+skinparam defaultFontName SansSerif
+skinparam ActivityBackgroundColor #F7F7F7
+
+start
+if (Commande trouvée par son identifiant ?) then (non)
+  :Réponse 404;
+  stop
+endif
+if (Utilisateur authentifié ?) then (oui)
+  if (ADMIN ou client propriétaire ?) then (oui)
+    :Autoriser, téléphone visible;
+  elseif (FOURNISSEUR dont un produit est dans la commande ?) then (oui)
+    :Autoriser, téléphone masqué;
+  else (non)
+    :Réponse 403;
+    stop
+  endif
+else (non)
+  if (Téléphone fourni égal à celui de la commande ?) then (oui)
+    :Autoriser, téléphone visible;
+  else (non)
+    :Réponse 404 (ne pas révéler l'existence);
+    stop
+  endif
+endif
+:Réponse 200 avec la commande;
+stop
+@enduml

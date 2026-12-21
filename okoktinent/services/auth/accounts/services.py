@@ -116,6 +116,17 @@ def _issue_otp(user: CompteUtilisateur, telephone_cible: str, motif: str) -> str
     return code
 
 
+def _notify_sms_and_email(event: dict[str, Any], email: str | None) -> None:
+    """Publie l'evenement SMS et, si le compte a une adresse e-mail, sa copie sur le canal EMAIL.
+
+    Tant qu'aucun fournisseur SMS reel n'est branche, l'e-mail est le seul canal qui atteint
+    vraiment l'utilisateur (code OTP, identifiants provisoires).
+    """
+    publish_domain_event("events:notification", event)
+    if email:
+        publish_domain_event("events:notification", {**event, "canal": "EMAIL", "contact_destinataire": email})
+
+
 class AuthService:
     """Implements all Auth endpoints and rules cleanly."""
 
@@ -158,8 +169,7 @@ class AuthService:
         except IntegrityError as exc:
             raise ConflictProblem("Ce numéro ou cette adresse e-mail est déjà enregistré.") from exc
 
-        publish_domain_event(
-            "events:notification",
+        _notify_sms_and_email(
             {
                 "id_evenement_source": f"otp:{user.id_utilisateur}:{int(timezone.now().timestamp())}",
                 "code_evenement": "OTP_INSCRIPTION",
@@ -169,6 +179,7 @@ class AuthService:
                 "langue": langue,
                 "variables": {"code": code, "nom": nom},
             },
+            email=email or None,
         )
         _log_audit(user, "REGISTER_INITIATED", ip)
         return user
@@ -200,8 +211,7 @@ class AuthService:
 
         code = _issue_otp(user, telephone, target_motif)
         event_code = "OTP_INSCRIPTION" if target_motif == "INSCRIPTION" else "OTP_CHANGEMENT_NUMERO"
-        publish_domain_event(
-            "events:notification",
+        _notify_sms_and_email(
             {
                 "id_evenement_source": f"otp-resend:{user.id_utilisateur}:{int(timezone.now().timestamp())}",
                 "code_evenement": event_code,
@@ -211,6 +221,7 @@ class AuthService:
                 "langue": user.langue_preferee,
                 "variables": {"code": code, "nom": user.nom},
             },
+            email=user.email,
         )
         _log_audit(user, "OTP_RESENT", ip, {"motif": target_motif})
 
@@ -491,8 +502,7 @@ class AuthService:
             if recent:
                 raise TooManyRequestsProblem("Veuillez patienter 60 secondes avant de redemander un OTP.", retry_after=60)
             code = _issue_otp(user, new_phone, "CHANGEMENT_NUMERO")
-            publish_domain_event(
-                "events:notification",
+            _notify_sms_and_email(
                 {
                     "id_evenement_source": f"otp-chg:{user.id_utilisateur}:{int(timezone.now().timestamp())}",
                     "code_evenement": "OTP_CHANGEMENT_NUMERO",
@@ -502,6 +512,7 @@ class AuthService:
                     "langue": user.langue_preferee,
                     "variables": {"code": code},
                 },
+                email=user.email,
             )
             otp_required = True
 
@@ -641,8 +652,7 @@ class AuthService:
                 correlation_id=correlation_id,
             )
 
-        publish_domain_event(
-            "events:notification",
+        _notify_sms_and_email(
             {
                 "id_evenement_source": f"staff:{user.id_utilisateur}",
                 "code_evenement": "IDENTIFIANTS_STAFF",
@@ -657,6 +667,7 @@ class AuthService:
                     "password": temp_password,
                 },
             },
+            email=email or None,
         )
         _log_audit(user, "STAFF_CREATED", ip, {"role": role_code_upper})
         return user, temp_password

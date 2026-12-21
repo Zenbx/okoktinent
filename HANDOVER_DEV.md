@@ -60,7 +60,7 @@ L'accès AWS (console, CLI) n'est **pas** donné aux développeurs. Pour consult
 * Déploiement : AWS Elastic Beanstalk (Docker, instance unique). Le bundle contient `docker-compose.yml`, les templates Nginx, le code de chaque service et les hooks `.platform/` qui génèrent les secrets de l'environnement au déploiement.
 * Routes sans clé d'application : `/docs`, `/docs/schemas/*`, `/healthz`, l'administration des clés (`/api/v1/admin/app-keys*`) et les webhooks de paiement.
 
-Documentation détaillée : `okoktinent/README.md`, `okoktinent/services/<service>/README.md`, `okoktinent/FRONTEND_GUIDE.md`, `DEPLOY_ELASTIC_BEANSTALK.md`, `CONTRIBUTING_GIT.md`.
+Documentation détaillée : `docs/DEPLOIEMENT.md` (déploiement AWS et Jenkins refaisable de zéro), `dossier_architecture_infra.pdf` (architecture, 86 endpoints documentés), `okoktinent/README.md`, `okoktinent/services/<service>/README.md`, `okoktinent/FRONTEND_GUIDE.md`, `DEPLOY_ELASTIC_BEANSTALK.md`, `CONTRIBUTING_GIT.md`.
 
 ---
 

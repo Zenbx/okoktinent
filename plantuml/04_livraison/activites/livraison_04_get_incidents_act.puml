@@ -1,0 +1,35 @@
+@startuml
+title Activité : GET /api/v1/incidents (Lister les incidents de livraison)
+skinparam shadowing false
+skinparam defaultFontName SansSerif
+skinparam ActivityBackgroundColor #F7F7F7
+skinparam ActivityBorderColor #444444
+start
+:Vérifier la clé d'application (X-App-Key);
+if (clé valide ?) then (non)
+  :Répondre 401 Non autorisé;
+  stop
+endif
+:Appliquer la limitation de débit;
+if (débit respecté ?) then (non)
+  :Répondre 429 Trop de requêtes;
+  stop
+endif
+:Décoder le jeton JWT RS256 et contrôler la révocation;
+if (jeton valide et non révoqué ?) then (non)
+  :Répondre 401 Non autorisé;
+  stop
+endif
+:Contrôler le rôle (ADMIN, SUPERVISEUR);
+if (rôle autorisé ?) then (non)
+  :Répondre 403 Accès refusé;
+  stop
+endif
+:Sélectionner les incidents avec leur livraison;
+if (statut fourni ?) then (oui)
+  :Filtrer sur la décision d'administration (valeur en majuscules);
+endif
+:Paginer (curseur opaque, limite 20 par défaut, 100 maximum);
+:Répondre 200 avec la liste des incidents;
+stop
+@enduml

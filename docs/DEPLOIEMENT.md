@@ -1,0 +1,689 @@
+# Guide de déploiement d'OkokTinent sur AWS
+
+Ce document explique, étape par étape, comment la plateforme OkokTinent a été déployée sur Amazon Web Services (AWS) et comment la livrer en continu avec Jenkins. Une personne qui sait utiliser un terminal et la console AWS doit pouvoir refaire l'ensemble sans outil d'intelligence artificielle.
+
+Il ne contient aucun secret. Toutes les valeurs propres à un compte (numéro de compte, adresses IP, identifiants de ressources, mots de passe, clés) sont écrites entre chevrons, par exemple `<ID_COMPTE_AWS>`. La table de correspondance avec les valeurs réelles est conservée par le propriétaire du projet, hors du dépôt (voir la section 13.4).
+
+## Sommaire
+
+1. Vue d'ensemble et vocabulaire
+2. Prérequis
+3. Compte AWS, utilisateur et rôles IAM
+4. Réseau : groupes de sécurité et adresses IP fixes
+5. Stockage des livrables : le bucket S3
+6. Le paquet applicatif et ses scripts d'installation
+7. Créer l'environnement Elastic Beanstalk
+8. Premier démarrage et vérification
+9. Jenkins : serveur, droits, pipeline et webhook
+10. Livraison continue au quotidien
+11. Exploitation : journaux, reprise, retour arrière, sauvegarde, secrets
+12. Incidents rencontrés et remèdes
+13. Annexes
+
+---
+
+## 1. Vue d'ensemble et vocabulaire
+
+### 1.1 Ce qui est déployé
+
+Une seule machine virtuelle AWS (instance EC2) héberge toute la plateforme sous forme de conteneurs Docker, pilotés par Docker Compose :
+
+| Conteneur | Rôle |
+|-----------|------|
+| `nginx` | Passerelle : HTTPS sur le port 443, redirection du port 80, vérification de la clé d'application, routage vers les services |
+| `auth`, `boutique`, `paiement`, `livraison`, `notification` | Les cinq microservices Django |
+| `notif-worker` | Tâches de fond de la notification (Celery) |
+| `postgres` | Base PostgreSQL 16, un schéma par service |
+| `redis-broker`, `redis-cache` | Deux instances Redis 7 (messages et cache) |
+
+La machine est gérée par AWS Elastic Beanstalk (EB), en mode « instance unique » (pas de répartiteur de charge), sur la plateforme « Docker sur Amazon Linux 2023 ». Il n'y a pas de nom de domaine : on accède à l'application par son adresse IP, avec un certificat TLS auto-signé.
+
+### 1.2 Chaîne de livraison
+
+```
+Développeur --git push--> GitHub (branche master)
+                              |  webhook (HTTP POST sur le port 8080)
+                              v
+                    Jenkins (EC2 distincte)
+                      1. Decide : quels fichiers ont changé ?
+                      2a. plan "full"  : zip -> S3 -> Elastic Beanstalk (tout le projet)
+                      2b. plan "<service>" : commande SSM -> l'instance remplace
+                          uniquement services/<service>/ et recrée uniquement ce conteneur
+                      2c. plan "none"  : rien à déployer (documentation, scripts)
+                              |
+                              v
+                    Instance Elastic Beanstalk (Docker Compose)
+```
+
+### 1.3 Vocabulaire
+
+* **EB** : Elastic Beanstalk, service AWS qui crée l'instance, installe le paquet applicatif et suit sa santé.
+* **Version d'application** : un paquet zip stocké sur S3 et enregistré dans EB sous une étiquette (`v-<numéro de build>-<commit>`).
+* **SSM** : AWS Systems Manager. Sert ici à exécuter une commande sur l'instance sans ouvrir de connexion SSH.
+* **Rôle IAM / profil d'instance** : identité donnée à une machine pour qu'elle appelle AWS sans clé secrète stockée dessus.
+* **Plan de déploiement** : résultat de l'étape « Decide » : `none`, `full` ou une liste de microservices.
+
+---
+
+## 2. Prérequis
+
+### 2.1 Comptes et accès
+
+* Un compte AWS dont vous êtes administrateur, avec un moyen de paiement valide.
+* Un compte GitHub avec les droits d'administration sur le dépôt (pour créer le webhook et pousser les commits).
+* Le dépôt GitHub du projet (public) : `https://github.com/<ORGANISATION_GITHUB>/<DEPOT>.git`. Le dépôt étant public, ni Jenkins ni l'instance n'ont besoin d'identifiants GitHub pour le lire. Si vous le rendez privé, il faudra ajouter des identifiants à Jenkins et modifier `deploy_service.sh` (voir la section 13.3).
+
+### 2.2 Outils sur votre poste
+
+| Outil | Usage | Vérification |
+|-------|-------|--------------|
+| AWS CLI v2 | Toutes les opérations AWS ci-dessous | `aws --version` |
+| `git` | Récupérer et pousser le code | `git --version` |
+| `python3` | Fabriquer le paquet zip | `python3 --version` |
+| `ssh` | Accès à la machine Jenkins | `ssh -V` |
+| `curl` | Tests HTTP | `curl --version` |
+
+Installez l'AWS CLI en suivant la documentation officielle d'AWS (« Installing or updating to the latest version of the AWS CLI »).
+
+### 2.3 Configurer l'AWS CLI
+
+Créez une clé d'accès pour un utilisateur IAM d'administration (section 3.1), puis :
+
+```bash
+aws configure
+# Saisir : clé d'accès, clé secrète, région eu-north-1, format de sortie json
+aws sts get-caller-identity
+```
+
+Résultat attendu : un JSON contenant `Account` (votre numéro de compte, noté ici `<ID_COMPTE_AWS>`) et l'identité de l'utilisateur. Si la commande échoue avec `InvalidClientTokenId`, la clé est fausse ou désactivée.
+
+Toutes les commandes de ce guide utilisent la région `eu-north-1` (Stockholm). Pour la changer, remplacez-la partout, y compris dans le `Jenkinsfile`.
+
+Bonne pratique : ne laissez jamais une clé d'accès dans un fichier du dépôt, dans un message ou dans un journal. Une clé qui a été partagée doit être désactivée et remplacée.
+
+---
+
+## 3. Compte AWS, utilisateur et rôles IAM
+
+### 3.1 Utilisateur d'administration
+
+Dans la console AWS : IAM, Utilisateurs, Créer un utilisateur. Donnez-lui les droits nécessaires à ce guide (Elastic Beanstalk, EC2, S3, IAM, SSM). Activez l'authentification multifacteur. Créez une clé d'accès pour l'AWS CLI.
+
+### 3.2 Rôles utilisés par Elastic Beanstalk
+
+Elastic Beanstalk a besoin de deux rôles.
+
+**Rôle de service** (utilisé par EB lui-même), nom conseillé `aws-elasticbeanstalk-service-role`, de confiance `elasticbeanstalk.amazonaws.com`, avec les politiques gérées `AWSElasticBeanstalkEnhancedHealth` et `AWSElasticBeanstalkManagedUpdatesCustomerRolePolicy`.
+
+**Rôle d'instance** (utilisé par la machine), nom `aws-elasticbeanstalk-ec2-role`, de confiance `ec2.amazonaws.com`, avec les politiques gérées `AWSElasticBeanstalkWebTier`, `AWSElasticBeanstalkMulticontainerDocker`, `AWSElasticBeanstalkWorkerTier` et `AmazonSSMManagedInstanceCore`. Cette dernière est indispensable : sans elle, le déploiement ciblé (section 10) ne peut pas atteindre l'instance.
+
+Fichier `trust-ec2.json` :
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [{
+    "Effect": "Allow",
+    "Principal": {"Service": "ec2.amazonaws.com"},
+    "Action": "sts:AssumeRole"
+  }]
+}
+```
+
+Création du rôle d'instance et de son profil :
+
+```bash
+aws iam create-role --role-name aws-elasticbeanstalk-ec2-role \
+  --assume-role-policy-document file://trust-ec2.json
+for p in AWSElasticBeanstalkWebTier AWSElasticBeanstalkMulticontainerDocker AWSElasticBeanstalkWorkerTier; do
+  aws iam attach-role-policy --role-name aws-elasticbeanstalk-ec2-role \
+    --policy-arn arn:aws:iam::aws:policy/$p
+done
+aws iam attach-role-policy --role-name aws-elasticbeanstalk-ec2-role \
+  --policy-arn arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore
+aws iam create-instance-profile --instance-profile-name aws-elasticbeanstalk-ec2-role
+aws iam add-role-to-instance-profile --instance-profile-name aws-elasticbeanstalk-ec2-role \
+  --role-name aws-elasticbeanstalk-ec2-role
+```
+
+Le rôle de service se crée de la même façon avec une relation de confiance `elasticbeanstalk.amazonaws.com`. Si ces rôles existent déjà dans le compte (créés par la console EB lors d'un projet précédent), réutilisez-les.
+
+État actuel à connaître : dans l'environnement de production décrit ici, les deux rôles existaient avant le projet et portent la politique large `PowerUserAccess`. Cela fonctionne mais dépasse le besoin. Remplacer cette politique par la liste ci-dessus est une amélioration de sécurité recommandée.
+
+### 3.3 Rôle de la machine Jenkins
+
+La machine Jenkins reçoit un rôle `jenkins-ec2-deploy-role` (profil d'instance `jenkins-ec2-deploy-profile`), de confiance `ec2.amazonaws.com`, avec :
+
+* `AmazonS3FullAccess` : déposer les paquets. Pour restreindre, limitez à votre bucket.
+* `AdministratorAccess-AWSElasticBeanstalk` : créer des versions et mettre à jour l'environnement.
+* Une politique en ligne `okoktinent-ssm-deploy-service` qui n'autorise l'exécution de commandes SSM que sur les instances de l'environnement de production :
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {"Sid": "RunShellDocument", "Effect": "Allow", "Action": "ssm:SendCommand",
+     "Resource": "arn:aws:ssm:<REGION>::document/AWS-RunShellScript"},
+    {"Sid": "OnlyProdEnvInstances", "Effect": "Allow", "Action": "ssm:SendCommand",
+     "Resource": "arn:aws:ec2:<REGION>:<ID_COMPTE_AWS>:instance/*",
+     "Condition": {"StringEquals": {"ssm:resourceTag/elasticbeanstalk:environment-name": "okoktinent-prod"}}},
+    {"Sid": "ReadCommandResults", "Effect": "Allow",
+     "Action": ["ssm:GetCommandInvocation", "ssm:ListCommandInvocations", "ssm:ListCommands"],
+     "Resource": "*"}
+  ]
+}
+```
+
+Création :
+
+```bash
+aws iam create-role --role-name jenkins-ec2-deploy-role --assume-role-policy-document file://trust-ec2.json
+aws iam attach-role-policy --role-name jenkins-ec2-deploy-role --policy-arn arn:aws:iam::aws:policy/AmazonS3FullAccess
+aws iam attach-role-policy --role-name jenkins-ec2-deploy-role --policy-arn arn:aws:iam::aws:policy/AdministratorAccess-AWSElasticBeanstalk
+aws iam put-role-policy --role-name jenkins-ec2-deploy-role \
+  --policy-name okoktinent-ssm-deploy-service --policy-document file://ssm-deploy-service.json
+aws iam create-instance-profile --instance-profile-name jenkins-ec2-deploy-profile
+aws iam add-role-to-instance-profile --instance-profile-name jenkins-ec2-deploy-profile --role-name jenkins-ec2-deploy-role
+```
+
+Avantage de ce montage : aucune clé AWS n'est enregistrée dans Jenkins. La machine obtient des droits temporaires par son profil.
+
+Contrôle : depuis la machine Jenkins, une commande SSM visant la machine Jenkins elle-même doit être refusée (`AccessDeniedException`), car elle n'a pas l'étiquette de l'environnement de production.
+
+---
+
+## 4. Réseau : groupes de sécurité et adresses IP fixes
+
+### 4.1 Ports à ouvrir
+
+| Machine | Port | Ouvert à | Raison |
+|---------|------|----------|--------|
+| Application | 80 | Internet (`0.0.0.0/0`) | Redirection vers HTTPS |
+| Application | 443 | Internet | API, documentation Swagger |
+| Application | 22 | Votre adresse IP uniquement (recommandé) | Administration SSH. Par défaut EB l'ouvre à tous ; restreignez-le. |
+| Jenkins | 22 | Votre adresse IP | Administration |
+| Jenkins | 8080 | Plages d'adresses des webhooks GitHub, plus votre IP | Interface Jenkins et réception du webhook |
+
+Le groupe de sécurité de l'application est créé par Elastic Beanstalk. La règle du port 443 est ajoutée par le fichier `okoktinent/.ebextensions/03_https_security_group.config` du dépôt : ne la créez pas à la main.
+
+### 4.2 Ouvrir le port 8080 de Jenkins aux webhooks GitHub
+
+GitHub publie la liste de ses adresses d'envoi de webhooks :
+
+```bash
+curl -s https://api.github.com/meta | python3 -c "import json,sys; print('\n'.join(x for x in json.load(sys.stdin)['hooks'] if ':' not in x))"
+```
+
+La commande affiche les plages IPv4. Pour chacune, ajoutez une règle d'entrée sur le groupe de sécurité de Jenkins :
+
+```bash
+aws ec2 authorize-security-group-ingress --group-id <SG_JENKINS> \
+  --protocol tcp --port 8080 --cidr <PLAGE_GITHUB>
+```
+
+Ajoutez aussi votre propre adresse pour utiliser l'interface : `--cidr <VOTRE_IP>/32`. GitHub peut changer ses plages : si les livraisons automatiques cessent de partir, relancez cette étape.
+
+### 4.3 Adresse IP fixe pour Jenkins
+
+Sans adresse fixe, l'IP de Jenkins change à chaque redémarrage et le webhook casse.
+
+```bash
+aws ec2 allocate-address --domain vpc \
+  --tag-specifications 'ResourceType=elastic-ip,Tags=[{Key=Name,Value=okoktinent-jenkins}]'
+aws ec2 associate-address --instance-id <ID_INSTANCE_JENKINS> --allocation-id <ID_ALLOCATION>
+```
+
+Notez l'adresse obtenue : `<IP_JENKINS>`.
+
+L'adresse de l'application est créée automatiquement par Elastic Beanstalk en mode instance unique. Elle reste la même tant que l'environnement n'est pas recréé : si vous supprimez puis recréez l'environnement, l'adresse change et il faut prévenir l'équipe frontend. Pour la figer, allouez vous-même une adresse élastique et associez-la à l'instance après chaque recréation.
+
+---
+
+## 5. Stockage des livrables : le bucket S3
+
+Les paquets zip transitent par un bucket S3. Choisissez un nom unique au monde, par exemple `okoktinent-eb-artifacts-<ID_COMPTE_AWS>`.
+
+```bash
+aws s3api create-bucket --bucket <BUCKET_ARTEFACTS> --region eu-north-1 \
+  --create-bucket-configuration LocationConstraint=eu-north-1
+aws s3api put-bucket-versioning --bucket <BUCKET_ARTEFACTS> --versioning-configuration Status=Enabled
+aws s3api put-bucket-encryption --bucket <BUCKET_ARTEFACTS> \
+  --server-side-encryption-configuration '{"Rules":[{"ApplyServerSideEncryptionByDefault":{"SSEAlgorithm":"AES256"}}]}'
+aws s3api put-public-access-block --bucket <BUCKET_ARTEFACTS> \
+  --public-access-block-configuration BlockPublicAcls=true,IgnorePublicAcls=true,BlockPublicPolicy=true,RestrictPublicBuckets=true
+```
+
+Contrôle : `aws s3api get-bucket-versioning --bucket <BUCKET_ARTEFACTS>` renvoie `Enabled`. Reportez le nom du bucket dans la variable `S3_BUCKET` du fichier `okoktinent/Jenkinsfile`.
+
+---
+
+## 6. Le paquet applicatif et ses scripts d'installation
+
+### 6.1 Contenu du dépôt utile au déploiement
+
+Tout se trouve dans le dossier `okoktinent/` du dépôt :
+
+| Élément | Rôle |
+|---------|------|
+| `docker-compose.yml` | Définit les conteneurs. EB le lance sur l'instance |
+| `.ebextensions/01_swap_and_system.config` | Crée 2 Go de mémoire d'échange (swap) : l'instance n'a que 2 Go de RAM |
+| `.ebextensions/02_beanstalk_settings.config` | Adresse de contrôle de santé `/healthz`, disque 30 Go gp3, variables d'environnement par défaut |
+| `.ebextensions/03_https_security_group.config` | Ouvre le port 443 |
+| `.platform/hooks/predeploy/01_prepare_env_and_keys.sh` | Génère les clés JWT et le fichier `.env` des secrets (section 6.3) |
+| `.platform/hooks/postdeploy/01_migrate_and_views.sh` | Migrations, comptes de départ, vues de la base (section 6.4) |
+| `infra/scripts/package_eb.sh` | Fabrique le zip |
+| `infra/nginx/` | Image de la passerelle, certificat auto-signé |
+| `Jenkinsfile`, `infra/scripts/*.sh` | Pipeline de livraison |
+
+### 6.2 Fabriquer le paquet
+
+```bash
+cd okoktinent
+./infra/scripts/package_eb.sh
+```
+
+Le script produit `okoktinent-eb-bundle.zip` en excluant les dossiers `.git`, `keys`, `certs`, les fichiers `.env` et les caches. Il conserve les droits d'exécution des fichiers `.sh` : un zip fabriqué autrement (par exemple en cliquant droit dans un explorateur de fichiers) perd ces droits et les scripts d'installation échouent.
+
+### 6.3 Ce que fait le script `predeploy`
+
+Il s'exécute sur l'instance avant chaque démarrage de l'application :
+
+1. Il conserve la paire de clés RSA 2048 qui signe les jetons JWT si elle existe déjà dans `/var/app/current/infra/keys/`, sinon il en génère une. Ainsi un redéploiement ne déconnecte pas tous les utilisateurs.
+2. Il construit le fichier `.env` en repartant de l'ancien, puis applique par-dessus les variables saisies dans la configuration d'Elastic Beanstalk.
+3. Il génère tout secret manquant : mots de passe de la base et des cinq rôles de service, mots de passe Redis, clés secrètes Django, jeton inter-services, secrets des webhooks de paiement, mot de passe de l'administrateur de départ, clé d'application de départ (`BOOTSTRAP_APP_KEY`, de la forme `ok_app_...`).
+4. À la toute première exécution, il écrit les identifiants de départ une seule fois dans `/var/log/eb-engine.log`.
+
+Aucun secret n'est donc dans le dépôt : ils naissent sur l'instance.
+
+### 6.4 Ce que fait le script `postdeploy`
+
+Il s'exécute après le démarrage des conteneurs :
+
+1. Il attend que PostgreSQL réponde.
+2. Il réaligne les mots de passe des rôles `svc_auth`, `svc_boutique`, `svc_paiement`, `svc_livraison`, `svc_notification` et `ia_readonly` sur ceux du `.env` (le disque de la base survit aux redéploiements et pourrait avoir d'anciens mots de passe).
+3. Il applique les migrations de chaque service.
+4. Il crée le compte administrateur et la clé d'application de départ (`seed_admin`, `seed_bootstrap_app_key`).
+5. Il crée les vues de lecture seule pour le module d'IA (`infra/postgres/create_ia_views.sql`).
+
+---
+
+## 7. Créer l'environnement Elastic Beanstalk
+
+À faire une seule fois.
+
+### 7.1 Application
+
+```bash
+aws elasticbeanstalk create-application --application-name okoktinent --region eu-north-1
+```
+
+### 7.2 Première version
+
+```bash
+cd okoktinent && ./infra/scripts/package_eb.sh && cd ..
+aws s3 cp okoktinent/okoktinent-eb-bundle.zip s3://<BUCKET_ARTEFACTS>/v-0-initial.zip --region eu-north-1
+aws elasticbeanstalk create-application-version --application-name okoktinent \
+  --version-label v-0-initial \
+  --source-bundle S3Bucket=<BUCKET_ARTEFACTS>,S3Key=v-0-initial.zip --region eu-north-1
+```
+
+### 7.3 Paire de clés SSH
+
+Si vous n'en avez pas :
+
+```bash
+aws ec2 create-key-pair --key-name <NOM_CLE_EC2> --query KeyMaterial --output text > <NOM_CLE_EC2>.pem
+chmod 400 <NOM_CLE_EC2>.pem
+```
+
+Rangez le fichier `.pem` hors du dépôt. Il ouvre la machine Jenkins et l'instance applicative.
+
+### 7.4 Environnement
+
+Cherchez d'abord le nom exact de la plateforme disponible. Au moment de la rédaction : `64bit Amazon Linux 2023 v4.15.2 running Docker`.
+
+```bash
+aws elasticbeanstalk list-available-solution-stacks --region eu-north-1 \
+  --query "SolutionStacks[?contains(@,'Amazon Linux 2023') && contains(@,'Docker')]" --output text
+```
+
+Puis :
+
+```bash
+aws elasticbeanstalk create-environment --region eu-north-1 \
+  --application-name okoktinent --environment-name okoktinent-prod \
+  --solution-stack-name "<NOM_PLATEFORME>" --version-label v-0-initial \
+  --option-settings \
+    Namespace=aws:elasticbeanstalk:environment,OptionName=EnvironmentType,Value=SingleInstance \
+    Namespace=aws:elasticbeanstalk:environment,OptionName=ServiceRole,Value=aws-elasticbeanstalk-service-role \
+    Namespace=aws:autoscaling:launchconfiguration,OptionName=IamInstanceProfile,Value=aws-elasticbeanstalk-ec2-role \
+    Namespace=aws:autoscaling:launchconfiguration,OptionName=InstanceType,Value=t3.small \
+    Namespace=aws:autoscaling:launchconfiguration,OptionName=EC2KeyName,Value=<NOM_CLE_EC2>
+```
+
+Valeurs retenues et pourquoi :
+
+* `SingleInstance` : une seule machine, coût minimal, convient à une démonstration. Pas de haute disponibilité.
+* `t3.small` : 2 vCPU, 2 Go de RAM. C'est juste pour dix conteneurs (environ 600 Mo restent libres) ; le swap de 2 Go créé par `.ebextensions` sert de filet. Pour une charge réelle, passez à `t3.medium` (changer `InstanceType` puis redéployer).
+
+La création dure environ 5 minutes. Suivi :
+
+```bash
+aws elasticbeanstalk describe-environments --environment-names okoktinent-prod --region eu-north-1 \
+  --query 'Environments[0].[Status,Health,CNAME]' --output text
+```
+
+On attend `Ready` et `Green`. Si l'état reste `Red` ou `Severe`, voir la section 12 et lisez les événements : `aws elasticbeanstalk describe-events --environment-name okoktinent-prod --max-items 20`.
+
+---
+
+## 8. Premier démarrage et vérification
+
+### 8.1 Adresse de l'application
+
+```bash
+aws elasticbeanstalk describe-environment-resources --environment-name okoktinent-prod --region eu-north-1 \
+  --query 'EnvironmentResources.Instances[0].Id' --output text      # identifiant de l'instance
+aws ec2 describe-instances --instance-ids <ID_INSTANCE_APP> \
+  --query 'Reservations[0].Instances[0].PublicIpAddress' --output text   # adresse <IP_APP>
+```
+
+### 8.2 Tests depuis l'extérieur
+
+```bash
+curl -k https://<IP_APP>/healthz
+```
+
+Réponse attendue : un code 200. L'option `-k` est nécessaire car le certificat est auto-signé : un navigateur affichera un avertissement qu'il faut accepter en connaissance de cause. La documentation interactive est à `https://<IP_APP>/docs/`.
+
+Si votre réseau local bloque ces appels (portail captif d'entreprise ou d'hôtel), passez par SSM, qui ne dépend pas de l'accès direct :
+
+```bash
+aws ssm send-command --region eu-north-1 --instance-ids <ID_INSTANCE_APP> \
+  --document-name AWS-RunShellScript \
+  --parameters 'commands=["curl -sk -o /dev/null -w %{http_code} https://localhost/healthz"]' \
+  --query Command.CommandId --output text
+aws ssm get-command-invocation --region eu-north-1 --command-id <ID_COMMANDE> \
+  --instance-id <ID_INSTANCE_APP> --query '[Status,StandardOutputContent]' --output text
+```
+
+### 8.3 Récupérer les identifiants de départ
+
+Ils sont dans le fichier `.env` de l'instance. Lisez-les par SSM ou par SSH et rangez-les dans un gestionnaire de mots de passe, jamais dans le dépôt :
+
+```bash
+sudo grep -E '^(SEED_ADMIN_TELEPHONE|SEED_ADMIN_PASSWORD|BOOTSTRAP_APP_KEY)=' /var/app/current/.env
+```
+
+* `SEED_ADMIN_TELEPHONE` et `SEED_ADMIN_PASSWORD` : compte administrateur.
+* `BOOTSTRAP_APP_KEY` : clé d'application de départ, à envoyer dans l'en-tête `X-App-Key` pour se connecter la première fois.
+
+### 8.4 Parcours de contrôle complet
+
+Le script `smoke_admin_flow.sh` rejoue le parcours : connexion de l'administrateur avec la clé de départ, création d'une nouvelle clé d'application, appel d'un point de chaque service, et refus (401 ou 403) sans clé. Sur l'instance :
+
+```bash
+cd /var/app/current && BASE=https://localhost ./infra/scripts/smoke_admin_flow.sh /var/app/current/.env
+```
+
+Toutes les lignes doivent commencer par `OK`. Une ligne `FAIL` indique le point précis en erreur.
+
+### 8.5 Donner l'accès à l'équipe frontend
+
+1. Se connecter comme administrateur avec la clé de départ (`POST /api/v1/auth/login`).
+2. Créer une clé dédiée au frontend (`POST /api/v1/admin/app-keys`) et la transmettre par un canal sûr. La valeur n'est affichée qu'à la création.
+3. Ne jamais donner la clé de départ à l'équipe frontend.
+
+---
+
+## 9. Jenkins : serveur, droits, pipeline et webhook
+
+### 9.1 Machine
+
+Une instance EC2 distincte de l'application : Amazon Linux 2023, type `m7i-flex.large` (une taille plus petite suffit pour ce pipeline), même paire de clés, le profil d'instance `jenkins-ec2-deploy-profile`.
+
+```bash
+AMI=$(aws ssm get-parameter --region eu-north-1 \
+  --name /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64 \
+  --query Parameter.Value --output text)
+aws ec2 run-instances --region eu-north-1 --image-id "$AMI" --instance-type <TYPE_INSTANCE> \
+  --key-name <NOM_CLE_EC2> --security-group-ids <SG_JENKINS> \
+  --iam-instance-profile Name=jenkins-ec2-deploy-profile \
+  --block-device-mappings 'DeviceName=/dev/xvda,Ebs={VolumeSize=30,VolumeType=gp3}' \
+  --tag-specifications 'ResourceType=instance,Tags=[{Key=Name,Value=okoktinent-jenkins}]'
+```
+
+Le groupe de sécurité `<SG_JENKINS>` (créé avant avec `aws ec2 create-security-group`) doit suivre la section 4. Associez l'adresse fixe (4.3).
+
+### 9.2 Installation de Jenkins
+
+Connexion : `ssh -i <NOM_CLE_EC2>.pem ec2-user@<IP_JENKINS>`. Installez Java 21, Git, puis Jenkins en suivant la documentation officielle (jenkins.io, page « Installing Jenkins », section Red Hat/Fedora : ajout du dépôt et de la clé de signature). En résumé :
+
+```bash
+sudo dnf install -y java-21-amazon-corretto-headless git
+sudo wget -O /etc/yum.repos.d/jenkins.repo https://pkg.jenkins.io/redhat-stable/jenkins.repo
+sudo rpm --import https://pkg.jenkins.io/redhat-stable/jenkins.io-2023.key   # clé : vérifier sur jenkins.io
+sudo dnf install -y jenkins
+sudo systemctl enable --now jenkins
+```
+
+Version en service : Jenkins 2.580.3, Java 21, Git 2.50, AWS CLI v2 préinstallé sur Amazon Linux 2023. Vérifiez que `aws sts get-caller-identity` répond depuis la machine sans configuration : c'est le profil d'instance qui répond.
+
+Si l'adresse `http://<IP_JENKINS>:8080` ne répond pas : `sudo systemctl status jenkins` et `sudo journalctl -u jenkins -n 50`, puis revérifiez le groupe de sécurité.
+
+### 9.3 Configuration initiale
+
+1. Ouvrir `http://<IP_JENKINS>:8080`. Mot de passe initial : `sudo cat /var/lib/jenkins/secrets/initialAdminPassword`.
+2. Installer les modules suggérés, plus : `GitHub`, `Pipeline` (`workflow-aggregator`) et `Matrix Authorization Strategy`.
+3. Créer votre compte administrateur.
+4. Gérer Jenkins, Sécurité, Autorisation : choisir « Project-based Matrix Authorization Strategy ». Donner tous les droits à votre compte administrateur et uniquement `Overall/Read` aux autres.
+
+### 9.4 Le job
+
+Nouvel élément, type Pipeline, nom `okoktinent`.
+
+* Section Pipeline : « Pipeline script from SCM », SCM `Git`, URL du dépôt, branche `*/master`, chemin du script `okoktinent/Jenkinsfile`.
+* **Décocher « Lightweight checkout »**. Sinon le build échoue avec « Unable to find okoktinent/Jenkinsfile », car le script est dans un sous-dossier et le pipeline a besoin de tout le dépôt (le script `classify_changes.sh` appelle `git diff`).
+* Déclencheur : « GitHub hook trigger for GITScm polling ».
+* Paramètre `SERVICE` : déclaré par le `Jenkinsfile`, il apparaît après la première exécution.
+
+### 9.5 Webhook GitHub
+
+Dépôt GitHub, Settings, Webhooks, Add webhook :
+
+* Payload URL : `http://<IP_JENKINS>:8080/github-webhook/`
+* Content type : `application/json`
+* Événement : « Just the push event »
+
+Après l'enregistrement, GitHub envoie un test : l'onglet « Recent Deliveries » doit montrer un code 200. Un délai d'attente ou un échec de connexion signale presque toujours un port 8080 fermé pour les adresses de GitHub (section 4.2).
+
+### 9.6 Compte restreint pour un développeur
+
+Pour qu'un développeur lance et suive des builds sans pouvoir modifier la configuration :
+
+1. Gérer Jenkins, Utilisateurs, créer l'utilisateur (par exemple `dev-backend`).
+2. Droits globaux : `Overall/Read` seulement.
+3. Dans le job `okoktinent`, Configurer, « Enable project-based security » : ajouter l'utilisateur avec `Read`, `Build`, `Cancel`, `Workspace`.
+
+Contrôle à faire : avec ce compte, `/manage`, `/script`, `/credentials` et `/job/okoktinent/configure` doivent répondre 403.
+
+### 9.7 Premier build
+
+1. Lancer le job (il s'exécute en mode `auto`). Ce premier build n'a pas de commit précédent : l'étape `Decide` compare avec `HEAD~1` et peut conclure `none`, ce qui est normal.
+2. Relancer avec `Build with Parameters`, `SERVICE=full`. Le déploiement complet se déroule (environ 5 à 8 minutes).
+
+---
+
+## 10. Livraison continue au quotidien
+
+### 10.1 Règles de décision
+
+Le script `okoktinent/infra/scripts/classify_changes.sh <commit_base> <commit_cible>` lit la liste des fichiers modifiés et affiche une ligne :
+
+| Fichiers modifiés | Plan | Effet |
+|-------------------|------|-------|
+| Uniquement dans `okoktinent/services/<nom>/` | `<nom>` (ou plusieurs noms) | Seul ce microservice est reconstruit et recréé |
+| `okoktinent/shared/`, `docker-compose.yml`, `infra/` (hors `infra/scripts/`), `.platform/`, `.ebextensions/`, ou tout autre fichier du dossier `okoktinent/` | `full` | Déploiement Elastic Beanstalk complet : tous les conteneurs sont recréés |
+| Seulement `Jenkinsfile`, `Makefile`, `README.md`, `FRONTEND_GUIDE.md`, `infra/scripts/`, documentation hors du dossier `okoktinent/` | `none` | Aucun déploiement |
+
+Le commit de base est le dernier build réussi. On peut aussi forcer le plan à la main avec le paramètre `SERVICE` (`full` ou le nom d'un service).
+
+### 10.2 Plan `full`
+
+1. `package_eb.sh` fabrique le zip.
+2. Envoi sur S3 sous le nom `v-<numéro de build>-<commit court>.zip`.
+3. `create-application-version` enregistre cette version, puis `update-environment` la déploie.
+
+Pendant ce déploiement, EB rejoue le `predeploy`, recrée les conteneurs et rejoue le `postdeploy`.
+
+### 10.3 Plan ciblé
+
+`infra/scripts/deploy_service.sh <service>` agit, par SSM, sur l'unique instance de l'environnement :
+
+1. Télécharge l'archive du commit sur GitHub (dépôt public) et en extrait uniquement `services/<service>/`.
+2. Remplace uniquement ce dossier dans `/var/app/current` (`rsync --delete`).
+3. `docker compose build <service>` puis `docker compose up -d --no-deps --force-recreate <service>` : les autres conteneurs ne sont pas touchés. Pour `notification`, le conteneur `notif-worker`, qui partage la même image, est recréé avec lui.
+4. Attend jusqu'à deux minutes que le conteneur soit `healthy`, puis lance les migrations de ce service.
+5. Affiche les journaux de la commande en masquant les valeurs `PASSWORD`, `KEY`, `SECRET`.
+
+Limite connue à retenir : le déploiement ciblé modifie le dossier `/var/app/current` de l'instance sans passer par Elastic Beanstalk. Un déploiement complet ultérieur repart du paquet, donc du dépôt : il n'y a pas de dérive tant que tout passe par git.
+
+### 10.4 Procédure d'un développeur
+
+1. Créer une branche depuis `develop` : `feature/<module>-<sujet>`.
+2. Coder, lancer les tests (`make test-all`) et le contrôle du contrat d'API (`make openapi-check`).
+3. Ouvrir une demande de fusion vers `develop`.
+4. Une fois validée, `develop` est fusionnée dans `master` : c'est cette fusion qui déclenche le webhook. Les règles de branches sont décrites dans `CONTRIBUTING_GIT.md`.
+5. Suivre le build dans Jenkins : la ligne « Plan de déploiement » indique ce qui sera fait.
+
+### 10.5 Vérifier après un déploiement
+
+```bash
+aws elasticbeanstalk describe-environments --environment-names okoktinent-prod --region eu-north-1 \
+  --query 'Environments[0].[VersionLabel,Health]' --output text
+```
+
+Puis le test `/healthz` et, si l'API a changé, `smoke_admin_flow.sh` (section 8.4).
+
+---
+
+## 11. Exploitation
+
+### 11.1 Se connecter à l'instance sans SSH
+
+```bash
+aws ssm start-session --target <ID_INSTANCE_APP> --region eu-north-1
+```
+
+Cette commande demande le plugin « Session Manager » de l'AWS CLI (installation décrite dans la documentation d'AWS). À défaut, utilisez SSH avec la clé `.pem`, ou `aws ssm send-command` pour une commande isolée (section 8.2).
+
+### 11.2 Journaux
+
+| Besoin | Commande (sur l'instance) |
+|--------|---------------------------|
+| État des conteneurs | `cd /var/app/current && sudo docker compose ps` |
+| Journal d'un service | `sudo docker logs --tail 100 current-<service>-1` |
+| Déploiement EB | `sudo tail -n 100 /var/log/eb-engine.log` |
+| Hooks | `sudo tail -n 100 /var/log/eb-hooks.log` |
+
+### 11.3 Redémarrer un service
+
+```bash
+cd /var/app/current && sudo docker compose restart <service>
+```
+
+### 11.4 Retour arrière
+
+* Déploiement complet : redéployer une ancienne version, qui reste enregistrée dans EB :
+  ```bash
+  aws elasticbeanstalk describe-application-versions --application-name okoktinent --region eu-north-1 \
+    --query 'ApplicationVersions[].[VersionLabel,DateCreated]' --output text
+  aws elasticbeanstalk update-environment --environment-name okoktinent-prod \
+    --version-label <ANCIENNE_VERSION> --region eu-north-1
+  ```
+* Déploiement ciblé : le plus propre est d'annuler le commit fautif (`git revert <commit>`), de pousser, et de laisser Jenkins redéployer. En urgence, depuis une machine ayant les droits SSM : `SHA=<ancien_commit> ./okoktinent/infra/scripts/deploy_service.sh <service>`.
+
+Attention : les migrations de base de données ne sont pas annulées par un retour arrière du code. Une migration qui supprime une colonne exige une correction de la base à part.
+
+### 11.5 Sauvegarde de la base
+
+Aucune sauvegarde automatique n'est en place à la date de rédaction : c'est le principal risque d'exploitation restant. Pour une copie manuelle, sur l'instance :
+
+```bash
+cd /var/app/current
+sudo docker compose exec -T postgres sh -c 'pg_dump -U "$POSTGRES_USER" "$POSTGRES_DB"' | gzip > /tmp/okoktinent-$(date +%F).sql.gz
+aws s3 cp /tmp/okoktinent-$(date +%F).sql.gz s3://<BUCKET_SAUVEGARDES>/
+```
+
+Cette procédure n'a pas été exécutée sur l'environnement de production au moment de la rédaction : testez-la, y compris une restauration sur une machine vierge, avant de vous y fier. Le rôle d'instance doit avoir le droit d'écrire dans le bucket choisi.
+
+### 11.6 Changer un secret
+
+* Mot de passe d'un service (`SVC_<SERVICE>_DB_PASS`), mots de passe Redis, clés secrètes Django : définir la nouvelle valeur comme propriété d'environnement dans EB (`aws elasticbeanstalk update-environment --option-settings Namespace=aws:elasticbeanstalk:application:environment,OptionName=<NOM>,Value=<VALEUR>`), car le `predeploy` applique ces propriétés par-dessus le `.env`. Le `postdeploy` réaligne alors les rôles de base `svc_*`. Après un changement de configuration, lancez un déploiement complet : un simple changement de configuration d'EB peut laisser le dossier de travail de l'instance incohérent.
+* `POSTGRES_PASSWORD` (compte administrateur de la base) : ne pas le changer sans exécuter d'abord `ALTER ROLE postgres WITH PASSWORD '<NOUVEAU>'` dans la base. Le `postdeploy` ne le réaligne pas.
+* Clé d'application d'un client : la faire pivoter par l'API (`POST /api/v1/admin/app-keys/{id}/rotate`) plutôt que par le `.env`.
+* Mot de passe administrateur : par l'API (`POST /api/v1/auth/change-password`).
+* Une clé AWS, un jeton GitHub ou un mot de passe qui a été diffusé en clair : désactivez-le chez le fournisseur sans attendre, puis créez-en un nouveau.
+
+### 11.7 Coût
+
+Deux instances EC2 en marche (application et Jenkins) plus du stockage : arrêter Jenkins entre deux livraisons réduit la facture mais suspend la livraison automatique. Surveillez la facture dans AWS Billing et créez une alerte budgétaire.
+
+---
+
+## 12. Incidents rencontrés et remèdes
+
+Ces incidents sont réellement arrivés pendant le déploiement initial. Ils servent de guide de diagnostic.
+
+| Symptôme | Cause | Remède |
+|----------|-------|--------|
+| Les conteneurs Celery ne démarrent pas, erreur `kombu`/`redis` à l'import | Versions incompatibles de `redis` et `kombu` | Versions bornées dans les `requirements.txt` : `redis>=5,<6`, `kombu>=5.4,<5.6` |
+| `password authentication failed for user "svc_..."` après un redéploiement | Le disque de la base survit, mais le `.env` a de nouveaux mots de passe | Le `postdeploy` fait `ALTER ROLE` à chaque déploiement. Si l'erreur persiste, relancer un déploiement complet |
+| Erreur 400 « Invalid HTTP_HOST header » | Le service reçoit un nom d'hôte non listé dans `DJANGO_ALLOWED_HOSTS` | Nginx transmet `Host: nginx` (valeur déjà dans la liste). Ne pas mettre `*` : Django le refuse en production |
+| Le conteneur d'un service plante au démarrage sur un import circulaire | Gestionnaire d'exceptions importé trop tôt | Import déplacé dans la fonction (corrigé dans le code) |
+| Swagger (`/docs/`) répond 500 ou schémas vides | Les réglages de la documentation n'étaient pas rechargés (cache interne de Django REST Framework) | La fonction `reload_drf_settings` est appelée à la fin de chaque `settings.py` |
+| `/docs/` répond 500 | Directive `alias` Nginx mal formée | Remplacée par `root` et `rewrite ... break` dans `routes.conf.template` |
+| Un service est `unhealthy` juste après un déploiement ; la vue plante à l'import | Erreur de syntaxe Python (étoile en trop devant un appel) dans `auth/views.py` | Corrigé. Réflexe : reproduire en local et lire `docker logs current-<service>-1` |
+| Après un changement de configuration EB, l'application ne répond plus | Le dossier de travail `/var/app/staging` est incohérent | Lancer un déploiement complet (`SERVICE=full`) |
+| Build Jenkins en échec : « Unable to find okoktinent/Jenkinsfile » | « Lightweight checkout » activé | Le décocher (section 9.4) |
+| Le build ne déploie rien alors qu'un service a changé | Pas de build réussi précédent, comparaison avec `HEAD~1` | Relancer avec `SERVICE=<nom>` ou `full` |
+| Un déploiement complet recrée tous les conteneurs alors qu'un seul service a changé | Le plan était `full` (fichier hors `services/` modifié) | Normal. Pour éviter cela, ne modifier qu'un dossier `services/<nom>/` par commit |
+| `curl` vers l'application bloqué ou intercepté depuis votre poste | Portail captif ou filtrage du réseau local | Tester par SSM (section 8.2) ou changer de réseau |
+| Le webhook GitHub reste en attente | Port 8080 de Jenkins fermé aux adresses de GitHub | Section 4.2 |
+
+---
+
+## 13. Annexes
+
+### 13.1 Variables d'environnement (noms seulement)
+
+Définies par défaut dans `.ebextensions/02_beanstalk_settings.config` et complétées par le `predeploy` :
+
+`DJANGO_ENV`, `DJANGO_DEBUG`, `DJANGO_ALLOWED_HOSTS`, `NGINX_HOST_PORT`, `NGINX_HTTPS_PORT`, `HTTPS_ENABLED`, `TLS_MODE`, `CORS_ALLOW_ORIGIN`, `APP_KEY_REQUIRED_ON_LOGIN`, `PAYMENT_MODE`, `SMS_PROVIDER`, `SMS_SENDER_ID`, `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_HOST`, `POSTGRES_PORT`, `SEED_ADMIN_TELEPHONE`, `SEED_ADMIN_NOM`.
+
+Générées au premier déploiement (secrets) : `POSTGRES_PASSWORD`, `SVC_AUTH_DB_PASS`, `SVC_BOUTIQUE_DB_PASS`, `SVC_PAIEMENT_DB_PASS`, `SVC_LIVRAISON_DB_PASS`, `SVC_NOTIFICATION_DB_PASS`, `IA_READONLY_DB_PASS`, `REDIS_BROKER_PASSWORD`, `REDIS_CACHE_PASSWORD`, `DJANGO_SECRET_KEY_AUTH`, `DJANGO_SECRET_KEY_BOUTIQUE`, `DJANGO_SECRET_KEY_PAIEMENT`, `DJANGO_SECRET_KEY_LIVRAISON`, `DJANGO_SECRET_KEY_NOTIFICATION`, `INTERNAL_SERVICE_TOKEN`, `MOMO_WEBHOOK_SECRET`, `OM_WEBHOOK_SECRET`, `SANDBOX_WEBHOOK_SECRET`, `APP_KEY_PEPPER`, `BOOTSTRAP_APP_KEY`, `SEED_ADMIN_PASSWORD`.
+
+Valeurs de production à connaître : `SMS_PROVIDER=CONSOLE` (les SMS ne sont pas réellement envoyés, ils sont écrits dans les journaux), `PAYMENT_MODE=SANDBOX` (aucun vrai paiement), `CORS_ALLOW_ORIGIN=*` (à restreindre à l'origine du frontend dès qu'elle est connue). Ces trois points sont à traiter avant une mise en service réelle.
+
+### 13.2 Commandes de référence
+
+| Action | Commande |
+|--------|----------|
+| Tester en local | `cd okoktinent && make test-all` |
+| Contrôler le contrat d'API | `make openapi-check` |
+| Fabriquer le paquet | `./infra/scripts/package_eb.sh` |
+| Déployer un service | `SHA=<commit> ./infra/scripts/deploy_service.sh <service>` |
+| Prévoir le plan d'un push | `./infra/scripts/classify_changes.sh <commit_base> <commit_cible>` |
+| État de l'environnement | `aws elasticbeanstalk describe-environments --environment-names okoktinent-prod` |
+
+### 13.3 Si le dépôt devient privé
+
+`deploy_service.sh` télécharge l'archive de `codeload.github.com` sans identifiant. Pour un dépôt privé, il faudrait fournir à l'instance un jeton en lecture seule (stocké dans AWS Secrets Manager ou le magasin de paramètres SSM, jamais en clair dans le script), et Jenkins aurait besoin d'identifiants pour cloner. Cette modification n'est pas faite.
+
+### 13.4 Table de correspondance (hors dépôt)
+
+Les valeurs suivantes ne figurent pas dans ce document ; le propriétaire du projet les conserve dans un fichier non versionné :
+
+`<ID_COMPTE_AWS>`, `<BUCKET_ARTEFACTS>`, `<IP_APP>`, `<ID_INSTANCE_APP>`, `<IP_JENKINS>`, `<ID_INSTANCE_JENKINS>`, `<SG_JENKINS>`, `<NOM_CLE_EC2>` et le chemin du fichier `.pem`, `<ORGANISATION_GITHUB>/<DEPOT>`, ainsi que tous les identifiants et clés (administrateur de l'application, clé de départ, comptes Jenkins).
+
+Le fichier du dépôt `HANDOVER_DEV.md` donne le mode d'emploi côté développeur et les règles de transmission.

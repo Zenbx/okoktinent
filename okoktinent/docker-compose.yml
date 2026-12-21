@@ -238,6 +238,9 @@ services:
       POSTGRES_PASSWORD: ${SVC_NOTIFICATION_DB_PASS:-CHANGE_ME_NOTIF_PASS}
       DB_SCHEMA: schema_notification
       SMS_PROVIDER: ${SMS_PROVIDER:-CONSOLE}
+      EMAIL_PROVIDER: ${EMAIL_PROVIDER:-CONSOLE}
+      EMAIL_HOST_USER: ${EMAIL_HOST_USER:-}
+      EMAIL_HOST_PASSWORD: ${EMAIL_HOST_PASSWORD:-}
     volumes:
       - ./infra/keys:/run/secrets_dev:ro
     depends_on:
@@ -266,6 +269,9 @@ services:
       POSTGRES_PASSWORD: ${SVC_NOTIFICATION_DB_PASS:-CHANGE_ME_NOTIF_PASS}
       DB_SCHEMA: schema_notification
       SMS_PROVIDER: ${SMS_PROVIDER:-CONSOLE}
+      EMAIL_PROVIDER: ${EMAIL_PROVIDER:-CONSOLE}
+      EMAIL_HOST_USER: ${EMAIL_HOST_USER:-}
+      EMAIL_HOST_PASSWORD: ${EMAIL_HOST_PASSWORD:-}
     depends_on:
       notification: { condition: service_healthy }
       redis-broker: { condition: service_healthy }

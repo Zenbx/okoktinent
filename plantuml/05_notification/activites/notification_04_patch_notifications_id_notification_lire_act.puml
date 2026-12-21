@@ -1,0 +1,30 @@
+@startuml
+skinparam shadowing false
+skinparam ActivityBackgroundColor #FFFFFF
+skinparam ActivityBorderColor #444444
+skinparam ArrowColor #444444
+title Activité : PATCH /api/v1/notifications/{id_notification}/lire (Marquer une notification comme lue)
+
+start
+:Recevoir la demande de marquage comme lue;
+if (Clé d'application valide ?) then (non)
+  :Répondre 401;
+  stop
+endif
+if (Jeton JWT valide et non révoqué ?) then (non)
+  :Répondre 401;
+  stop
+endif
+:Chercher la notification par identifiant;
+if (Notification trouvée ?) then (non)
+  :Répondre 404;
+  stop
+endif
+if (Notification appartenant à l'utilisateur connecté ?) then (non)
+  :Répondre 403;
+  stop
+endif
+:Passer l'indicateur est_lue à vrai;
+:Répondre 200 avec la notification;
+stop
+@enduml

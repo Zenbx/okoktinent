@@ -1,0 +1,34 @@
+@startuml
+title Activité : GET /api/v1/produits (Lister les produits)
+skinparam shadowing false
+start
+:Vérifier la clé d'application (Nginx);
+if (clé valide ?) then (non)
+  :Répondre 401;
+  stop
+endif
+:Sélectionner les produits hors statuts SUPPRIME et RETIRE;
+if (mine = true ?) then (oui)
+  if (utilisateur authentifié ?) then (non)
+    :Répondre 401;
+    stop
+  elseif (rôle FOURNISSEUR ou ADMIN ?) then (non)
+    :Répondre 403;
+    stop
+  endif
+  if (rôle FOURNISSEUR ?) then (oui)
+    :Ne garder que les produits de ce fournisseur;
+  endif
+else (non)
+  :Exclure les brouillons;
+endif
+if (categorie fournie ?) then (oui)
+  :Filtrer sur la catégorie du menu;
+endif
+if (disponible = true ?) then (oui)
+  :Ne garder que stock > 0 et statut PUBLIE;
+endif
+:Paginer par curseur (limit 20 par défaut, 100 maximum);
+:Répondre 200 avec data et next_cursor;
+stop
+@enduml

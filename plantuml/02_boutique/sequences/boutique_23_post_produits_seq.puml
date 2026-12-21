@@ -1,0 +1,54 @@
+@startuml
+title Séquence : POST /api/v1/produits (Créer un produit)
+skinparam shadowing false
+skinparam sequenceMessageAlign left
+actor Fournisseur
+participant Nginx
+participant "Boutique (API)" as API
+database "schema_boutique" as DB
+
+Fournisseur -> Nginx : POST /api/v1/produits\nX-App-Key, Authorization: Bearer <JWT>\n{idMenu, nom?, prixFcfa, poidsNetG, stockDisponible?, ...}
+Nginx -> Nginx : auth_request : verifierCleApplication(X-App-Key): Boolean
+alt clé d'application absente ou invalide
+  Nginx --> Fournisseur : 401 Unauthorized (problem+json)
+else clé valide
+  Nginx -> API : POST /api/v1/produits
+  API -> API : verifierJwtRS256(jeton): Utilisateur
+  API -> API : exigerRole("FOURNISSEUR", "ADMIN"): Boolean
+  alt jeton absent ou invalide
+    API --> Fournisseur : 401 Unauthorized
+  else rôle non autorisé
+    API --> Fournisseur : 403 Forbidden
+  else autorisé
+    API -> API : exigerUuid(idMenu): UUID
+    API -> DB : SELECT menu WHERE id_menu = :idMenu AND statut = 'ACTIF'
+    DB --> API : menu | aucun
+    alt idMenu invalide
+      API --> Fournisseur : 422 Unprocessable Entity
+    else menu introuvable ou inactif
+      API --> Fournisseur : 404 Not Found "Menu parent introuvable."
+    else menu actif
+      API -> DB : get_or_create fournisseur WHERE id_utilisateur_ref = :idUtilisateur
+      DB --> API : fournisseur
+      API -> API : exigerDecimal(prixFcfa > 0), exigerEntier(poidsNetG >= 1),\nexigerEntier(stockDisponible >= 0), exigerEntier(stockSeuilCritique >= 0)
+      alt champ numérique invalide
+        API --> Fournisseur : 422 Unprocessable Entity
+      else valeurs valides
+        note right of API : nom par défaut : nom du menu
+        API -> DB : SELECT 1 FROM produit WHERE fournisseur = :f AND lower(nom) = lower(:nom)\nAND statut_publication NOT IN ('SUPPRIME', 'RETIRE')
+        DB --> API : doublon: Boolean
+        alt nom vide
+          API --> Fournisseur : 422 "Nom du produit requis."
+        else produit actif de même nom chez ce fournisseur
+          API --> Fournisseur : 409 Conflict "Vous possédez déjà un produit actif avec ce nom."
+        else nom libre
+          note right of API : statut : BROUILLON si demandé,\nsinon PUBLIE si stock > 0, sinon INDISPONIBLE
+          API -> DB : INSERT INTO produit (menu, fournisseur, nom, prix_fcfa, poids_net_g,\nstock_disponible, stock_seuil_critique, statut_publication, ...)
+          DB --> API : produit
+          API --> Fournisseur : 201 Created (détail du produit)
+        end
+      end
+    end
+  end
+end
+@enduml

@@ -1,0 +1,45 @@
+@startuml
+title Activité : POST /api/v1/panier/lignes (Ajouter un produit au panier)
+skinparam shadowing false
+start
+:Vérifier la clé d'application (Nginx);
+if (clé valide ?) then (non)
+  :Répondre 401;
+  stop
+endif
+:Ouvrir une transaction;
+:Résoudre le panier (client ou visiteur) et le verrouiller;
+:Valider idProduit (UUID) et quantite (entier >= 1);
+if (valeurs valides ?) then (non)
+  :Répondre 422;
+  stop
+endif
+:Chercher le produit au statut PUBLIE;
+if (produit trouvé avec stock >= quantité ?) then (non)
+  :Répondre 409 "Produit indisponible ou stock insuffisant.";
+  stop
+endif
+if (accompagnement demandé ?) then (oui)
+  if (accompagnement actif et proposé par le menu ?) then (non)
+    :Répondre 422;
+    stop
+  endif
+endif
+:Normaliser les suppléments\n(autorisés par le menu, quantité max par plat);
+if (suppléments valides ?) then (non)
+  :Répondre 422;
+  stop
+endif
+if (même produit, accompagnement et suppléments déjà dans le panier ?) then (oui)
+  if (quantité cumulée > stock ?) then (oui)
+    :Répondre 409;
+    stop
+  endif
+  :Augmenter la quantité de la ligne;
+else (non)
+  :Créer une nouvelle ligne;
+endif
+:Valider la transaction;
+:Répondre avec le panier complet;
+stop
+@enduml

@@ -1,0 +1,35 @@
+@startuml
+title Activité : GET /api/v1/livraisons/active (Consulter ma course en cours)
+skinparam shadowing false
+skinparam defaultFontName SansSerif
+skinparam ActivityBackgroundColor #F7F7F7
+skinparam ActivityBorderColor #444444
+start
+:Vérifier la clé d'application (X-App-Key);
+if (clé valide ?) then (non)
+  :Répondre 401 Non autorisé;
+  stop
+endif
+:Appliquer la limitation de débit;
+if (débit respecté ?) then (non)
+  :Répondre 429 Trop de requêtes;
+  stop
+endif
+:Décoder le jeton JWT RS256 et contrôler la révocation;
+if (jeton valide et non révoqué ?) then (non)
+  :Répondre 401 Non autorisé;
+  stop
+endif
+:Contrôler le rôle (LIVREUR);
+if (rôle autorisé ?) then (non)
+  :Répondre 403 Accès refusé;
+  stop
+endif
+:Chercher la course du livreur connecté\nau statut ASSIGNEE, EN_COURS ou INCIDENT;
+if (course trouvée ?) then (oui)
+  :Répondre 200 avec la course;
+else (non)
+  :Répondre 200 avec data = null;
+endif
+stop
+@enduml
