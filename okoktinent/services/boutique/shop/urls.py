@@ -11,6 +11,7 @@ from .views import (
     CommandesView,
     CommandeSuiviVisiteurView,
     FournisseurDashboardView,
+    MediaUploadView,
     InternalClientActiveOrdersView,
     InternalCommandePaymentInfoView,
     InternalCommandeStatusView,
@@ -50,6 +51,7 @@ urlpatterns = [
     path("commandes/<uuid:id_commande>/paiement", CommandePaiementView.as_view(), name="commande-paiement"),
     path("admin/tableau-de-bord", AdminDashboardView.as_view(), name="admin-dashboard"),
     path("fournisseur/tableau-de-bord", FournisseurDashboardView.as_view(), name="fournisseur-dashboard"),
+    path("medias", MediaUploadView.as_view(), name="medias"),
 ]
 
 internal_urlpatterns = [

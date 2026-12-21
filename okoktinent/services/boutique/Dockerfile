@@ -13,7 +13,7 @@ COPY services/boutique/requirements.txt /tmp/requirements.txt
 RUN pip install --no-cache-dir -r /tmp/requirements.txt && rm /tmp/requirements.txt
 
 COPY services/boutique /app/service
-RUN chown -R appuser:appgroup /app
+RUN mkdir -p /app/service/media/plats && chown -R appuser:appgroup /app
 USER appuser
 
 EXPOSE 8000

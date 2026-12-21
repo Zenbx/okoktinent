@@ -35,6 +35,8 @@ TIME_ZONE = "Africa/Douala"
 USE_I18N = True
 USE_TZ = True
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
+MEDIA_ROOT = BASE_DIR / "media"
+MEDIA_URL = "/media/"
 JWT_ISSUER = "okoktinent-auth"
 
 AUTH_INTERNAL_URL = os.environ.get("AUTH_INTERNAL_URL", "http://auth:8000/internal")

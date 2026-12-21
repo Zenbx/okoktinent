@@ -274,3 +274,15 @@ class BoutiqueEndpointsTests(APITestCase):
         self.assertEqual(self.client.get(f"/api/v1/produits/{prod_id}/avis").data["summary"]["nombre_avis"], 0)
         self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {_jwt(fourn_id, 'FOURNISSEUR')}")
         self.assertEqual(self.client.get("/api/v1/avis").status_code, 200)
+
+    @patch.dict(os.environ, {"INTERNAL_SERVICE_TOKEN": "s2s-btq"})
+    def test_media_upload_returns_short_image_url(self):
+        from django.core.files.uploadedfile import SimpleUploadedFile
+
+        fourn_id = str(uuid.uuid4())
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {_jwt(fourn_id, 'FOURNISSEUR')}")
+        photo = SimpleUploadedFile("plat.jpg", b"\xff\xd8\xff\xd9fakejpeg", content_type="image/jpeg")
+        response = self.client.post("/api/v1/medias", {"file": photo}, format="multipart")
+        self.assertEqual(response.status_code, 201)
+        self.assertTrue(str(response.data["imageUrl"]).startswith("/media/plats/"))
+        self.assertLessEqual(len(response.data["imageUrl"]), 255)

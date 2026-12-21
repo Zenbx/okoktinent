@@ -114,6 +114,7 @@ services:
       PAIEMENT_INTERNAL_URL: http://paiement:8000/internal
     volumes:
       - ./infra/keys:/run/secrets_dev:ro
+      - boutique_media:/app/service/media
     depends_on:
       postgres: { condition: service_healthy }
       redis-broker: { condition: service_healthy }
@@ -260,3 +261,4 @@ networks:
 volumes:
   pgdata:
   redis_broker_data:
+  boutique_media:

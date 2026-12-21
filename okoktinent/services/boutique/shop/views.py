@@ -1,8 +1,10 @@
 """REST & /internal/* views for Boutique microservice (incl. B-01..B-07, B-11, B-13, B-16, B-18)."""
 from __future__ import annotations
 
+import uuid
 from datetime import date
 from decimal import Decimal
+from pathlib import Path
 
 from django.conf import settings
 from django.db import IntegrityError, transaction
@@ -23,6 +25,7 @@ from okok_common.exceptions import (
 from okok_common.pagination import paginate_queryset_response
 from okok_common.permissions import IsInternalService, require_roles
 from rest_framework import status
+from rest_framework.parsers import FormParser, MultiPartParser
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -1045,6 +1048,36 @@ class InternalClientActiveOrdersView(APIView):
             statut_commande__in=("EN_ATTENTE_PAIEMENT", "CONFIRMEE", "EN_PREPARATION", "PRETE", "EN_LIVRAISON"),
         ).exists()
         return Response({"hasActiveOrders": has_active}, status=status.HTTP_200_OK)
+
+
+ALLOWED_PHOTO_TYPES = {
+    "image/jpeg": ".jpg",
+    "image/png": ".png",
+    "image/webp": ".webp",
+}
+
+
+class MediaUploadView(APIView):
+    permission_classes = [require_roles("FOURNISSEUR", "ADMIN")]
+    parser_classes = [MultiPartParser, FormParser]
+
+    def post(self, request):
+        uploaded = request.FILES.get("file") or request.FILES.get("photo")
+        if not uploaded:
+            raise UnprocessableProblem("Ajoutez un fichier image.")
+        ext = ALLOWED_PHOTO_TYPES.get(uploaded.content_type or "")
+        if not ext:
+            raise UnprocessableProblem("Formats acceptés : JPEG, PNG ou WebP.")
+        if uploaded.size > 4 * 1024 * 1024:
+            raise UnprocessableProblem("La photo doit peser moins de 4 Mo.")
+        folder = Path(settings.MEDIA_ROOT) / "plats"
+        folder.mkdir(parents=True, exist_ok=True)
+        name = f"{uuid.uuid4().hex}{ext}"
+        dest = folder / name
+        with dest.open("wb") as handle:
+            for chunk in uploaded.chunks():
+                handle.write(chunk)
+        return Response({"imageUrl": f"/media/plats/{name}"}, status=status.HTTP_201_CREATED)
 
 
 class InternalFournisseurProvisionView(APIView):
