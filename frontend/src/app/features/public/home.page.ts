@@ -121,7 +121,7 @@ import { SectionWaveComponent } from '../../shared/section-wave.component';
             ><app-icon name="bag" /></a>
             @if (auth.isLoggedIn()) {
               <a
-                [routerLink]="auth.homeForRole(auth.role())"
+                [routerLink]="auth.accountForRole(auth.role())"
                 class="btn-ghost"
                 ngmMotion
                 [whileHover]="hoverBtn"

@@ -132,6 +132,13 @@ export class AuthService {
     return '/';
   }
 
+  accountForRole(role: UserRole | null): string {
+    if (role === 'LIVREUR') return '/livreur/compte';
+    if (role === 'FOURNISSEUR') return '/fournisseur/compte';
+    if (role === 'ADMIN' || role === 'SUPERVISEUR') return '/admin';
+    return '/compte';
+  }
+
   private persist(tokens: AuthTokens): void {
     localStorage.setItem(ACCESS, tokens.accessToken);
     localStorage.setItem(REFRESH, tokens.refreshToken);
