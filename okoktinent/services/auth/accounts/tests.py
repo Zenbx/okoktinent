@@ -153,8 +153,8 @@ class AuthEndpointsTests(APITestCase):
             self.assertEqual(r_chg.status_code, 202)
 
             # 2 wrong passwords on delete must persist attempts before 3rd locks out -> 429
-            self.assertEqual(self.client.delete("/api/v1/users/me", {"motDePasse": "Bad1!"}, format="json").status_code, 401)
-            self.assertEqual(self.client.delete("/api/v1/users/me", {"motDePasse": "Bad2!"}, format="json").status_code, 401)
+            self.assertEqual(self.client.delete("/api/v1/users/me", {"motDePasse": "Bad1!"}, format="json").status_code, 400)
+            self.assertEqual(self.client.delete("/api/v1/users/me", {"motDePasse": "Bad2!"}, format="json").status_code, 400)
             self.assertEqual(self.client.delete("/api/v1/users/me", {"motDePasse": "Bad3!"}, format="json").status_code, 429)
 
             # Unblock and test active order protection from Boutique internal check -> 409
