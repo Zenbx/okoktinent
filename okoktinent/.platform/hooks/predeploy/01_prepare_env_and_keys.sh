@@ -8,15 +8,27 @@ cd "$APP_DIR"
 
 mkdir -p "$APP_DIR/infra/keys"
 
+# Copie durable des secrets, HORS du dossier de l'application. Un deploiement echoue peut laisser
+# /var/app/current vide : sans cette copie, .env (pepper des cles d'application, cle bootstrap, mots
+# de passe) et les cles JWT seraient regeneres et toutes les cles d'application deviendraient invalides.
+PERSIST_DIR="/opt/okoktinent-secrets"
+mkdir -p "$PERSIST_DIR"
+chmod 700 "$PERSIST_DIR"
+
 # 1. Préserver les clés RSA existantes lors des redéploiements, sinon en générer
 if [ -f "$CUR_DIR/infra/keys/jwt_private.pem" ] && [ -f "$CUR_DIR/infra/keys/jwt_public.pem" ]; then
     cp "$CUR_DIR/infra/keys/jwt_private.pem" "$APP_DIR/infra/keys/jwt_private.pem"
     cp "$CUR_DIR/infra/keys/jwt_public.pem" "$APP_DIR/infra/keys/jwt_public.pem"
+elif [ -f "$PERSIST_DIR/jwt_private.pem" ] && [ -f "$PERSIST_DIR/jwt_public.pem" ]; then
+    cp "$PERSIST_DIR/jwt_private.pem" "$APP_DIR/infra/keys/jwt_private.pem"
+    cp "$PERSIST_DIR/jwt_public.pem" "$APP_DIR/infra/keys/jwt_public.pem"
 else
     openssl genrsa -out "$APP_DIR/infra/keys/jwt_private.pem" 2048
     openssl rsa -in "$APP_DIR/infra/keys/jwt_private.pem" -pubout -out "$APP_DIR/infra/keys/jwt_public.pem"
 fi
 chmod 644 "$APP_DIR/infra/keys/jwt_private.pem" "$APP_DIR/infra/keys/jwt_public.pem"
+install -m 600 "$APP_DIR/infra/keys/jwt_private.pem" "$PERSIST_DIR/jwt_private.pem"
+install -m 600 "$APP_DIR/infra/keys/jwt_public.pem" "$PERSIST_DIR/jwt_public.pem"
 
 # 2. Construire .env en préservant les secrets initiaux (PostgreSQL/Redis) et en appliquant les variables EB
 python3 - <<'PY'
@@ -47,7 +59,10 @@ def parse_env_file(path: Path) -> dict[str, str]:
         data[k.strip()] = v
     return data
 
-# Base depuis .env existant (redéploiement sans casser la BDD déjà initialisée)
+# Base depuis .env existant (redéploiement sans casser la BDD déjà initialisée).
+# Copie durable d'abord, puis le .env courant (prioritaire s'il existe).
+persist_env_file = Path("/opt/okoktinent-secrets/env")
+env_map.update(parse_env_file(persist_env_file))
 env_map.update(parse_env_file(cur_env_file))
 
 # Surcharges depuis la console Elastic Beanstalk (get-config environment)
@@ -142,6 +157,9 @@ def shell_value(v: str) -> str:
 lines = [f"{k}={shell_value(v)}" for k, v in sorted(env_map.items())]
 target_env_file.write_text("\n".join(lines) + "\n", encoding="utf-8")
 os.chmod(target_env_file, 0o600)
+persist_env_file.parent.mkdir(parents=True, exist_ok=True)
+persist_env_file.write_text("\n".join(lines) + "\n", encoding="utf-8")
+os.chmod(persist_env_file, 0o600)
 print(f"Generated {target_env_file} with {len(lines)} entries.")
 
 if first_seed_creation:
