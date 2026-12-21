@@ -1,0 +1,34 @@
+@startuml
+title Activité : POST /api/v1/admin/app-keys (générer une clé d'application)
+skinparam shadowing false
+skinparam defaultFontName SansSerif
+start
+:Requête HTTPS reçue par la passerelle Nginx;
+if (Débit dans la limite de la zone api_limit ?) then (non)
+  #pink:Réponse 429 (trop de requêtes);
+  stop
+endif
+note right : Route exemptée de X-App-Key, protégée par le jeton JWT ADMIN
+if (Jeton JWT RS256 valide, non expiré et non révoqué ?) then (non)
+  #pink:Réponse 401 (jeton refusé);
+  stop
+endif
+if (Rôle du jeton : ADMIN ?) then (non)
+  #pink:Réponse 403 (rôle insuffisant);
+  stop
+endif
+if (Corps valide (nom obligatoire, description facultative) ?) then (non)
+  #pink:Réponse 422;
+  stop
+endif
+:Générer ok_app_ suivi de 32 octets aléatoires;
+:Calculer l'empreinte HMAC-SHA256 avec APP_KEY_PEPPER;
+if (Enregistrement possible (nom unique) ?) then (non)
+  #pink:Réponse 409 (nom déjà utilisé);
+  stop
+endif
+:Journaliser CREATION_CLE_APP;
+:Écrire l'état active dans le cache Redis pour 60 secondes;
+:Réponse 201 avec la clé en clair, visible une seule fois;
+stop
+@enduml

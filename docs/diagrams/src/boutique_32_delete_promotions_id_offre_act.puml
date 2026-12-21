@@ -1,0 +1,23 @@
+@startuml
+title Activité : DELETE /api/v1/promotions/{id_offre} (Supprimer une promotion)
+skinparam shadowing false
+start
+:Vérifier la clé d'application (Nginx);
+if (clé valide ?) then (non)
+  :Répondre 401;
+  stop
+endif
+:Vérifier le jeton JWT et le rôle ADMIN;
+if (jeton valide et rôle ADMIN ?) then (non)
+  :Répondre 401 ou 403;
+  stop
+endif
+:Chercher l'offre promotionnelle;
+if (offre trouvée ?) then (non)
+  :Répondre 404 "Promotion introuvable.";
+  stop
+endif
+:Passer le statut de l'offre à ANNULEE (suppression logique);
+:Répondre 200 {"ok": true};
+stop
+@enduml

@@ -1,0 +1,45 @@
+@startuml
+title Activité : GET /api/v1/livraisons/tournee (Consulter ma tournée du jour)
+skinparam shadowing false
+skinparam defaultFontName SansSerif
+skinparam ActivityBackgroundColor #F7F7F7
+skinparam ActivityBorderColor #444444
+start
+:Vérifier la clé d'application (X-App-Key);
+if (clé valide ?) then (non)
+  :Répondre 401 Non autorisé;
+  stop
+endif
+:Appliquer la limitation de débit;
+if (débit respecté ?) then (non)
+  :Répondre 429 Trop de requêtes;
+  stop
+endif
+:Décoder le jeton JWT RS256 et contrôler la révocation;
+if (jeton valide et non révoqué ?) then (non)
+  :Répondre 401 Non autorisé;
+  stop
+endif
+:Contrôler le rôle (LIVREUR);
+if (rôle autorisé ?) then (non)
+  :Répondre 403 Accès refusé;
+  stop
+endif
+:Déterminer la date (date fournie, sinon la date du jour);
+if (format AAAA-MM-JJ valide ?) then (non)
+  :Répondre 422 date invalide;
+  stop
+endif
+:Sélectionner les courses du livreur connecté pour cette date;
+if (creneau fourni ?) then (oui)
+  if (identifiant de créneau valide (UUID) ?) then (non)
+    :Répondre 422 creneau invalide;
+    stop
+  endif
+  :Filtrer sur le créneau;
+endif
+:Trier par heure du créneau puis ordre de tournée;
+:Paginer (curseur opaque, limite 20 par défaut, 100 maximum);
+:Répondre 200 avec la tournée;
+stop
+@enduml

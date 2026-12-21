@@ -1,0 +1,63 @@
+@startuml
+title Séquence : POST /api/v1/auth/resend-otp (renvoyer le code OTP)
+skinparam shadowing false
+skinparam defaultFontName SansSerif
+skinparam sequenceMessageAlign left
+skinparam maxMessageSize 180
+actor "Visiteur" as C
+participant "Nginx\n(passerelle)" as N
+participant "Auth\n(Django/DRF)" as S
+database "schema_auth\n(PostgreSQL)" as D
+database "Redis" as R
+
+C -> N : HTTPS POST /api/v1/auth/resend-otp\nEn-têtes : X-App-Key
+alt limite de débit dépassée (zone auth_limit)
+  N --> C : 429
+end
+note over N : Contrôle X-App-Key actif tant que APP_KEY_REQUIRED_ON_LOGIN=true (valeur par défaut)
+N -> S : verifierCleApplication(xAppKey: String) [auth_request interne]
+S -> R : lireCache(empreinteCle: String): String
+alt cache absent
+  S -> D : rechercherCle(empreinteCle: String): ApplicationClient
+  D --> S : ApplicationClient ou null
+  alt clé inconnue ou révoquée
+    S -> R : ecrireCache(empreinteCle, "revoked", 60 s)
+  else clé active
+    S -> D : majDateDerniereUtilisation(): void
+    S -> R : ecrireCache(empreinteCle, "active", 60 s)
+  end
+end
+alt clé refusée (préfixe absent, cache "revoked" ou clé inactive)
+  S --> N : 401
+  N --> C : 401 (clé d'application refusée)
+else clé valide
+  S --> N : 204
+end
+N -> S : proxy_pass (X-Correlation-ID, X-Forwarded-For)
+alt corps invalide (téléphone au mauvais format)
+  S --> N : 422
+  N --> C : 422
+end
+S -> D : chercherParTelephone(tel: String): CompteUtilisateur
+alt aucun compte pour ce numéro
+  S -> D : chercherChangementNumeroEnAttente(tel: String): VerificationOtp
+  alt aucun changement de numéro en attente
+    S --> N : 404
+    N --> C : 404
+  end
+else compte existant mais déjà actif ou suspendu
+  S --> N : 409
+  N --> C : 409
+end
+S -> D : verifierDelaiRenvoiOtp(tel: String): Boolean
+alt dernier code émis il y a moins de 60 secondes
+  S --> N : 429 (Retry-After 60)
+  N --> C : 429 (Retry-After 60)
+end
+S -> D : invaliderOtpPrecedents(utilisateur, motif)
+S -> D : creerOtp(codeHache: String, expiration: 10 min): VerificationOtp
+S -> R : XADD events:notification\n(code_evenement: "OTP_INSCRIPTION ou OTP_CHANGEMENT_NUMERO", canal: SMS)
+S -> D : journaliser(action: "OTP_RESENT", ip: String): JournalActivite
+S --> N : 200 {ok: true, message}
+N --> C : 200
+@enduml

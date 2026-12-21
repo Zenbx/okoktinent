@@ -1,0 +1,54 @@
+@startuml
+title Séquence : GET /api/v1/users/{id_utilisateur} (consulter la fiche d'un compte)
+skinparam shadowing false
+skinparam defaultFontName SansSerif
+skinparam sequenceMessageAlign left
+skinparam maxMessageSize 180
+actor "Administrateur" as C
+participant "Nginx\n(passerelle)" as N
+participant "Auth\n(Django/DRF)" as S
+database "schema_auth\n(PostgreSQL)" as D
+database "Redis" as R
+
+C -> N : HTTPS GET /api/v1/users/{id_utilisateur}\nEn-têtes : X-App-Key, Authorization: Bearer
+alt limite de débit dépassée (zone api_limit)
+  N --> C : 429
+end
+N -> S : verifierCleApplication(xAppKey: String) [auth_request interne]
+S -> R : lireCache(empreinteCle: String): String
+alt cache absent
+  S -> D : rechercherCle(empreinteCle: String): ApplicationClient
+  D --> S : ApplicationClient ou null
+  alt clé inconnue ou révoquée
+    S -> R : ecrireCache(empreinteCle, "revoked", 60 s)
+  else clé active
+    S -> D : majDateDerniereUtilisation(): void
+    S -> R : ecrireCache(empreinteCle, "active", 60 s)
+  end
+end
+alt clé refusée (préfixe absent, cache "revoked" ou clé inactive)
+  S --> N : 401
+  N --> C : 401 (clé d'application refusée)
+else clé valide
+  S --> N : 204
+end
+N -> S : proxy_pass (X-Correlation-ID, X-Forwarded-For)
+S -> S : verifierJwtRS256(jeton: String): Claims
+S -> R : estRevoque(jti: String, idUtilisateur: String): Boolean
+R --> S : Boolean
+alt jeton absent, expiré, invalide ou révoqué
+  S --> N : 401
+  N --> C : 401
+end
+alt rôle du jeton différent de ADMIN
+  S --> N : 403
+  N --> C : 403
+end
+S -> D : chargerCompte(idUtilisateur: UUID): CompteUtilisateur
+alt compte introuvable
+  S --> N : 404
+  N --> C : 404
+end
+S --> N : 200 profil du compte (sans mot de passe)
+N --> C : 200
+@enduml

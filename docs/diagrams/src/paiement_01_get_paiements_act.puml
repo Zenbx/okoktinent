@@ -1,0 +1,32 @@
+@startuml
+skinparam shadowing false
+skinparam ActivityBackgroundColor #FFFFFF
+skinparam ActivityBorderColor #444444
+skinparam ArrowColor #444444
+title Activité : GET /api/v1/paiements (Lister tous les paiements)
+
+start
+:Recevoir la requête de liste;
+if (Clé d'application valide ?) then (non)
+  :Répondre 401;
+  stop
+endif
+if (Jeton JWT valide et non révoqué ?) then (non)
+  :Répondre 401;
+  stop
+endif
+if (Rôle ADMIN ?) then (non)
+  :Répondre 403;
+  stop
+endif
+:Lire tous les paiements;
+if (Paramètre statut fourni ?) then (oui)
+  :Filtrer sur le statut\n(mis en majuscules);
+endif
+if (Paramètre operateur fourni ?) then (oui)
+  :Filtrer sur l'opérateur\n(mis en majuscules);
+endif
+:Paginer le résultat;
+:Répondre 200 avec la page de paiements;
+stop
+@enduml

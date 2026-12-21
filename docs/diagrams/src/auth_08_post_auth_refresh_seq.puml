@@ -1,0 +1,77 @@
+@startuml
+title Séquence : POST /api/v1/auth/refresh (renouveler le jeton d'accès)
+skinparam shadowing false
+skinparam defaultFontName SansSerif
+skinparam sequenceMessageAlign left
+skinparam maxMessageSize 180
+actor "Utilisateur" as C
+participant "Nginx\n(passerelle)" as N
+participant "Auth\n(Django/DRF)" as S
+database "schema_auth\n(PostgreSQL)" as D
+database "Redis" as R
+
+C -> N : HTTPS POST /api/v1/auth/refresh\nEn-têtes : X-App-Key
+alt limite de débit dépassée (zone auth_limit)
+  N --> C : 429
+end
+note over N : Contrôle X-App-Key actif tant que APP_KEY_REQUIRED_ON_LOGIN=true (valeur par défaut)
+N -> S : verifierCleApplication(xAppKey: String) [auth_request interne]
+S -> R : lireCache(empreinteCle: String): String
+alt cache absent
+  S -> D : rechercherCle(empreinteCle: String): ApplicationClient
+  D --> S : ApplicationClient ou null
+  alt clé inconnue ou révoquée
+    S -> R : ecrireCache(empreinteCle, "revoked", 60 s)
+  else clé active
+    S -> D : majDateDerniereUtilisation(): void
+    S -> R : ecrireCache(empreinteCle, "active", 60 s)
+  end
+end
+alt clé refusée (préfixe absent, cache "revoked" ou clé inactive)
+  S --> N : 401
+  N --> C : 401 (clé d'application refusée)
+else clé valide
+  S --> N : 204
+end
+N -> S : proxy_pass (X-Correlation-ID, X-Forwarded-For)
+alt corps invalide (refreshToken absent)
+  S --> N : 422
+  N --> C : 422
+end
+S -> S : decoderJetonRafraichissement(jeton: String): Claims [RS256]
+alt jeton invalide, expiré ou de mauvais type
+  S --> N : 401
+  N --> C : 401
+end
+S -> R : estRevoque(jti: String, idUtilisateur: String): Boolean
+alt Redis indisponible (fail-closed)
+  S --> N : 503
+  N --> C : 503
+else jeton révoqué
+  S --> N : 401
+  N --> C : 401
+end
+S -> D : verrouillerSession(jti: String): JetonRafraichissement [SELECT FOR UPDATE]
+alt session absente, révoquée ou expirée
+  S --> N : 401
+  N --> C : 401
+end
+alt compte non ACTIF (et pas de changement de mot de passe requis)
+  S -> D : revoquerSession(jti)
+  S --> N : 403
+  N --> C : 403
+end
+alt inactivité supérieure à 30 minutes
+  S -> D : revoquerSession(jti)
+  S -> R : revoquer(jti, ttl: 7 jours)
+  S -> D : journaliser(action: "SESSION_EXPIRED_INACTIVITY", ip: String)
+  S --> N : 401
+  N --> C : 401
+end
+S -> D : revoquerSession(jti) (rotation)
+S -> R : revoquer(jti, ttl: 7 jours)
+S -> S : signerJetons(utilisateur) [RS256]
+S -> D : creerJetonRafraichissement(nouveauJti: String)
+S --> N : 200 {accessToken, refreshToken, expiresIn, role, doitChangerMdp}
+N --> C : 200
+@enduml

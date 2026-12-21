@@ -1,0 +1,49 @@
+@startuml
+title Activité : PATCH /api/v1/users/me (modifier mon profil)
+skinparam shadowing false
+skinparam defaultFontName SansSerif
+start
+:Requête HTTPS reçue par la passerelle Nginx;
+if (Débit dans la limite de la zone api_limit ?) then (non)
+  #pink:Réponse 429 (trop de requêtes);
+  stop
+endif
+if (En-tête X-App-Key présent, valide et non révoqué ?) then (non)
+  #pink:Réponse 401 (clé d'application refusée);
+  stop
+endif
+if (Jeton JWT RS256 valide, non expiré et non révoqué ?) then (non)
+  #pink:Réponse 401 (jeton refusé);
+  stop
+endif
+if (Compte retrouvé ?) then (non)
+  #pink:Réponse 404;
+  stop
+endif
+if (Compte au statut ACTIF ?) then (non)
+  #pink:Réponse 403;
+  stop
+endif
+if (Corps valide ?) then (non)
+  #pink:Réponse 422;
+  stop
+endif
+:Enregistrer nom, prénom, adresse et langue (transaction unique);
+if (Nouveau téléphone différent de l'actuel ?) then (oui)
+  if (Numéro déjà attribué à un autre compte ?) then (oui)
+    #pink:Réponse 409 (modifications annulées);
+    stop
+  endif
+  if (Code OTP déjà émis il y a moins de 60 s ?) then (oui)
+    #pink:Réponse 429;
+    stop
+  endif
+  :Générer un code OTP pour le nouveau numéro et publier l'événement SMS;
+  :Journaliser PROFILE_UPDATED;
+  :Réponse 202 (EN_ATTENTE_OTP);
+else (non)
+  :Journaliser PROFILE_UPDATED;
+  :Réponse 200 avec le profil;
+endif
+stop
+@enduml

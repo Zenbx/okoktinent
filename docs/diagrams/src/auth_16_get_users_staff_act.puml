@@ -1,0 +1,30 @@
+@startuml
+title Activité : GET /api/v1/users/staff (lister le personnel)
+skinparam shadowing false
+skinparam defaultFontName SansSerif
+start
+:Requête HTTPS reçue par la passerelle Nginx;
+if (Débit dans la limite de la zone api_limit ?) then (non)
+  #pink:Réponse 429 (trop de requêtes);
+  stop
+endif
+if (En-tête X-App-Key présent, valide et non révoqué ?) then (non)
+  #pink:Réponse 401 (clé d'application refusée);
+  stop
+endif
+if (Jeton JWT RS256 valide, non expiré et non révoqué ?) then (non)
+  #pink:Réponse 401 (jeton refusé);
+  stop
+endif
+if (Rôle du jeton : ADMIN ?) then (non)
+  #pink:Réponse 403 (rôle insuffisant);
+  stop
+endif
+:Retenir uniquement les comptes LIVREUR et FOURNISSEUR;
+if (Paramètre role fourni ?) then (oui)
+  :Filtrer sur ce rôle;
+endif
+:Lire une page (limit entre 1 et 100, 20 par défaut);
+:Réponse 200 avec data et pagination;
+stop
+@enduml

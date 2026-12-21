@@ -1,0 +1,43 @@
+@startuml
+skinparam shadowing false
+skinparam sequenceMessageAlign left
+skinparam maxMessageSize 200
+title Séquence : PUT /api/v1/notifications/templates/{code} (Créer ou modifier un modèle de notification)
+
+actor "Administrateur" as C
+participant "Nginx\n(passerelle)" as N
+participant "Service Notification" as S
+database "schema_notification" as DB
+participant "Redis" as R
+
+C -> N : PUT /api/v1/notifications/templates/{code}\nX-App-Key, Authorization: Bearer\n{langue, canal, sujet, corpsTemplate, actif}
+N -> N : auth_request : verifierCleApplication(cle: String): Boolean
+alt clé absente, invalide ou révoquée
+  N --> C : 401 Non autorisé
+else clé valide
+  N -> S : transmettre la requête
+  S -> S : verifierJwtRs256(jeton: String): Principal
+  S -> R : estJetonRevoque(jti: String): Boolean
+  R --> S : booleen
+  alt jeton absent, invalide ou révoqué
+    S --> C : 401 Non autorisé
+  else rôle différent de ADMIN
+    S --> C : 403 Interdit
+  else administrateur
+    S -> S : validerCode(code: String): String
+    alt code vide ou trop long
+      S --> C : 422 Entité non traitable
+    else code valide
+      S -> S : valider(ModeleUpdateRequest): DonneesValidees
+      alt corps invalide (langue, canal ou corpsTemplate)
+        S --> C : 422 Entité non traitable
+      else corps valide
+        S -> DB : UPSERT modele_notification\nclé (code_evenement, langue, canal)\nsujet, corps_template, actif
+        DB --> S : modèle créé ou mis à jour
+        S --> C : 200 OK (modèle)
+      end
+    end
+  end
+end
+note right of DB : Un modèle désactivé (actif = false) empêche\nl'envoi de la notification correspondante.
+@enduml

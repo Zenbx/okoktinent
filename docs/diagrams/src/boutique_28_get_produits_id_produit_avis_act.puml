@@ -1,0 +1,20 @@
+@startuml
+title Activité : GET /api/v1/produits/{id_produit}/avis (Lister les avis d'un produit)
+skinparam shadowing false
+start
+:Vérifier la clé d'application (Nginx);
+if (clé valide ?) then (non)
+  :Répondre 401;
+  stop
+endif
+:Chercher le produit hors statuts SUPPRIME et RETIRE;
+if (produit trouvé ?) then (non)
+  :Répondre 404 "Produit introuvable.";
+  stop
+endif
+:Ne retenir que les avis au statut de modération APPROUVE;
+:Calculer la note moyenne et le nombre d'avis;
+:Paginer par curseur (limit 20 par défaut, 100 maximum);
+:Répondre 200 avec data, pagination et summary;
+stop
+@enduml

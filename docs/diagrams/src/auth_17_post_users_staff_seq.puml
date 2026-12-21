@@ -1,0 +1,77 @@
+@startuml
+title Séquence : POST /api/v1/users/staff (créer un compte de personnel)
+skinparam shadowing false
+skinparam defaultFontName SansSerif
+skinparam sequenceMessageAlign left
+skinparam maxMessageSize 180
+actor "Administrateur" as C
+participant "Nginx\n(passerelle)" as N
+participant "Auth\n(Django/DRF)" as S
+participant "Boutique\n(/internal)" as B
+participant "Livraison\n(/internal)" as L
+database "schema_auth\n(PostgreSQL)" as D
+database "Redis" as R
+
+C -> N : HTTPS POST /api/v1/users/staff\nEn-têtes : X-App-Key, Authorization: Bearer
+alt limite de débit dépassée (zone api_limit)
+  N --> C : 429
+end
+N -> S : verifierCleApplication(xAppKey: String) [auth_request interne]
+S -> R : lireCache(empreinteCle: String): String
+alt cache absent
+  S -> D : rechercherCle(empreinteCle: String): ApplicationClient
+  D --> S : ApplicationClient ou null
+  alt clé inconnue ou révoquée
+    S -> R : ecrireCache(empreinteCle, "revoked", 60 s)
+  else clé active
+    S -> D : majDateDerniereUtilisation(): void
+    S -> R : ecrireCache(empreinteCle, "active", 60 s)
+  end
+end
+alt clé refusée (préfixe absent, cache "revoked" ou clé inactive)
+  S --> N : 401
+  N --> C : 401 (clé d'application refusée)
+else clé valide
+  S --> N : 204
+end
+N -> S : proxy_pass (X-Correlation-ID, X-Forwarded-For)
+S -> S : verifierJwtRS256(jeton: String): Claims
+S -> R : estRevoque(jti: String, idUtilisateur: String): Boolean
+R --> S : Boolean
+alt jeton absent, expiré, invalide ou révoqué
+  S --> N : 401
+  N --> C : 401
+end
+alt Redis indisponible (politique fail-closed sur les écritures)
+  S --> N : 503
+  N --> C : 503
+end
+alt rôle du jeton différent de ADMIN
+  S --> N : 403
+  N --> C : 403
+end
+alt corps invalide (rôle, nom, téléphone, e-mail)
+  S --> N : 422
+  N --> C : 422
+end
+alt rôle différent de LIVREUR ou FOURNISSEUR
+  S --> N : 422
+  N --> C : 422
+end
+S -> D : existeTelephoneOuEmail(tel: String, email: String): Boolean
+alt téléphone ou e-mail déjà utilisé
+  S --> N : 409
+  N --> C : 409
+end
+S -> D : creerCompte(role, motDePasseProvisoireHache: String, statut: NON_ACTIVE, expiration: 72 h)
+alt rôle FOURNISSEUR
+  S -> B : POST /internal/fournisseurs\n(idUtilisateur, nomEtablissement, adresse, nomResponsable)
+else rôle LIVREUR
+  S -> L : POST /internal/livreurs\n(idUtilisateur, idZone, vehicule, plaque)
+end
+note right : Le résultat de l'appel interne n'est pas contrôlé
+S -> R : XADD events:notification\n(code_evenement: "IDENTIFIANTS_STAFF", canal: SMS)
+S -> D : journaliser(action: "STAFF_CREATED", ip: String): JournalActivite
+S --> N : 201 profil + smsEnvoye + expirationProvisoireHeures (72)
+N --> C : 201
+@enduml

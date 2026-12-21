@@ -1,0 +1,29 @@
+@startuml
+title Activité : POST /api/v1/auth/register (inscrire un client)
+skinparam shadowing false
+skinparam defaultFontName SansSerif
+start
+:Requête HTTPS reçue par la passerelle Nginx;
+if (Débit dans la limite de la zone auth_limit ?) then (non)
+  #pink:Réponse 429 (trop de requêtes);
+  stop
+endif
+if (En-tête X-App-Key présent, valide et non révoqué ?) then (non)
+  #pink:Réponse 401 (clé d'application refusée);
+  stop
+endif
+if (Corps valide (champs, formats, mots de passe identiques, politique acceptée) ?) then (non)
+  #pink:Réponse 422;
+  stop
+endif
+if (Téléphone ou e-mail déjà enregistré ?) then (oui)
+  #pink:Réponse 409;
+  stop
+endif
+:Créer le compte CLIENT au statut NON_ACTIVE avec mot de passe haché;
+:Générer un code OTP à 6 chiffres valable 10 minutes (stocké haché);
+:Publier l'événement OTP_INSCRIPTION (SMS) sur Redis;
+:Journaliser REGISTER_INITIATED;
+:Réponse 201 avec le profil;
+stop
+@enduml

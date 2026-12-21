@@ -1,0 +1,53 @@
+@startuml
+title Séquence : PATCH /api/v1/produits/{id_produit} (Modifier un produit)
+skinparam shadowing false
+skinparam sequenceMessageAlign left
+actor Fournisseur
+participant Nginx
+participant "Boutique (API)" as API
+database "schema_boutique" as DB
+queue "Redis (events:notification)" as Redis
+
+Fournisseur -> Nginx : PATCH /api/v1/produits/{id_produit}\nX-App-Key, Authorization: Bearer <JWT>\n{version?, prixFcfa?, stockDisponible?, statutPublication?, ...}
+Nginx -> Nginx : auth_request : verifierCleApplication(X-App-Key): Boolean
+alt clé d'application absente ou invalide
+  Nginx --> Fournisseur : 401 Unauthorized (problem+json)
+else clé valide
+  Nginx -> API : PATCH /api/v1/produits/{id_produit}
+  API -> API : verifierJwtRS256(jeton): Utilisateur
+  API -> API : exigerRole("FOURNISSEUR", "ADMIN"): Boolean
+  alt jeton absent ou invalide
+    API --> Fournisseur : 401 Unauthorized
+  else rôle non autorisé
+    API --> Fournisseur : 403 Forbidden
+  else autorisé
+    API -> DB : BEGIN ; SELECT produit JOIN fournisseur WHERE id_produit = :id\nAND statut_publication NOT IN ('SUPPRIME', 'RETIRE') FOR UPDATE
+    DB --> API : produit | aucun
+    alt produit introuvable ou retiré
+      API --> Fournisseur : 404 Not Found "Produit introuvable."
+    else produit d'un autre fournisseur et appelant non ADMIN
+      API --> Fournisseur : 403 Forbidden "Ce produit appartient à un autre fournisseur."
+    else propriétaire ou ADMIN
+      opt champ version fourni
+        API -> API : exigerEntier(version >= 1): int
+        alt version différente de produit.version
+          API --> Fournisseur : 409 Conflict "Modification concurrente détectée sur le produit."
+        end
+      end
+      API -> API : validerChampsModifies(prixFcfa > 0, poidsNetG >= 1, stockDisponible >= 0,\nstockSeuilCritique >= 0, statutPublication dans BROUILLON, PUBLIE, INDISPONIBLE, RETIRE, SUPPRIME)
+      alt champ numérique ou statutPublication invalide
+        API --> Fournisseur : 422 Unprocessable Entity
+      else champs valides
+        note right of API : stockDisponible = 0 fait passer\nle statut à INDISPONIBLE
+        API -> DB : UPDATE produit SET champs modifiés, version = version + 1
+        opt stock_disponible <= stock_seuil_critique
+          API -> Redis : XADD events:notification {code_evenement: ALERTE_STOCK_BAS, canal: IN_APP,\nid_utilisateur_ref, variables: {produit, stock}}
+          note right of Redis : erreurs Redis ignorées par le code\n(l'événement peut être perdu)
+        end
+        API -> DB : COMMIT
+        API --> Fournisseur : 200 OK (détail du produit)
+      end
+    end
+  end
+end
+@enduml

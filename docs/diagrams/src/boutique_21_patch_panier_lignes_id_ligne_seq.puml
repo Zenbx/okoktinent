@@ -1,0 +1,38 @@
+@startuml
+title Séquence : PATCH /api/v1/panier/lignes/{id_ligne} (Modifier la quantité d'une ligne du panier)
+skinparam shadowing false
+skinparam sequenceMessageAlign left
+actor "Client ou visiteur" as Client
+participant Nginx
+participant "Boutique (API)" as API
+database "schema_boutique" as DB
+
+Client -> Nginx : PATCH /api/v1/panier/lignes/{id_ligne}\nX-App-Key, X-Visitor-Token ou Bearer <JWT>\n{quantite}
+Nginx -> Nginx : auth_request : verifierCleApplication(X-App-Key): Boolean
+alt clé d'application absente ou invalide
+  Nginx --> Client : 401 Unauthorized (problem+json)
+else clé valide
+  Nginx -> API : PATCH /api/v1/panier/lignes/{id_ligne}
+  API -> API : identiteDepuisRequete(): (idClient, jetonVisiteur)
+  API -> DB : BEGIN ; resoudreOuCreerPanier(idClient, jeton) ; SELECT panier FOR UPDATE
+  DB --> API : panier verrouillé
+  API -> DB : SELECT ligne_panier JOIN produit WHERE id_ligne_panier = :id_ligne AND panier = :panier FOR UPDATE
+  DB --> API : ligne | aucune
+  alt ligne introuvable dans ce panier
+    API --> Client : 404 Not Found "Ligne de panier introuvable."
+  else ligne trouvée
+    API -> API : exigerEntier(quantite, min = 1): int
+    alt quantite absente, non entière ou < 1
+      API --> Client : 422 Unprocessable Entity (0 refusé, utiliser DELETE)
+    else quantite valide
+      alt produit non PUBLIE ou quantite > stock_disponible
+        API --> Client : 409 Conflict "Stock disponible insuffisant pour cette quantité."
+      else stock suffisant
+        API -> DB : UPDATE ligne_panier SET quantite = :quantite
+        API -> DB : COMMIT
+        API --> Client : 200 OK {id_panier, jeton_visiteur, lignes[]}
+      end
+    end
+  end
+end
+@enduml

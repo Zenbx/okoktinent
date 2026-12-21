@@ -1,0 +1,34 @@
+@startuml
+title Activité : POST /api/v1/auth/logout (se déconnecter)
+skinparam shadowing false
+skinparam defaultFontName SansSerif
+start
+:Requête HTTPS reçue par la passerelle Nginx;
+if (Débit dans la limite de la zone auth_limit ?) then (non)
+  #pink:Réponse 429 (trop de requêtes);
+  stop
+endif
+if (En-tête X-App-Key présent, valide et non révoqué ?) then (non)
+  #pink:Réponse 401 (clé d'application refusée);
+  stop
+endif
+if (Jeton JWT RS256 valide, non expiré et non révoqué ?) then (non)
+  #pink:Réponse 401 (jeton refusé);
+  stop
+endif
+if (Corps valide (refreshToken facultatif) ?) then (non)
+  #pink:Réponse 422;
+  stop
+endif
+:Inscrire le jeton d'accès courant dans la liste de révocation Redis;
+if (refreshToken fourni ?) then (oui)
+  if (Jeton valide, de type refresh et appartenant à l'utilisateur ?) then (oui)
+    :Révoquer la session en base et dans Redis;
+  else (non)
+    :Ignorer le jeton (aucune erreur renvoyée);
+  endif
+endif
+:Journaliser LOGOUT;
+:Réponse 200;
+stop
+@enduml

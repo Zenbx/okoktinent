@@ -1,0 +1,53 @@
+@startuml
+title Activité : PATCH /api/v1/menus/{id_menu} (Modifier un menu)
+skinparam shadowing false
+start
+:Vérifier la clé d'application (Nginx);
+if (clé valide ?) then (non)
+  :Répondre 401;
+  stop
+endif
+:Vérifier le jeton JWT et le rôle ADMIN;
+if (jeton valide et rôle ADMIN ?) then (non)
+  :Répondre 401 ou 403;
+  stop
+endif
+:Ouvrir une transaction et verrouiller le menu;
+if (menu trouvé ?) then (non)
+  :Répondre 404 "Menu introuvable.";
+  stop
+endif
+if (nom fourni ?) then (oui)
+  if (nom non vide ?) then (non)
+    :Répondre 422;
+    stop
+  elseif (autre menu avec ce nom ?) then (oui)
+    :Répondre 409;
+    stop
+  endif
+  :Mettre à jour le nom;
+endif
+if (catégorie fournie et invalide ?) then (oui)
+  :Répondre 422;
+  stop
+endif
+if (statut fourni et hors ACTIF, INACTIF, RETIRE ?) then (oui)
+  :Répondre 422;
+  stop
+endif
+:Mettre à jour description, image et statut;
+:Enregistrer le menu;
+if (accompagnements fournis ?) then (oui)
+  if (PLAT_CUISINE sans accompagnement ?) then (oui)
+    :Répondre 422;
+    stop
+  endif
+  :Remplacer les liens accompagnements\n(chacun doit exister et être actif, sinon 404);
+endif
+if (suppléments fournis ?) then (oui)
+  :Remplacer les liens suppléments\n(chacun doit exister, sinon 404);
+endif
+:Valider la transaction;
+:Répondre 200 avec le menu;
+stop
+@enduml

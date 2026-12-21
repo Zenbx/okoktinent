@@ -1,0 +1,60 @@
+@startuml
+skinparam shadowing false
+skinparam sequenceMessageAlign left
+skinparam maxMessageSize 200
+title Séquence : POST /api/v1/webhooks/om (Recevoir une notification de paiement Orange Money)
+
+actor "Opérateur Orange Money" as C
+participant "Nginx\n(passerelle)" as N
+participant "Service Paiement" as P
+database "schema_paiement" as DB
+participant "Service Boutique\n(/internal)" as B
+participant "Redis" as R
+
+C -> N : POST /api/v1/webhooks/om\nX-Signature-HMAC, X-Webhook-Timestamp\n{idEvenementOperateur, referenceTransaction, statut, montantFcfa}
+N -> P : transmettre la requête\n(route exemptée de X-App-Key, sans jeton JWT)
+P -> P : lireSecretWebhook(operateur: String): String
+P -> P : verifierHorodatage(timestamp: String): Boolean
+alt horodatage non numérique ou hors fenêtre de 5 minutes
+  P --> C : 401 Non autorisé
+else horodatage valide
+  P -> P : calculerHmacSha256(secret, timestamp + "." + corpsBrut): String
+  alt signature absente ou différente
+    P --> C : 401 Non autorisé
+  else signature valide
+    P -> DB : SELECT 1 FROM paiement\nWHERE id_evenement_operateur = :idEvenement
+    alt idEvenementOperateur manquant
+      P --> C : 422 Entité non traitable
+    else événement déjà traité (rejeu)
+      P --> C : 409 Conflit
+    else événement nouveau
+      P -> DB : SELECT * FROM paiement\nWHERE reference_transaction = :ref FOR UPDATE
+      alt transaction inconnue
+        P --> C : 404 Non trouvé
+      else opérateur incohérent ou transaction déjà finalisée
+        P --> C : 409 Conflit
+      else montant reçu illisible
+        P --> C : 422 Entité non traitable
+      else montant reçu différent du montant initié
+        P --> C : 409 Conflit
+      else transaction en attente
+        alt statut reçu = SUCCES
+          P -> DB : UPDATE paiement SET statut_paiement = PAYE
+          P -> DB : INSERT INTO ecriture_comptable (type ENCAISSEMENT)
+          P -> DB : INSERT INTO evenement_outbox (PAIEMENT_CONFIRME)
+          P -> B : POST /commandes/{idCommande}/payment-confirmed\n{refTx} (appel interne)
+          B --> P : code HTTP
+          P -> DB : UPDATE evenement_outbox (PUBLIE si 200,\nsinon nouvelle tentative dans 60 s)
+          P -> R : XADD events:notification (PAIEMENT_RECU, IN_APP)
+        else autre statut
+          P -> DB : UPDATE paiement SET statut_paiement = ECHOUE, motif_echec
+          P -> DB : INSERT INTO evenement_outbox (PAIEMENT_ECHOUE)
+          P -> R : XADD events:notification (PAIEMENT_ECHOUE, IN_APP)
+        end
+        P --> C : 200 OK (paiement mis à jour)
+      end
+    end
+  end
+end
+note right of P : Secret propre à Orange Money lu dans l'environnement.\nLa route n'utilise pas X-App-Key : seule la signature authentifie l'appel.
+@enduml

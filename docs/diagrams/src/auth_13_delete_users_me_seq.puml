@@ -1,0 +1,95 @@
+@startuml
+title Séquence : DELETE /api/v1/users/me (supprimer mon compte)
+skinparam shadowing false
+skinparam defaultFontName SansSerif
+skinparam sequenceMessageAlign left
+skinparam maxMessageSize 180
+actor "Client connecté" as C
+participant "Nginx\n(passerelle)" as N
+participant "Auth\n(Django/DRF)" as S
+participant "Boutique\n(/internal)" as B
+database "schema_auth\n(PostgreSQL)" as D
+database "Redis" as R
+
+C -> N : HTTPS DELETE /api/v1/users/me\nEn-têtes : X-App-Key, Authorization: Bearer
+alt limite de débit dépassée (zone api_limit)
+  N --> C : 429
+end
+N -> S : verifierCleApplication(xAppKey: String) [auth_request interne]
+S -> R : lireCache(empreinteCle: String): String
+alt cache absent
+  S -> D : rechercherCle(empreinteCle: String): ApplicationClient
+  D --> S : ApplicationClient ou null
+  alt clé inconnue ou révoquée
+    S -> R : ecrireCache(empreinteCle, "revoked", 60 s)
+  else clé active
+    S -> D : majDateDerniereUtilisation(): void
+    S -> R : ecrireCache(empreinteCle, "active", 60 s)
+  end
+end
+alt clé refusée (préfixe absent, cache "revoked" ou clé inactive)
+  S --> N : 401
+  N --> C : 401 (clé d'application refusée)
+else clé valide
+  S --> N : 204
+end
+N -> S : proxy_pass (X-Correlation-ID, X-Forwarded-For)
+S -> S : verifierJwtRS256(jeton: String): Claims
+S -> R : estRevoque(jti: String, idUtilisateur: String): Boolean
+R --> S : Boolean
+alt jeton absent, expiré, invalide ou révoqué
+  S --> N : 401
+  N --> C : 401
+end
+alt Redis indisponible (politique fail-closed sur les écritures)
+  S --> N : 503
+  N --> C : 503
+end
+alt rôle différent de CLIENT
+  S --> N : 403
+  N --> C : 403
+end
+S -> D : chargerCompte(idUtilisateur: UUID): CompteUtilisateur
+alt compte introuvable
+  S --> N : 404
+  N --> C : 404
+else statut différent de ACTIF
+  S --> N : 403
+  N --> C : 403
+end
+alt corps invalide (motDePasse absent)
+  S --> N : 422
+  N --> C : 422
+end
+S -> D : verrouillerCompte(idUtilisateur: UUID): CompteUtilisateur [SELECT FOR UPDATE]
+alt action bloquée (bloque_jusqua dans le futur)
+  S --> N : 429 (Retry-After 900)
+  N --> C : 429 (Retry-After 900)
+end
+S -> S : verifierMotDePasse(clair: String, hache: String): Boolean
+alt mot de passe incorrect
+  S -> D : incrementerEchecs(utilisateur)
+  alt 3e échec consécutif
+    S -> D : bloquerCompte(15 min)
+    S --> N : 429 (Retry-After 900)
+    N --> C : 429 (Retry-After 900)
+  else
+    S --> N : 401
+    N --> C : 401
+  end
+end
+S -> B : GET /internal/clients/{idUtilisateur}/active-orders\n(X-Internal-Service-Token)
+B --> S : {hasActiveOrders: Boolean}
+note right : Si Boutique répond autre chose que 200 (indisponible), la suppression se poursuit
+alt commande en cours
+  S --> N : 409
+  N --> C : 409
+end
+S -> D : anonymiser(statut: SUPPRIME, nom: "Compte supprimé", telephone: "DEL-...", email: null)
+S -> D : consommerOtp(utilisateur) et revoquerSessions(utilisateur)
+S -> R : revoquer(jtiAcces: String)
+S -> R : revoquerTousLesJetons(idUtilisateur: UUID)
+S -> D : journaliser(action: "ACCOUNT_DELETED", ip: String): JournalActivite
+S --> N : 200 {ok: true}
+N --> C : 200
+@enduml

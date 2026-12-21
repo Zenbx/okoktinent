@@ -1,0 +1,82 @@
+@startuml
+title Séquence : PATCH /api/v1/users/me (modifier mon profil)
+skinparam shadowing false
+skinparam defaultFontName SansSerif
+skinparam sequenceMessageAlign left
+skinparam maxMessageSize 180
+actor "Utilisateur connecté" as C
+participant "Nginx\n(passerelle)" as N
+participant "Auth\n(Django/DRF)" as S
+database "schema_auth\n(PostgreSQL)" as D
+database "Redis" as R
+
+C -> N : HTTPS PATCH /api/v1/users/me\nEn-têtes : X-App-Key, Authorization: Bearer
+alt limite de débit dépassée (zone api_limit)
+  N --> C : 429
+end
+N -> S : verifierCleApplication(xAppKey: String) [auth_request interne]
+S -> R : lireCache(empreinteCle: String): String
+alt cache absent
+  S -> D : rechercherCle(empreinteCle: String): ApplicationClient
+  D --> S : ApplicationClient ou null
+  alt clé inconnue ou révoquée
+    S -> R : ecrireCache(empreinteCle, "revoked", 60 s)
+  else clé active
+    S -> D : majDateDerniereUtilisation(): void
+    S -> R : ecrireCache(empreinteCle, "active", 60 s)
+  end
+end
+alt clé refusée (préfixe absent, cache "revoked" ou clé inactive)
+  S --> N : 401
+  N --> C : 401 (clé d'application refusée)
+else clé valide
+  S --> N : 204
+end
+N -> S : proxy_pass (X-Correlation-ID, X-Forwarded-For)
+S -> S : verifierJwtRS256(jeton: String): Claims
+S -> R : estRevoque(jti: String, idUtilisateur: String): Boolean
+R --> S : Boolean
+alt jeton absent, expiré, invalide ou révoqué
+  S --> N : 401
+  N --> C : 401
+end
+alt Redis indisponible (politique fail-closed sur les écritures)
+  S --> N : 503
+  N --> C : 503
+end
+S -> D : chargerCompte(idUtilisateur: UUID): CompteUtilisateur
+alt compte introuvable
+  S --> N : 404
+  N --> C : 404
+else statut différent de ACTIF
+  S --> N : 403
+  N --> C : 403
+end
+alt corps invalide (langue, longueurs des champs)
+  S --> N : 422
+  N --> C : 422
+end
+S -> D : enregistrerChamps(nom, prenom, adresse, languePreferee)
+alt nouveau téléphone différent de l'actuel
+  S -> D : existeTelephone(tel: String): Boolean
+  alt numéro déjà attribué
+    S --> N : 409
+    N --> C : 409
+  end
+  S -> D : verifierDelaiRenvoiOtp(utilisateur): Boolean
+  alt dernier code émis il y a moins de 60 secondes
+    S --> N : 429 (Retry-After 60)
+    N --> C : 429 (Retry-After 60)
+  end
+  S -> D : creerOtp(motif: "CHANGEMENT_NUMERO", telephoneCible: String)
+  S -> R : XADD events:notification\n(code_evenement: "OTP_CHANGEMENT_NUMERO", canal: SMS)
+end
+S -> D : journaliser(action: "PROFILE_UPDATED", ip: String): JournalActivite
+alt changement de numéro demandé
+  S --> N : 202 {statut: "EN_ATTENTE_OTP"}
+  N --> C : 202
+else
+  S --> N : 200 profil du compte
+  N --> C : 200
+end
+@enduml

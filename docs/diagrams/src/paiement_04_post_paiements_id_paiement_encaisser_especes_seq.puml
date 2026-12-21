@@ -1,0 +1,50 @@
+@startuml
+skinparam shadowing false
+skinparam sequenceMessageAlign left
+skinparam maxMessageSize 200
+title Séquence : POST /api/v1/paiements/{id_paiement}/encaisser-especes (Encaisser un paiement en espèces)
+
+actor "Livreur ou administrateur" as C
+participant "Nginx\n(passerelle)" as N
+participant "Service Paiement" as P
+database "schema_paiement" as DB
+participant "Service Boutique\n(/internal)" as B
+participant "Redis" as R
+
+C -> N : POST /api/v1/paiements/{id_paiement}/encaisser-especes\nX-App-Key, Authorization: Bearer
+N -> N : auth_request : verifierCleApplication(cle: String): Boolean
+alt clé absente, invalide ou révoquée
+  N --> C : 401 Non autorisé
+else clé valide
+  N -> P : transmettre la requête
+  P -> P : verifierJwtRs256(jeton: String): Principal
+  P -> R : estJetonRevoque(jti: String): Boolean
+  R --> P : booleen
+  alt jeton absent, invalide ou révoqué
+    P --> C : 401 Non autorisé
+  else rôle ni LIVREUR ni ADMIN
+    P --> C : 403 Interdit
+  else rôle autorisé
+    P -> DB : SELECT * FROM paiement WHERE id_paiement = :id FOR UPDATE
+    alt paiement inexistant
+      P --> C : 404 Non trouvé
+    else mode différent de ESPECES_LIVRAISON ou statut différent de EN_ATTENTE
+      P --> C : 409 Conflit
+    else paiement éligible
+      P -> DB : UPDATE paiement SET statut_paiement = PAYE
+      P -> DB : INSERT INTO ecriture_comptable (type ENCAISSEMENT)
+      P -> DB : INSERT INTO evenement_outbox (PAIEMENT_CONFIRME)
+      P -> B : POST /commandes/{idCommande}/payment-confirmed\n{refTx} (appel interne)
+      B --> P : code HTTP
+      alt Boutique répond 200
+        P -> DB : UPDATE evenement_outbox SET statut PUBLIE, publie_a
+      else Boutique injoignable ou en erreur
+        P -> DB : UPDATE evenement_outbox SET nb_tentatives = 1,\nprochaine_tentative = maintenant + 60 s
+      end
+      P -> R : XADD events:notification (PAIEMENT_RECU, canal IN_APP)
+      P --> C : 200 OK (paiement au statut PAYE)
+    end
+  end
+end
+note right of DB : La reprise des lignes d'outbox en échec\nn'est pas implémentée : la ligne reste\nen attente après la première tentative.
+@enduml

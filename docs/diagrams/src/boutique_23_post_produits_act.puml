@@ -1,0 +1,45 @@
+@startuml
+title Activité : POST /api/v1/produits (Créer un produit)
+skinparam shadowing false
+start
+:Vérifier la clé d'application (Nginx);
+if (clé valide ?) then (non)
+  :Répondre 401;
+  stop
+endif
+:Vérifier le jeton JWT et le rôle FOURNISSEUR ou ADMIN;
+if (autorisé ?) then (non)
+  :Répondre 401 ou 403;
+  stop
+endif
+:Valider idMenu (UUID);
+if (menu ACTIF trouvé ?) then (non)
+  :Répondre 404 "Menu parent introuvable." (ou 422 si UUID invalide);
+  stop
+endif
+:Récupérer ou créer le fournisseur lié à l'utilisateur;
+:Valider prixFcfa (> 0), poidsNetG (>= 1),\nstockDisponible et stockSeuilCritique (>= 0);
+if (valeurs valides ?) then (non)
+  :Répondre 422;
+  stop
+endif
+:Déterminer le nom (celui du menu par défaut);
+if (nom non vide ?) then (non)
+  :Répondre 422;
+  stop
+endif
+if (produit actif de même nom chez ce fournisseur ?) then (oui)
+  :Répondre 409;
+  stop
+endif
+if (brouillon demandé ?) then (oui)
+  :Statut BROUILLON;
+elseif (stock > 0 ?) then (oui)
+  :Statut PUBLIE;
+else (non)
+  :Statut INDISPONIBLE;
+endif
+:Enregistrer le produit;
+:Répondre 201 avec le détail du produit;
+stop
+@enduml
