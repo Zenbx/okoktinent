@@ -1,0 +1,52 @@
+@startuml
+title Séquence : POST /api/v1/zones (Créer une zone de livraison)
+skinparam shadowing false
+skinparam sequenceMessageAlign left
+skinparam maxMessageSize 230
+skinparam defaultFontName SansSerif
+hide footbox
+actor "Administrateur" as C
+participant "Nginx" as N
+participant "auth" as A
+participant "livraison" as L
+database "schema_livraison" as DB
+queue "Redis" as R
+
+C -> N : POST /api/v1/zones\nX-App-Key, Authorization: Bearer <JWT>
+N -> A : verifierCleApplication(xAppKey: String): Boolean
+alt clé d'application absente ou invalide
+  A --> N : 401
+  N --> C : 401 Non autorisé
+end
+N -> N : limiterDebit(zone: api_limit (120 requêtes/min, rafale 40), ip: String)
+alt débit dépassé
+  N --> C : 429 Trop de requêtes
+end
+N -> L : transmettre la requête (X-Correlation-ID)
+L -> L : decoderJwtRS256(jeton: String, clePublique: String): Claims
+L -> R : verifierRevocationJeton(jti: String, idUtilisateur: String): Boolean
+alt jeton absent, invalide, expiré ou révoqué
+  L --> C : 401 Non autorisé (problème RFC 7807)
+else Redis injoignable (méthode d'écriture, refus par précaution)
+  L --> C : 503 Service d'autorisation indisponible
+end
+L -> L : exigerRole(roles: ADMIN)
+alt rôle non autorisé
+  L --> C : 403 Accès refusé
+end
+L -> L : validerZone(nomZone: String, tarifFcfa: Int >= 1, dureeMaxMin: Int >= 1, maxArrets: Int >= 1)
+alt nomZone vide
+  L --> C : 422 nomZone est requis
+else entier invalide ou inférieur à 1
+  L --> C : 422 Champ invalide
+end
+L -> DB : BEGIN
+L -> DB : INSERT ZoneLivraison(nom_zone, tarif_fcfa, duree_max_min = 45 par défaut, max_arrets_autorises = 2 par défaut)
+alt nom_zone déjà existant (violation d'unicité)
+  DB --> L : IntegrityError
+  L -> DB : ROLLBACK
+  L --> C : 409 Une zone portant ce nom existe déjà
+end
+L -> DB : COMMIT
+L --> C : 201 Zone créée
+@enduml

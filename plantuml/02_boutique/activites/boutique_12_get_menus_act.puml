@@ -1,0 +1,21 @@
+@startuml
+title Activité : GET /api/v1/menus (Lister les menus)
+skinparam shadowing false
+skinparam defaultFontName SansSerif
+skinparam ActivityBackgroundColor #F7F7F7
+
+start
+if (inclureInactifs = true ?) then (oui)
+  if (Rôle ADMIN ?) then (non)
+    :Réponse 403;
+    stop
+  endif
+  :Sélectionner tous les menus;
+else (non)
+  :Sélectionner les menus au statut ACTIF;
+endif
+:Précharger accompagnements et suppléments;
+:Paginer par curseur (limit 20 par défaut, 100 au plus);
+:Réponse 200 avec la page de menus;
+stop
+@enduml

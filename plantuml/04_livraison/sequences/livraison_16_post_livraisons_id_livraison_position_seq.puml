@@ -1,0 +1,65 @@
+@startuml
+title Séquence : POST /api/v1/livraisons/{id_livraison}/position (Envoyer ma position GPS)
+skinparam shadowing false
+skinparam sequenceMessageAlign left
+skinparam maxMessageSize 230
+skinparam defaultFontName SansSerif
+hide footbox
+actor "Livreur" as C
+participant "Nginx" as N
+participant "auth" as A
+participant "livraison" as L
+database "schema_livraison" as DB
+queue "Redis" as R
+participant "boutique" as B
+
+C -> N : POST /api/v1/livraisons/{id_livraison}/position\nX-App-Key, Authorization: Bearer <JWT>
+N -> A : verifierCleApplication(xAppKey: String): Boolean
+alt clé d'application absente ou invalide
+  A --> N : 401
+  N --> C : 401 Non autorisé
+end
+N -> N : limiterDebit(zone: api_limit (120 requêtes/min, rafale 40), ip: String)
+alt débit dépassé
+  N --> C : 429 Trop de requêtes
+end
+N -> L : transmettre la requête (X-Correlation-ID)
+L -> L : decoderJwtRS256(jeton: String, clePublique: String): Claims
+L -> R : verifierRevocationJeton(jti: String, idUtilisateur: String): Boolean
+alt jeton absent, invalide, expiré ou révoqué
+  L --> C : 401 Non autorisé (problème RFC 7807)
+else Redis injoignable (méthode d'écriture, refus par précaution)
+  L --> C : 503 Service d'autorisation indisponible
+end
+L -> L : exigerRole(roles: LIVREUR)
+alt rôle non autorisé
+  L --> C : 403 Accès refusé
+end
+L -> DB : SELECT Livraison JOIN Livreur WHERE id_livraison = idLivraison
+alt livraison inexistante
+  L --> C : 404 Livraison introuvable
+end
+L -> L : validerCoordonnees(latitude: Decimal, longitude: Decimal)
+alt latitude ou longitude absente, non numérique ou non finie
+  L --> C : 422 Coordonnées invalides
+else hors bornes (latitude -90..90, longitude -180..180)
+  L --> C : 422 Coordonnées hors bornes
+end
+L -> DB : BEGIN ; SELECT Livraison FOR UPDATE
+alt livraison non assignée à ce livreur
+  L --> C : 403 Course non assignée à ce livreur
+else statut différent de ASSIGNEE et EN_COURS
+  L --> C : 409 Course inactive
+end
+opt statut ASSIGNEE
+  L -> DB : UPDATE Livraison SET statut_livraison = 'EN_COURS', heure_prise_en_charge
+end
+L -> DB : INSERT PositionGps(latitude, longitude)
+L -> R : SETEX gps:livraison:<id> 30 {lat, lon}
+note right of R : échec Redis ignoré
+L -> DB : COMMIT
+opt la course vient de passer EN_COURS
+  L -> B : POST /commandes/{idCommande}/status {statut: EN_LIVRAISON}
+end
+L --> C : 200 {ok: true}
+@enduml

@@ -1,0 +1,46 @@
+@startuml
+skinparam shadowing false
+skinparam sequenceMessageAlign left
+skinparam maxMessageSize 200
+title Séquence : GET /api/v1/paiements/{id_paiement} (Consulter un paiement)
+
+actor "Client, administrateur\nou visiteur" as C
+participant "Nginx\n(passerelle)" as N
+participant "Service Paiement" as P
+database "schema_paiement" as DB
+participant "Service Boutique\n(/internal)" as B
+
+C -> N : GET /api/v1/paiements/{id_paiement}?telephone\nX-App-Key, Bearer (facultatif)
+N -> N : auth_request : verifierCleApplication(cle: String): Boolean
+alt clé absente, invalide ou révoquée
+  N --> C : 401 Non autorisé
+else clé valide
+  N -> P : transmettre la requête
+  P -> DB : SELECT * FROM paiement WHERE id_paiement = :id
+  alt paiement inexistant
+    P --> C : 404 Non trouvé
+  else paiement trouvé
+    alt utilisateur connecté
+      alt rôle non ADMIN et paiement d'un autre client
+        P --> C : 403 Interdit
+      else propriétaire ou administrateur
+        P --> C : 200 OK (paiement)
+      end
+    else visiteur non connecté
+      alt paramètre telephone absent
+        P --> C : 404 Non trouvé
+      else telephone égal au téléphone du payeur
+        P --> C : 200 OK (paiement)
+      else autre téléphone
+        P -> B : GET /commandes/{idCommande}/payment-info\n(appel interne)
+        B --> P : telDestinataire
+        alt telephone égal au destinataire de la commande
+          P --> C : 200 OK (paiement)
+        else aucune correspondance
+          P --> C : 404 Non trouvé
+        end
+      end
+    end
+  end
+end
+@enduml

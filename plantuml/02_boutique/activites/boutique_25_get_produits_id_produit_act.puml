@@ -1,0 +1,23 @@
+@startuml
+title Activité : GET /api/v1/produits/{id_produit} (Consulter un produit)
+skinparam shadowing false
+start
+:Vérifier la clé d'application (Nginx);
+if (clé valide ?) then (non)
+  :Répondre 401;
+  stop
+endif
+:Chercher le produit hors statuts SUPPRIME et RETIRE,\navec fournisseur, menu, accompagnements et suppléments;
+if (produit trouvé ?) then (non)
+  :Répondre 404 "Produit introuvable.";
+  stop
+endif
+if (statut BROUILLON ?) then (oui)
+  if (appelant propriétaire ou ADMIN ?) then (non)
+    :Répondre 404 (le brouillon reste invisible);
+    stop
+  endif
+endif
+:Répondre 200 avec le détail du produit;
+stop
+@enduml

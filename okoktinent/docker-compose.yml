@@ -141,6 +141,30 @@ services:
       timeout: 5s
       retries: 3
 
+  # Taches periodiques de Boutique : expiration des commandes non payees (libere stock et creneau)
+  # et nouvelle tentative des appels inter-services rates (outbox). Meme code que boutique.
+  boutique-scheduler:
+    build:
+      context: .
+      dockerfile: services/boutique/Dockerfile
+    restart: unless-stopped
+    command: ["python", "manage.py", "run_scheduler", "--interval", "30"]
+    environment:
+      <<: *django-env
+      DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY_BOUTIQUE:-dev_secret_boutique_key_change_in_prod_32ch}
+      POSTGRES_USER: svc_boutique
+      POSTGRES_PASSWORD: ${SVC_BOUTIQUE_DB_PASS:-CHANGE_ME_BOUTIQUE_PASS}
+      DB_SCHEMA: schema_boutique
+      LIVRAISON_INTERNAL_URL: http://livraison:8000/internal
+      PAIEMENT_INTERNAL_URL: http://paiement:8000/internal
+    volumes:
+      - ./infra/keys:/run/secrets_dev:ro
+    depends_on:
+      boutique: { condition: service_healthy }
+    networks:
+      - backend_net
+      - data_net
+
   paiement:
     build:
       context: .
@@ -212,6 +236,9 @@ services:
       POSTGRES_PASSWORD: ${SVC_NOTIFICATION_DB_PASS:-CHANGE_ME_NOTIF_PASS}
       DB_SCHEMA: schema_notification
       SMS_PROVIDER: ${SMS_PROVIDER:-CONSOLE}
+      EMAIL_PROVIDER: ${EMAIL_PROVIDER:-CONSOLE}
+      EMAIL_HOST_USER: ${EMAIL_HOST_USER:-}
+      EMAIL_HOST_PASSWORD: ${EMAIL_HOST_PASSWORD:-}
     volumes:
       - ./infra/keys:/run/secrets_dev:ro
     depends_on:
@@ -240,6 +267,9 @@ services:
       POSTGRES_PASSWORD: ${SVC_NOTIFICATION_DB_PASS:-CHANGE_ME_NOTIF_PASS}
       DB_SCHEMA: schema_notification
       SMS_PROVIDER: ${SMS_PROVIDER:-CONSOLE}
+      EMAIL_PROVIDER: ${EMAIL_PROVIDER:-CONSOLE}
+      EMAIL_HOST_USER: ${EMAIL_HOST_USER:-}
+      EMAIL_HOST_PASSWORD: ${EMAIL_HOST_PASSWORD:-}
     depends_on:
       notification: { condition: service_healthy }
       redis-broker: { condition: service_healthy }

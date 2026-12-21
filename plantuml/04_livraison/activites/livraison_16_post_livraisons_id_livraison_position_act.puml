@@ -1,0 +1,61 @@
+@startuml
+title Activité : POST /api/v1/livraisons/{id_livraison}/position (Envoyer ma position GPS)
+skinparam shadowing false
+skinparam defaultFontName SansSerif
+skinparam ActivityBackgroundColor #F7F7F7
+skinparam ActivityBorderColor #444444
+start
+:Vérifier la clé d'application (X-App-Key);
+if (clé valide ?) then (non)
+  :Répondre 401 Non autorisé;
+  stop
+endif
+:Appliquer la limitation de débit;
+if (débit respecté ?) then (non)
+  :Répondre 429 Trop de requêtes;
+  stop
+endif
+:Décoder le jeton JWT RS256 et contrôler la révocation;
+if (jeton valide et non révoqué ?) then (non)
+  :Répondre 401 Non autorisé;
+  stop
+endif
+:Contrôler le rôle (LIVREUR);
+if (rôle autorisé ?) then (non)
+  :Répondre 403 Accès refusé;
+  stop
+endif
+:Rechercher la livraison;
+if (livraison trouvée ?) then (non)
+  :Répondre 404 Livraison introuvable;
+  stop
+endif
+if (latitude et longitude fournies, numériques et finies ?) then (non)
+  :Répondre 422 Coordonnées invalides;
+  stop
+endif
+if (latitude dans [-90 ; 90] et longitude dans [-180 ; 180] ?) then (non)
+  :Répondre 422 Coordonnées hors bornes;
+  stop
+endif
+:Ouvrir une transaction et verrouiller la livraison;
+if (course assignée à ce livreur ?) then (non)
+  :Répondre 403 Course non assignée à ce livreur;
+  stop
+endif
+if (statut ASSIGNEE ou EN_COURS ?) then (non)
+  :Répondre 409 Course inactive;
+  stop
+endif
+if (statut ASSIGNEE ?) then (oui)
+  :Passer la livraison à EN_COURS\net noter l'heure de prise en charge;
+endif
+:Enregistrer la position en base;
+:Mettre la position en cache Redis (30 secondes);
+:Valider la transaction;
+if (première position de la course ?) then (oui)
+  :Informer la boutique : commande EN_LIVRAISON;
+endif
+:Répondre 200 avec ok = true;
+stop
+@enduml

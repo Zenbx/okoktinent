@@ -1,0 +1,61 @@
+@startuml
+title Séquence : POST /api/v1/livraisons/{id_livraison}/annuler (Annuler une livraison)
+skinparam shadowing false
+skinparam sequenceMessageAlign left
+skinparam maxMessageSize 230
+skinparam defaultFontName SansSerif
+hide footbox
+actor "Livreur" as C
+participant "Nginx" as N
+participant "auth" as A
+participant "livraison" as L
+database "schema_livraison" as DB
+queue "Redis" as R
+participant "boutique" as B
+participant "paiement" as P
+
+C -> N : POST /api/v1/livraisons/{id_livraison}/annuler\nX-App-Key, Authorization: Bearer <JWT>
+N -> A : verifierCleApplication(xAppKey: String): Boolean
+alt clé d'application absente ou invalide
+  A --> N : 401
+  N --> C : 401 Non autorisé
+end
+N -> N : limiterDebit(zone: api_limit (120 requêtes/min, rafale 40), ip: String)
+alt débit dépassé
+  N --> C : 429 Trop de requêtes
+end
+N -> L : transmettre la requête (X-Correlation-ID)
+L -> L : decoderJwtRS256(jeton: String, clePublique: String): Claims
+L -> R : verifierRevocationJeton(jti: String, idUtilisateur: String): Boolean
+alt jeton absent, invalide, expiré ou révoqué
+  L --> C : 401 Non autorisé (problème RFC 7807)
+else Redis injoignable (méthode d'écriture, refus par précaution)
+  L --> C : 503 Service d'autorisation indisponible
+end
+L -> L : exigerRole(roles: ADMIN, LIVREUR)
+alt rôle non autorisé
+  L --> C : 403 Accès refusé
+end
+L -> L : exigerMotif(motifAnnulation: String): String
+alt motif vide
+  L --> C : 422 Motif d'annulation requis
+end
+L -> DB : BEGIN (transaction)
+L -> DB : SELECT Livraison WHERE id_livraison = idLivraison FOR UPDATE
+alt livraison inexistante
+  L --> C : 404 Livraison introuvable
+else acteur non administrateur et livraison non assignée à ce livreur
+  L --> C : 403 Seul le livreur assigné ou un administrateur peut annuler
+else statut LIVREE ou ANNULEE
+  L --> C : 409 Course non annulable
+end
+L -> DB : UPDATE Livraison SET statut_livraison = 'ANNULEE', livreur = NULL
+L -> DB : UPDATE ReservationCreneau SET statut = 'LIBEREE' ; CreneauHoraire.reservations_actuelles - 1
+L -> B : POST /commandes/{idCommande}/status {statut: ECHEC_LIVRAISON}
+L -> P : POST /paiements/refund {idCommande: UUID, motif: String}
+L -> DB : INSERT EvenementOutbox(LIVRAISON_ANNULEE)
+L -> DB : COMMIT
+L -> R : XADD events:notification (LIVRAISON_ANNULEE, canal SMS, client)
+L --> C : 200 Livraison annulée
+note right of L : les appels vers boutique et paiement renvoient 503 si le service est injoignable ;\nle code retour n'interrompt pas l'annulation
+@enduml

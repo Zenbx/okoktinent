@@ -1,0 +1,30 @@
+@startuml
+skinparam shadowing false
+skinparam ActivityBackgroundColor #FFFFFF
+skinparam ActivityBorderColor #444444
+skinparam ArrowColor #444444
+title Activité : GET /api/v1/notifications/templates/{code} (Consulter les modèles d'un événement)
+
+start
+:Recevoir la demande de consultation;
+if (Clé d'application valide ?) then (non)
+  :Répondre 401;
+  stop
+endif
+if (Jeton valide ?) then (non)
+  :Répondre 401;
+  stop
+endif
+if (Rôle ADMIN ?) then (non)
+  :Répondre 403;
+  stop
+endif
+:Nettoyer le code (espaces retirés, majuscules);
+if (Code de 1 à 50 caractères ?) then (non)
+  :Répondre 422;
+  stop
+endif
+:Lire les modèles du code d'événement\n(toutes langues, tous canaux);
+:Répondre 200 avec la liste des modèles;
+stop
+@enduml

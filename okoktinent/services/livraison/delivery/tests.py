@@ -183,3 +183,67 @@ class SeedDemoTests(APITestCase):
         call_command("seed_demo", stdout=open(os.devnull, "w"))
         self.assertEqual(ZoneLivraison.objects.count(), 2)
         self.assertEqual(sorted(CreneauHoraire.objects.values_list("jour_semaine", flat=True)), [1, 3])
+
+
+@patch.dict(os.environ, {"INTERNAL_SERVICE_TOKEN": "test-s2s-secret"})
+class ReservationConfirmationTests(APITestCase):
+    """Une reservation payee ne doit plus expirer ni rendre sa place."""
+
+    H = {"HTTP_X_INTERNAL_SERVICE_TOKEN": "test-s2s-secret"}
+
+    def setUp(self):
+        self.creneau = CreneauHoraire.objects.create(
+            jour_semaine=1, heure_debut="12:00:00", heure_fin="14:00:00", capacite_max=1, statut_creneau="ACTIF"
+        )
+
+    def _reserve(self, cmd_id):
+        return self.client.post(
+            f"/internal/creneaux/{self.creneau.id_creneau}/reserve", {"idCommande": cmd_id, "ttlMin": 15}, format="json", **self.H
+        )
+
+    def _confirm(self, cmd_id):
+        return self.client.post(f"/internal/creneaux/reservations/{cmd_id}/confirm", format="json", **self.H)
+
+    def _places(self):
+        self.creneau.refresh_from_db()
+        return self.creneau.reservations_actuelles
+
+    def test_confirmed_reservation_is_not_reclaimed_after_ttl(self):
+        paid = str(uuid.uuid4())
+        self.assertEqual(self._reserve(paid).status_code, 201)
+        r = self._confirm(paid)
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.data["statut"], "CONFIRMEE")
+        self.assertEqual(self._confirm(paid).status_code, 200)  # idempotent
+
+        ReservationCreneau.objects.filter(id_commande_ref=paid).update(expire_a=timezone.now() - timedelta(minutes=5))
+        # Le creneau (capacite 1) reste occupe par la commande payee : une autre commande est refusee.
+        self.assertEqual(self._reserve(str(uuid.uuid4())).status_code, 409)
+        self.assertEqual(ReservationCreneau.objects.get(id_commande_ref=paid).statut_reservation, "CONFIRMEE")
+        self.assertEqual(self._places(), 1)
+
+    def test_late_confirmation_takes_the_place_back(self):
+        late = str(uuid.uuid4())
+        self._reserve(late)
+        ReservationCreneau.objects.filter(id_commande_ref=late).update(expire_a=timezone.now() - timedelta(minutes=5))
+        other = str(uuid.uuid4())
+        self.assertEqual(self._reserve(other).status_code, 201)  # reclaims the expired place
+        self.assertEqual(ReservationCreneau.objects.get(id_commande_ref=late).statut_reservation, "EXPIREE")
+
+        self.assertEqual(self._confirm(late).status_code, 200)
+        self.assertEqual(ReservationCreneau.objects.get(id_commande_ref=late).statut_reservation, "CONFIRMEE")
+        self.assertEqual(self._places(), 2)  # surcapacite assumee et journalisee : le client a paye
+
+    def test_release_frees_a_confirmed_reservation(self):
+        paid = str(uuid.uuid4())
+        self._reserve(paid)
+        self._confirm(paid)
+        r = self.client.delete(f"/internal/creneaux/reservations/{paid}", **self.H)
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(ReservationCreneau.objects.get(id_commande_ref=paid).statut_reservation, "LIBEREE")
+        self.assertEqual(self._places(), 0)
+
+    def test_confirm_unknown_order_returns_404_and_requires_token(self):
+        self.assertEqual(self._confirm(str(uuid.uuid4())).status_code, 404)
+        r = self.client.post(f"/internal/creneaux/reservations/{uuid.uuid4()}/confirm", format="json")
+        self.assertEqual(r.status_code, 403)

@@ -10,8 +10,10 @@ from django.test import override_settings
 from django.utils import timezone
 from rest_framework.test import APITestCase
 
-from shop.models import Commande, Produit
-from shop.services import BoutiqueService
+from django.core.management import call_command
+
+from shop.models import Commande, EvenementOutbox, Produit
+from shop.services import OUTBOX_MAX_TENTATIVES, BoutiqueService
 
 _KEY = rsa.generate_private_key(public_exponent=65537, key_size=2048)
 _PRIV = _KEY.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()).decode()
@@ -149,7 +151,8 @@ class BoutiqueEndpointsTests(APITestCase):
         # Transition to PRETE triggers internal Livraison creation, then internal status LIVREE
         self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {_jwt(fourn_id, 'FOURNISSEUR')}")
         self.assertEqual(self.client.patch(f"/api/v1/commandes/{cmd_id}/preparation", {"statut": "PRETE"}, format="json").status_code, 200)
-        self.assertTrue(mock_view_int.called)
+        self.assertTrue(any(c.args and c.args[0].endswith("/livraisons") for c in mock_svc_int.call_args_list))
+        self.assertFalse(EvenementOutbox.objects.filter(type_evenement="LIVRAISON_A_CREER").exists())
 
         self.client.credentials()
         self.assertEqual(
@@ -314,3 +317,107 @@ class SeedDemoTests(APITestCase):
         r = self.client.get("/api/v1/produits")
         self.assertEqual(r.status_code, 200)
         self.assertEqual(len(r.data["data"]), 5)
+
+
+@override_settings(JWT_PUBLIC_KEY=_PUB)
+class SchedulerAndOutboxTests(APITestCase):
+    """Expiration planifiee des commandes et rejeu des appels inter-services rates."""
+
+    def _pending_order(self) -> str:
+        admin_id, fourn_id, client_id = str(uuid.uuid4()), str(uuid.uuid4()), str(uuid.uuid4())
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {_jwt(admin_id, 'ADMIN')}")
+        rm = self.client.post("/api/v1/menus", {"nom": "Feuilles", "categorie": "FEUILLES_CONDITIONNEES"}, format="json")
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {_jwt(fourn_id, 'FOURNISSEUR')}")
+        rp = self.client.post("/api/v1/produits", {"idMenu": rm.data["id_menu"], "nom": "Feuilles 500g", "prixFcfa": 1500, "poidsNetG": 500, "stockDisponible": 4}, format="json")
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {_jwt(client_id, 'CLIENT')}")
+        self.client.post("/api/v1/panier/lignes", {"idProduit": rp.data["id_produit"], "quantite": 2}, format="json")
+        ro = self.client.post("/api/v1/commandes", {"modeRemise": "RETRAIT", "idCreneau": str(uuid.uuid4())}, HTTP_IDEMPOTENCY_KEY=str(uuid.uuid4()), format="json")
+        self.assertEqual(ro.status_code, 201)
+        self.client.credentials()
+        self.produit_id = rp.data["id_produit"]
+        return ro.data["id_commande"]
+
+    @staticmethod
+    def _urls(mock_int):
+        return [c.args[0] for c in mock_int.call_args_list if c.args]
+
+    @patch("shop.services.call_internal_service")
+    def test_payment_confirms_slot_reservation(self, mock_int):
+        mock_int.return_value = (200, {"ok": True})
+        cmd_id = self._pending_order()
+        BoutiqueService.confirm_payment(id_commande=cmd_id, ref_tx="TX-1")
+        self.assertTrue(any(u.endswith(f"/creneaux/reservations/{cmd_id}/confirm") for u in self._urls(mock_int)))
+        self.assertFalse(EvenementOutbox.objects.filter(type_evenement="CRENEAU_A_CONFIRMER").exists())
+
+    @patch("shop.services.call_internal_service")
+    def test_failed_slot_confirmation_is_replayed_until_success(self, mock_int):
+        mock_int.return_value = (200, {"ok": True})
+        cmd_id = self._pending_order()
+        mock_int.return_value = (503, {})
+        BoutiqueService.confirm_payment(id_commande=cmd_id, ref_tx="TX-1")
+        evt = EvenementOutbox.objects.get(type_evenement="CRENEAU_A_CONFIRMER")
+        self.assertEqual(evt.statut_publication, "EN_ATTENTE")
+
+        self.assertEqual(BoutiqueService.replay_outbox(), 0)  # pas encore l'heure
+        EvenementOutbox.objects.filter(pk=evt.pk).update(prochaine_tentative=timezone.now() - timedelta(seconds=1))
+        self.assertEqual(BoutiqueService.replay_outbox(), 0)  # Livraison toujours en panne
+        evt.refresh_from_db()
+        self.assertEqual((evt.statut_publication, evt.nb_tentatives), ("EN_ATTENTE", 2))
+        self.assertGreater(evt.prochaine_tentative, timezone.now() + timedelta(seconds=90))  # delai double
+
+        mock_int.return_value = (200, {"ok": True})
+        EvenementOutbox.objects.filter(pk=evt.pk).update(prochaine_tentative=timezone.now() - timedelta(seconds=1))
+        self.assertEqual(BoutiqueService.replay_outbox(), 1)
+        evt.refresh_from_db()
+        self.assertEqual(evt.statut_publication, "PUBLIE")
+        self.assertIsNotNone(evt.publie_a)
+
+    @patch("shop.services.call_internal_service")
+    def test_outbox_gives_up_after_max_attempts(self, mock_int):
+        mock_int.return_value = (503, {})
+        evt = EvenementOutbox.objects.create(
+            type_evenement="CRENEAU_A_CONFIRMER", charge_json={"id_commande": str(uuid.uuid4())},
+            nb_tentatives=OUTBOX_MAX_TENTATIVES - 1, prochaine_tentative=timezone.now() - timedelta(seconds=1),
+        )
+        with self.assertLogs("okok.boutique", level="ERROR"):
+            BoutiqueService.replay_outbox()
+        evt.refresh_from_db()
+        self.assertEqual(evt.statut_publication, "ECHEC")
+
+    @patch("shop.services.call_internal_service")
+    def test_refund_replay_stops_on_client_error_and_retries_on_server_error(self, mock_int):
+        past = timezone.now() - timedelta(seconds=1)
+        a = EvenementOutbox.objects.create(type_evenement="REMBOURSEMENT_A_RELANCER", charge_json={"id_commande": str(uuid.uuid4()), "motif": "x"}, nb_tentatives=1, prochaine_tentative=past)
+        mock_int.return_value = (409, {"detail": "Aucun paiement payé remboursable."})
+        BoutiqueService.replay_outbox()
+        a.refresh_from_db()
+        self.assertEqual(a.statut_publication, "PUBLIE")
+        self.assertEqual(mock_int.call_args.kwargs["payload"]["motif"], "x")
+
+        b = EvenementOutbox.objects.create(type_evenement="REMBOURSEMENT_A_RELANCER", charge_json={"id_commande": str(uuid.uuid4()), "motif": "y"}, nb_tentatives=1, prochaine_tentative=past)
+        mock_int.return_value = (503, {})
+        BoutiqueService.replay_outbox()
+        b.refresh_from_db()
+        self.assertEqual(b.statut_publication, "EN_ATTENTE")
+
+    @patch("shop.services.call_internal_service")
+    def test_delivery_creation_not_replayed_for_order_no_longer_ready(self, mock_int):
+        mock_int.return_value = (200, {"ok": True})
+        cmd_id = self._pending_order()  # statut EN_ATTENTE_PAIEMENT, pas PRETE
+        mock_int.reset_mock()
+        evt = EvenementOutbox.objects.create(type_evenement="LIVRAISON_A_CREER", charge_json={"id_commande": cmd_id}, nb_tentatives=1, prochaine_tentative=timezone.now() - timedelta(seconds=1))
+        BoutiqueService.replay_outbox()
+        evt.refresh_from_db()
+        self.assertEqual(evt.statut_publication, "PUBLIE")
+        self.assertFalse(mock_int.called)
+
+    @patch("shop.services.call_internal_service")
+    def test_run_scheduler_once_expires_unpaid_orders(self, mock_int):
+        mock_int.return_value = (200, {"ok": True})
+        cmd_id = self._pending_order()
+        Commande.objects.filter(id_commande=cmd_id).update(expire_reservation_a=timezone.now() - timedelta(minutes=1))
+        call_command("run_scheduler", "--once")
+        self.assertEqual(Commande.objects.get(id_commande=cmd_id).statut_commande, "EXPIREE")
+        p = Produit.objects.get(id_produit=self.produit_id)
+        self.assertEqual((p.stock_disponible, p.stock_reserve), (4, 0))
+        self.assertTrue(any(u.endswith(f"/creneaux/reservations/{cmd_id}") for u in self._urls(mock_int)))

@@ -1,0 +1,53 @@
+@startuml
+title Séquence : GET /api/v1/commandes/{id_commande}/paiement (Retrouver le paiement d'une commande)
+skinparam shadowing false
+skinparam maxMessageSize 160
+skinparam sequenceMessageAlign left
+skinparam defaultFontName SansSerif
+actor "Client, Livreur ou Administrateur" as C
+participant "Nginx\n(passerelle)" as N
+participant "Service auth" as A
+participant "Service boutique" as S
+participant "Service livraison" as L
+participant "Service paiement" as P
+database "schema_boutique\n(PostgreSQL)" as DB
+queue "Redis" as R
+
+C -> N : GET /api/v1/commandes/{id_commande}/paiement\n(X-App-Key, Authorization: Bearer)
+note over N : limit_req api_limit : 429 si le débit est dépassé
+N -> A : verifierCleApplication(X-App-Key: String): Boolean\n[auth_request GET /internal/app-keys/verify]
+alt clé manquante, invalide ou révoquée
+  A --> N : 401
+  N --> C : 401 Unauthorized (RFC 7807)
+else clé valide
+  A --> N : 200
+  N -> S : transmet la requête\n(X-Correlation-ID)
+  S -> S : verifierJetonRS256(jeton: String): Claims\n(émetteur, exp, sub, role, jti, type access)
+  S -> R : estJtiRevoque(jti: String): Boolean
+  alt jeton absent, invalide, expiré ou révoqué
+    S --> N : 401 Unauthorized (RFC 7807)
+    N --> C : 401 Unauthorized
+  end
+  S -> DB : commandeParId(id_commande: UUID): Commande?
+  alt commande inexistante
+    S --> N : 404 Commande introuvable
+  end
+  alt ADMIN ou client propriétaire
+    S -> S : autoriser()
+  else rôle LIVREUR
+    S -> L : GET /internal/livraisons/by-commande/{id_commande}
+    alt livraison absente ou livreur assigné différent
+      S --> N : 403 Seul le livreur assigné peut consulter ce paiement
+    end
+  else autre rôle ou autre client
+    S --> N : 403 Accès refusé
+  end
+  S -> P : GET /internal/paiements/by-commande/{id_commande}
+  alt réponse différente de 200
+    S --> N : 404 Aucun paiement enregistré pour cette commande
+  end
+  P --> S : données de paiement
+  S --> N : 200 paiement
+  N --> C : 200 paiement
+end
+@enduml

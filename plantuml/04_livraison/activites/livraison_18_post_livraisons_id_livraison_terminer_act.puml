@@ -1,0 +1,73 @@
+@startuml
+title Activité : POST /api/v1/livraisons/{id_livraison}/terminer (Terminer une livraison)
+skinparam shadowing false
+skinparam defaultFontName SansSerif
+skinparam ActivityBackgroundColor #F7F7F7
+skinparam ActivityBorderColor #444444
+start
+:Vérifier la clé d'application (X-App-Key);
+if (clé valide ?) then (non)
+  :Répondre 401 Non autorisé;
+  stop
+endif
+:Appliquer la limitation de débit;
+if (débit respecté ?) then (non)
+  :Répondre 429 Trop de requêtes;
+  stop
+endif
+:Décoder le jeton JWT RS256 et contrôler la révocation;
+if (jeton valide et non révoqué ?) then (non)
+  :Répondre 401 Non autorisé;
+  stop
+endif
+:Contrôler le rôle (LIVREUR);
+if (rôle autorisé ?) then (non)
+  :Répondre 403 Accès refusé;
+  stop
+endif
+:Rechercher la livraison;
+if (livraison trouvée ?) then (non)
+  :Répondre 404 Livraison introuvable;
+  stop
+endif
+if (tempArriveeC fourni et valide ?) then (non)
+  :Répondre 422 Température à l'arrivée obligatoire ou invalide;
+  stop
+endif
+:Lire integriteScelle (vrai par défaut);
+if (course assignée à ce livreur ?) then (non)
+  :Répondre 403 Course non assignée à ce livreur;
+  stop
+endif
+if (statut ASSIGNEE ou EN_COURS ?) then (non)
+  :Répondre 409 Clôture impossible à ce statut;
+  stop
+endif
+if (moins de 5 essais de PIN ?) then (non)
+  :Répondre 429 Nombre maximal d'essais PIN atteint;
+  stop
+endif
+:Faire vérifier le code PIN par la boutique;
+if (PIN accepté ?) then (non)
+  :Incrémenter le compteur d'essais (transaction séparée);
+  if (5 essais atteints ?) then (oui)
+    :Répondre 429 Nombre maximal d'essais PIN atteint;
+  else (non)
+    :Répondre 422 Code PIN invalide;
+  endif
+  stop
+endif
+if (scellé intact et température >= 60 C ?) then (non)
+  :Enregistrer l'incident de chaîne du chaud\net passer la livraison à INCIDENT;
+  :Boutique : ECHEC_LIVRAISON, paiement : remboursement;
+  :Publier l'événement de notification (IN_APP);
+  :Répondre 422 Non-conformité chaîne du chaud;
+  stop
+endif
+:Verrouiller la livraison et la passer à LIVREE\n(température, heure de remise, PIN validé);
+:Écrire l'événement LIVRAISON_TERMINEE dans la table outbox;
+:Informer la boutique : commande LIVREE;
+:Publier l'événement de notification (SMS au client);
+:Répondre 200 avec la livraison;
+stop
+@enduml

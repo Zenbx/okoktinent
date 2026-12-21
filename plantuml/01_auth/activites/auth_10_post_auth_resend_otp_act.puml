@@ -1,0 +1,37 @@
+@startuml
+title Activité : POST /api/v1/auth/resend-otp (renvoyer le code OTP)
+skinparam shadowing false
+skinparam defaultFontName SansSerif
+start
+:Requête HTTPS reçue par la passerelle Nginx;
+if (Débit dans la limite de la zone auth_limit ?) then (non)
+  #pink:Réponse 429 (trop de requêtes);
+  stop
+endif
+if (En-tête X-App-Key présent, valide et non révoqué ?) then (non)
+  #pink:Réponse 401 (clé d'application refusée);
+  stop
+endif
+if (Corps valide (téléphone) ?) then (non)
+  #pink:Réponse 422;
+  stop
+endif
+if (Compte existant au statut différent de NON_ACTIVE ?) then (oui)
+  #pink:Réponse 409 (compte déjà actif ou suspendu);
+  stop
+endif
+if (Aucun compte et aucun changement de numéro en attente ?) then (oui)
+  #pink:Réponse 404;
+  stop
+endif
+:Motif retenu : INSCRIPTION, ou CHANGEMENT_NUMERO si un changement est en attente;
+if (Dernier code émis il y a moins de 60 s ?) then (oui)
+  #pink:Réponse 429 (patienter 60 s);
+  stop
+endif
+:Invalider les anciens codes et générer un code valable 10 minutes;
+:Publier l'événement OTP (SMS) sur Redis;
+:Journaliser OTP_RESENT;
+:Réponse 200;
+stop
+@enduml

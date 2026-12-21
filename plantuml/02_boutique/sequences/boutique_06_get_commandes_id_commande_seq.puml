@@ -1,0 +1,57 @@
+@startuml
+title Séquence : GET /api/v1/commandes/{id_commande} (Consulter une commande)
+skinparam shadowing false
+skinparam maxMessageSize 160
+skinparam sequenceMessageAlign left
+skinparam defaultFontName SansSerif
+actor "Client, Fournisseur, Administrateur ou Visiteur" as C
+participant "Nginx\n(passerelle)" as N
+participant "Service auth" as A
+participant "Service boutique" as S
+database "schema_boutique\n(PostgreSQL)" as DB
+queue "Redis" as R
+
+C -> N : GET /api/v1/commandes/{id_commande}\n(X-App-Key, Authorization: Bearer (facultatif), ?telephone=)
+note over N : limit_req api_limit : 429 si le débit est dépassé
+N -> A : verifierCleApplication(X-App-Key: String): Boolean\n[auth_request GET /internal/app-keys/verify]
+alt clé manquante, invalide ou révoquée
+  A --> N : 401
+  N --> C : 401 Unauthorized (RFC 7807)
+else clé valide
+  A --> N : 200
+  N -> S : transmet la requête\n(X-Correlation-ID)
+  opt en-tête Authorization fourni
+    S -> S : verifierJetonRS256(jeton: String): Claims\n(émetteur, exp, sub, role, jti, type access)
+    S -> R : estJtiRevoque(jti: String): Boolean
+    alt jeton invalide, expiré ou révoqué
+      S --> N : 401 Unauthorized (RFC 7807)
+      N --> C : 401 Unauthorized
+    end
+  end
+  S -> DB : commandeAvecLignes(id_commande: UUID): Commande?
+  alt commande inexistante
+    S --> N : 404 Commande introuvable
+    N --> C : 404
+  end
+  alt utilisateur authentifié
+    alt ADMIN ou client propriétaire
+      S -> S : autoriser(): hide_phone = false
+    else FOURNISSEUR avec un de ses produits dans la commande
+      S -> DB : lignesDuFournisseur(id_commande, id_utilisateur): Boolean
+      S -> S : autoriser(): hide_phone = true
+    else FOURNISSEUR étranger à la commande
+      S --> N : 403 Cette commande ne concerne pas vos produits
+    else autre rôle
+      S --> N : 403 Accès refusé
+    end
+  else visiteur anonyme
+    alt telephone fourni et égal à celui de la commande
+      S -> S : autoriser(): hide_phone = false
+    else sinon
+      S --> N : 404 Commande introuvable
+    end
+  end
+  S --> N : 200 commande
+  N --> C : 200 commande
+end
+@enduml

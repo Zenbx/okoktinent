@@ -1,0 +1,57 @@
+@startuml
+title Activité : POST /api/v1/commandes (Passer une commande)
+skinparam shadowing false
+skinparam defaultFontName SansSerif
+skinparam ActivityBackgroundColor #F7F7F7
+
+start
+:Lire l'en-tête Idempotency-Key;
+if (Clé fournie ?) then (non)
+  :Réponse 422 : Idempotency-Key requis;
+  stop
+endif
+if (VENTE_DIRECTE par un rôle non autorisé ?) then (oui)
+  :Réponse 403;
+  stop
+endif
+:Valider mode de remise, canal, créneau\n(et zone en mode LIVRAISON);
+if (Commande déjà créée avec cette clé ?) then (oui)
+  :Réponse 201 avec la commande existante;
+  stop
+endif
+if (Client connecté avec champs manquants ?) then (oui)
+  :Compléter nom, téléphone, adresse depuis le service auth;
+endif
+:Verrouiller le panier et lire ses lignes;
+if (Panier vide ?) then (oui)
+  :Réponse 422;
+  stop
+endif
+if (Visiteur sans nom ou téléphone ?) then (oui)
+  :Réponse 422;
+  stop
+endif
+if (Mode LIVRAISON ?) then (oui)
+  :Lire le tarif de la zone (422 si zone absente);
+endif
+repeat
+  :Réserver le stock de la ligne;
+  if (Stock suffisant ?) then (non)
+    :Réponse 409 Stock insuffisant;
+    stop
+  endif
+repeat while (Autre ligne du panier ?) is (oui)
+:Réserver le créneau de livraison pour 15 minutes;
+if (Réservation acceptée ?) then (non)
+  :Restituer le stock réservé;
+  :Réponse 409;
+  stop
+endif
+:Calculer remises, suppléments, frais et montant total;
+:Créer la commande EN_ATTENTE_PAIEMENT et ses lignes;
+:Écrire l'historique et l'événement COMMANDE_CREEE (outbox);
+:Vider le panier;
+:Publier les alertes de stock bas et la notification SMS;
+:Réponse 201 avec la commande;
+stop
+@enduml

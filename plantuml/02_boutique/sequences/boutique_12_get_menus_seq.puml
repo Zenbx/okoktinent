@@ -1,0 +1,45 @@
+@startuml
+title Séquence : GET /api/v1/menus (Lister les menus)
+skinparam shadowing false
+skinparam maxMessageSize 160
+skinparam sequenceMessageAlign left
+skinparam defaultFontName SansSerif
+actor "Visiteur ou Administrateur" as C
+participant "Nginx\n(passerelle)" as N
+participant "Service auth" as A
+participant "Service boutique" as S
+database "schema_boutique\n(PostgreSQL)" as DB
+queue "Redis" as R
+
+C -> N : GET /api/v1/menus\n(X-App-Key, Authorization: Bearer (facultatif))
+note over N : limit_req api_limit : 429 si le débit est dépassé
+N -> A : verifierCleApplication(X-App-Key: String): Boolean\n[auth_request GET /internal/app-keys/verify]
+alt clé manquante, invalide ou révoquée
+  A --> N : 401
+  N --> C : 401 Unauthorized (RFC 7807)
+else clé valide
+  A --> N : 200
+  N -> S : transmet la requête\n(X-Correlation-ID)
+  opt en-tête Authorization fourni
+    S -> S : verifierJetonRS256(jeton: String): Claims\n(émetteur, exp, sub, role, jti, type access)
+    S -> R : estJtiRevoque(jti: String): Boolean
+    alt jeton invalide, expiré ou révoqué
+      S --> N : 401 Unauthorized (RFC 7807)
+      N --> C : 401 Unauthorized
+    end
+  end
+  alt inclureInactifs = true et rôle différent de ADMIN
+    S --> N : 403 Paramètre inclureInactifs réservé à l'administrateur
+    N --> C : 403
+  end
+  alt inclureInactifs = true (ADMIN)
+    S -> DB : tousLesMenus(): QuerySet
+  else cas général
+    S -> DB : menusActifs(statut = ACTIF): QuerySet
+  end
+  S -> DB : préchargerAccompagnementsEtSuppléments()
+  S -> DB : lirePage(cursor: String, limit: Int <= 100): List<Menu>
+  S --> N : 200 page de menus
+  N --> C : 200 page de menus
+end
+@enduml

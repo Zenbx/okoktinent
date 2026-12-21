@@ -1,0 +1,20 @@
+@startuml
+title Activité : GET /api/v1/fournisseur/tableau-de-bord (Tableau de bord fournisseur)
+skinparam shadowing false
+skinparam defaultFontName SansSerif
+skinparam ActivityBackgroundColor #F7F7F7
+
+start
+:Lire le jeton et le rôle;
+if (Rôle FOURNISSEUR ?) then (non)
+  :Réponse 401 ou 403;
+  stop
+endif
+:Isoler les commandes contenant ses produits;
+:Compter les commandes par statut;
+:Calculer son chiffre d'affaires\n(lignes des commandes confirmées à livrées);
+:Lister jusqu'à 20 de ses produits au stock critique;
+:Charger les 10 dernières commandes (téléphone masqué);
+:Réponse 200 avec le tableau de bord;
+stop
+@enduml

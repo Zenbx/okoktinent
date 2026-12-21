@@ -801,6 +801,30 @@ class InternalCreneauReleaseView(APIView):
         return Response({"ok": True}, status=status.HTTP_200_OK)
 
 
+class InternalCreneauConfirmView(APIView):
+    authentication_classes = []
+    permission_classes = [IsInternalService]
+
+    @safe_extend_schema(
+        tags=["Livraison - Services internes"],
+        summary="Confirmer la réservation d'un créneau (interne)",
+        description="Appelé par le service Boutique quand la commande est payée : la réservation devient définitive et n'expire plus. Idempotent.",
+        request=None,
+        responses={200: OpenApiTypes.OBJECT, 404: OpenApiTypes.OBJECT},
+        parameters=[
+            OpenApiParameter("id_commande", type=str, location=OpenApiParameter.PATH, description="Identifiant de la commande."),
+        ],
+    )
+    def post(self, _request, id_commande: str):
+        res = LivraisonService.confirm_reservation(id_commande=str(id_commande))
+        if res is None:
+            raise NotFoundProblem("Aucune réservation de créneau pour cette commande.")
+        return Response(
+            {"idReservation": str(res.id_reservation), "statut": res.statut_reservation},
+            status=status.HTTP_200_OK,
+        )
+
+
 class InternalZoneDetailView(APIView):
     authentication_classes = []
     permission_classes = [IsInternalService]

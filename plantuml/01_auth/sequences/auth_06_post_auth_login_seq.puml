@@ -1,0 +1,78 @@
+@startuml
+title Séquence : POST /api/v1/auth/login (se connecter)
+skinparam shadowing false
+skinparam defaultFontName SansSerif
+skinparam sequenceMessageAlign left
+skinparam maxMessageSize 180
+actor "Utilisateur" as C
+participant "Nginx\n(passerelle)" as N
+participant "Auth\n(Django/DRF)" as S
+database "schema_auth\n(PostgreSQL)" as D
+database "Redis" as R
+
+C -> N : HTTPS POST /api/v1/auth/login\nEn-têtes : X-App-Key
+alt limite de débit dépassée (zone auth_limit)
+  N --> C : 429
+end
+note over N : Contrôle X-App-Key actif tant que APP_KEY_REQUIRED_ON_LOGIN=true (valeur par défaut)
+N -> S : verifierCleApplication(xAppKey: String) [auth_request interne]
+S -> R : lireCache(empreinteCle: String): String
+alt cache absent
+  S -> D : rechercherCle(empreinteCle: String): ApplicationClient
+  D --> S : ApplicationClient ou null
+  alt clé inconnue ou révoquée
+    S -> R : ecrireCache(empreinteCle, "revoked", 60 s)
+  else clé active
+    S -> D : majDateDerniereUtilisation(): void
+    S -> R : ecrireCache(empreinteCle, "active", 60 s)
+  end
+end
+alt clé refusée (préfixe absent, cache "revoked" ou clé inactive)
+  S --> N : 401
+  N --> C : 401 (clé d'application refusée)
+else clé valide
+  S --> N : 204
+end
+N -> S : proxy_pass (X-Correlation-ID, X-Forwarded-For)
+alt corps invalide (téléphone ou motDePasse)
+  S --> N : 422
+  N --> C : 422
+end
+S -> D : verrouillerCompte(tel: String): CompteUtilisateur [SELECT FOR UPDATE]
+alt compte inconnu
+  S -> D : journaliser(action: "LOGIN_FAILED_UNKNOWN", ip: String)
+  S --> N : 401
+  N --> C : 401
+end
+alt compte bloqué (bloque_jusqua dans le futur)
+  S --> N : 429 (Retry-After en secondes)
+  N --> C : 429 (Retry-After en secondes)
+end
+S -> S : verifierMotDePasse(clair: String, hache: String): Boolean
+alt mot de passe incorrect
+  S -> D : incrementerEchecs(utilisateur)
+  S -> D : journaliser(action: "LOGIN_FAILED", ip: String)
+  alt 5e échec consécutif
+    S -> D : bloquerCompte(15 min)
+    S --> N : 429 (Retry-After 900)
+    N --> C : 429 (Retry-After 900)
+  else
+    S --> N : 401
+    N --> C : 401
+  end
+end
+alt mot de passe provisoire expiré (72 h)
+  S --> N : 401
+  N --> C : 401
+end
+alt statut différent de ACTIF (hors personnel provisoire LIVREUR/FOURNISSEUR)
+  S --> N : 403
+  N --> C : 403
+end
+S -> D : reinitialiserEchecs(utilisateur)
+S -> S : signerJetons(utilisateur): (accessToken, refreshToken) [RS256]
+S -> D : creerJetonRafraichissement(jti: String, expiration): JetonRafraichissement
+S -> D : journaliser(action: "LOGIN_SUCCESS", ip: String): JournalActivite
+S --> N : 200 {accessToken, refreshToken, expiresIn, role, doitChangerMdp}
+N --> C : 200
+@enduml

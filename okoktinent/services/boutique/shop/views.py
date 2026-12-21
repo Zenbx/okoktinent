@@ -57,7 +57,14 @@ from .serializers import (
     PromotionSerializer,
     SupplementSerializer,
 )
-from .services import BoutiqueService, normalize_supplements, resolve_or_create_panier
+from .services import (
+    OUTBOX_LIVRAISON_A_CREER,
+    BoutiqueService,
+    normalize_supplements,
+    request_delivery_creation,
+    resolve_or_create_panier,
+    schedule_outbox_retry,
+)
 
 
 def _identity_from_request(request):
@@ -775,32 +782,8 @@ class CommandePreparationView(APIView):
         HistoriqueStatutCommande.objects.create(commande=cmd, ancien_statut=ancien, nouveau_statut=new_st, auteur_ref=request.user.id)
 
         if new_st == "PRETE" and cmd.mode_remise == "LIVRAISON":
-            nb_articles = sum(lc.quantite for lc in cmd.lignes.all())
-            liv_code, _ = call_internal_service(
-                f"{settings.LIVRAISON_INTERNAL_URL}/livraisons",
-                method="POST",
-                payload={
-                    "idCommande": str(cmd.id_commande),
-                    "referenceCommande": cmd.reference,
-                    "idClientRef": str(cmd.id_client_ref) if cmd.id_client_ref else None,
-                    "idCreneauRef": str(cmd.id_creneau_ref),
-                    "idZoneRef": str(cmd.id_zone_ref),
-                    "fraisLivraison": str(cmd.frais_livraison),
-                    "nomDestinataire": cmd.nom_visiteur or "Client",
-                    "telDestinataire": cmd.tel_visiteur or "",
-                    "adresseLivraison": cmd.adresse_livraison,
-                    "repereLivraison": cmd.repere_livraison,
-                    "nbArticles": nb_articles,
-                },
-                correlation_id=getattr(request, "correlation_id", ""),
-            )
-            if liv_code not in (200, 201):
-                EvenementOutbox.objects.create(
-                    type_evenement="LIVRAISON_A_CREER",
-                    charge_json={"id_commande": str(cmd.id_commande)},
-                    nb_tentatives=1,
-                    prochaine_tentative=timezone.now() + timezone.timedelta(seconds=60),
-                )
+            if not request_delivery_creation(cmd, correlation_id=getattr(request, "correlation_id", "")):
+                schedule_outbox_retry(OUTBOX_LIVRAISON_A_CREER, {"id_commande": str(cmd.id_commande)})
         return Response(CommandeSerializer(cmd).data, status=status.HTTP_200_OK)
 
 

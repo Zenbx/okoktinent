@@ -1,0 +1,74 @@
+@startuml
+title Séquence : POST /api/v1/users/{id_utilisateur}/statut (suspendre ou réactiver un compte)
+skinparam shadowing false
+skinparam defaultFontName SansSerif
+skinparam sequenceMessageAlign left
+skinparam maxMessageSize 180
+actor "Administrateur" as C
+participant "Nginx\n(passerelle)" as N
+participant "Auth\n(Django/DRF)" as S
+database "schema_auth\n(PostgreSQL)" as D
+database "Redis" as R
+
+C -> N : HTTPS POST /api/v1/users/{id_utilisateur}/statut\nEn-têtes : X-App-Key, Authorization: Bearer
+alt limite de débit dépassée (zone api_limit)
+  N --> C : 429
+end
+N -> S : verifierCleApplication(xAppKey: String) [auth_request interne]
+S -> R : lireCache(empreinteCle: String): String
+alt cache absent
+  S -> D : rechercherCle(empreinteCle: String): ApplicationClient
+  D --> S : ApplicationClient ou null
+  alt clé inconnue ou révoquée
+    S -> R : ecrireCache(empreinteCle, "revoked", 60 s)
+  else clé active
+    S -> D : majDateDerniereUtilisation(): void
+    S -> R : ecrireCache(empreinteCle, "active", 60 s)
+  end
+end
+alt clé refusée (préfixe absent, cache "revoked" ou clé inactive)
+  S --> N : 401
+  N --> C : 401 (clé d'application refusée)
+else clé valide
+  S --> N : 204
+end
+N -> S : proxy_pass (X-Correlation-ID, X-Forwarded-For)
+S -> S : verifierJwtRS256(jeton: String): Claims
+S -> R : estRevoque(jti: String, idUtilisateur: String): Boolean
+R --> S : Boolean
+alt jeton absent, expiré, invalide ou révoqué
+  S --> N : 401
+  N --> C : 401
+end
+alt Redis indisponible (politique fail-closed sur les écritures)
+  S --> N : 503
+  N --> C : 503
+end
+alt rôle du jeton différent de ADMIN
+  S --> N : 403
+  N --> C : 403
+end
+alt corps invalide (action différente de SUSPENDRE ou REACTIVER)
+  S --> N : 422
+  N --> C : 422
+end
+S -> D : verrouillerCompte(idUtilisateur: UUID): CompteUtilisateur [SELECT FOR UPDATE]
+alt compte introuvable
+  S --> N : 404
+  N --> C : 404
+else compte SUPPRIME (anonymisé)
+  S --> N : 409
+  N --> C : 409
+end
+alt action SUSPENDRE
+  S -> D : changerStatut(SUSPENDU)
+  S -> D : revoquerTousLesJetonsRafraichissement(utilisateur)
+  S -> R : revoquerTousLesJetons(idUtilisateur: UUID)
+else action REACTIVER
+  S -> D : changerStatut(ACTIF)
+end
+S -> R : XADD events:notification\n(code_evenement: "STATUT_COMPTE", canal: IN_APP)
+S -> D : journaliser(action: "ACCOUNT_SUSPENDRE ou ACCOUNT_REACTIVER", ip: String): JournalActivite
+S --> N : 200 profil du compte
+N --> C : 200
+@enduml

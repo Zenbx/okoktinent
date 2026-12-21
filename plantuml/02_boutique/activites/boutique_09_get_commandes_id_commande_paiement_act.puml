@@ -1,0 +1,36 @@
+@startuml
+title Activité : GET /api/v1/commandes/{id_commande}/paiement (Retrouver le paiement d'une commande)
+skinparam shadowing false
+skinparam defaultFontName SansSerif
+skinparam ActivityBackgroundColor #F7F7F7
+
+start
+:Lire le jeton;
+if (Jeton valide ?) then (non)
+  :Réponse 401;
+  stop
+endif
+if (Commande trouvée ?) then (non)
+  :Réponse 404;
+  stop
+endif
+if (ADMIN ou client propriétaire ?) then (oui)
+  :Autoriser;
+elseif (Rôle LIVREUR ?) then (oui)
+  :Lire la livraison de la commande;
+  if (Livreur assigné = utilisateur courant ?) then (non)
+    :Réponse 403;
+    stop
+  endif
+else (non)
+  :Réponse 403;
+  stop
+endif
+:Interroger le service paiement par identifiant de commande;
+if (Paiement trouvé ?) then (non)
+  :Réponse 404;
+  stop
+endif
+:Réponse 200 avec le paiement;
+stop
+@enduml

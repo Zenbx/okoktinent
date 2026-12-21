@@ -1,0 +1,46 @@
+@startuml
+title Séquence : DELETE /api/v1/menus/{id_menu} (Supprimer un menu)
+skinparam shadowing false
+skinparam maxMessageSize 160
+skinparam sequenceMessageAlign left
+skinparam defaultFontName SansSerif
+actor "Administrateur" as C
+participant "Nginx\n(passerelle)" as N
+participant "Service auth" as A
+participant "Service boutique" as S
+database "schema_boutique\n(PostgreSQL)" as DB
+queue "Redis" as R
+
+C -> N : DELETE /api/v1/menus/{id_menu}\n(X-App-Key, Authorization: Bearer)
+note over N : limit_req api_limit : 429 si le débit est dépassé
+N -> A : verifierCleApplication(X-App-Key: String): Boolean\n[auth_request GET /internal/app-keys/verify]
+alt clé manquante, invalide ou révoquée
+  A --> N : 401
+  N --> C : 401 Unauthorized (RFC 7807)
+else clé valide
+  A --> N : 200
+  N -> S : transmet la requête\n(X-Correlation-ID)
+  S -> S : verifierJetonRS256(jeton: String): Claims\n(émetteur, exp, sub, role, jti, type access)
+  S -> R : estJtiRevoque(jti: String): Boolean
+  alt jeton absent, invalide, expiré ou révoqué
+    S --> N : 401 Unauthorized (RFC 7807)
+    N --> C : 401 Unauthorized
+  end
+  alt rôle hors ADMIN
+    S --> N : 403 Forbidden (RFC 7807)
+    N --> C : 403 Forbidden
+  end
+  S -> DB : BEGIN, menuVerrouillé(id_menu: UUID): Menu?\n(SELECT FOR UPDATE)
+  alt menu inexistant
+    S --> N : 404 Menu introuvable
+  end
+  S -> DB : produitsActifsDuMenu(id_menu): Boolean\n(statut hors RETIRE et SUPPRIME)
+  alt des produits sont encore actifs
+    S --> N : 409 Suppression impossible
+  end
+  S -> DB : statut = RETIRE (suppression logique)
+  S -> DB : COMMIT
+  S --> N : 200 {ok: true}
+  N --> C : 200 {ok: true}
+end
+@enduml

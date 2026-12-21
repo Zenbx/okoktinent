@@ -1,0 +1,59 @@
+@startuml
+skinparam shadowing false
+skinparam ActivityBackgroundColor #FFFFFF
+skinparam ActivityBorderColor #444444
+skinparam ArrowColor #444444
+title Activité : POST /api/v1/paiements/{id_paiement}/rembourser (Rembourser un paiement)
+
+start
+:Recevoir la demande de remboursement;
+if (Clé d'application valide ?) then (non)
+  :Répondre 401;
+  stop
+endif
+if (Jeton valide ?) then (non)
+  :Répondre 401;
+  stop
+endif
+if (Rôle ADMIN ?) then (non)
+  :Répondre 403;
+  stop
+endif
+:Verrouiller le paiement;
+if (Paiement trouvé ?) then (non)
+  :Répondre 404;
+  stop
+endif
+if (Statut PAYE ?) then (non)
+  :Répondre 409;
+  stop
+endif
+if (Motif renseigné ?) then (non)
+  :Répondre 422;
+  stop
+endif
+if (Remboursement manuel déjà en attente ?) then (oui)
+  :Répondre 409;
+  stop
+endif
+:Déterminer le montant\n(montant du paiement si non précisé);
+if (Montant strictement positif\net au plus égal au paiement ?) then (non)
+  :Répondre 422;
+  stop
+endif
+:Demander le remboursement à l'opérateur;
+if (Remboursement accepté ?) then (oui)
+  :Créer le remboursement au statut EFFECTUE;
+  :Passer le paiement à REMBOURSE;
+  :Écrire l'écriture comptable REMBOURSEMENT;
+  :Créer la ligne d'outbox REMBOURSEMENT_EFFECTUE;
+  :Publier l'événement vers le service de notification;
+  :Répondre 200;
+else (non)
+  :Créer le remboursement au statut\nA_TRAITER_MANUELLEMENT;
+  :Créer la ligne d'outbox REMBOURSEMENT_MANUEL_REQUIS;
+  :Publier l'événement de remboursement manuel\nvers l'administrateur;
+  :Répondre 202;
+endif
+stop
+@enduml

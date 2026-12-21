@@ -1,0 +1,63 @@
+@startuml
+title Activité : PATCH /api/v1/creneaux/{id_creneau} (Modifier un créneau de livraison)
+skinparam shadowing false
+skinparam defaultFontName SansSerif
+skinparam ActivityBackgroundColor #F7F7F7
+skinparam ActivityBorderColor #444444
+start
+:Vérifier la clé d'application (X-App-Key);
+if (clé valide ?) then (non)
+  :Répondre 401 Non autorisé;
+  stop
+endif
+:Appliquer la limitation de débit;
+if (débit respecté ?) then (non)
+  :Répondre 429 Trop de requêtes;
+  stop
+endif
+:Décoder le jeton JWT RS256 et contrôler la révocation;
+if (jeton valide et non révoqué ?) then (non)
+  :Répondre 401 Non autorisé;
+  stop
+endif
+:Contrôler le rôle (ADMIN);
+if (rôle autorisé ?) then (non)
+  :Répondre 403 Accès refusé;
+  stop
+endif
+:Rechercher le créneau par identifiant;
+if (créneau trouvé ?) then (non)
+  :Répondre 404 Créneau introuvable;
+  stop
+endif
+:Reprendre les horaires fournis (ou conserver les actuels);
+if (heureFin > heureDebut ?) then (non)
+  :Répondre 422 Heure de fin invalide;
+  stop
+endif
+if (chevauchement avec un autre créneau actif ?) then (oui)
+  :Répondre 409 Chevauchement détecté;
+  stop
+endif
+if (capaciteMax fourni ?) then (oui)
+  if (capaciteMax >= réservations en cours ?) then (non)
+    :Répondre 409 Capacité inférieure aux réservations;
+    stop
+  endif
+  :Appliquer la nouvelle capacité;
+endif
+if (statutCreneau fourni ?) then (oui)
+  if (valeur ACTIF ou INACTIF ?) then (non)
+    :Répondre 422 statutCreneau invalide;
+    stop
+  endif
+  if (INACTIF demandé avec des réservations en cours ?) then (oui)
+    :Répondre 409 Désactivation impossible;
+    stop
+  endif
+  :Appliquer le nouveau statut;
+endif
+:Enregistrer le créneau;
+:Répondre 200 avec le créneau mis à jour;
+stop
+@enduml
