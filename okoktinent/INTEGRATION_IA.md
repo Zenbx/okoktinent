@@ -48,6 +48,8 @@ Résumé complet en snake_case (champs de la base `schema_boutique`). Aucun four
 ```
 * Le stock vendable vaut `stock_disponible`. `stock_reserve` est donné à titre d'information : ce sont les quantités bloquées par des commandes en attente de paiement.
 * **Erreur :** `401` si le jeton est absent ou faux. Si `IA_CATALOGUE_TOKEN` n'est pas configuré côté serveur, la route reste fermée.
+* **Adresse :** `GET https://<IP_OKOKTINENT>/api/v1/ia/catalogue`, port 443. La route interne `/internal/catalogue/resume` citée dans l'architecture n'est pas exposée hors du serveur.
+* **Certificat :** auto-signé tant qu'il n'y a pas de nom de domaine. Le client de l'IA doit l'accepter **pour cet hôte uniquement** (vérification désactivée pour cette seule destination, ou certificat épinglé), jamais pour ses autres appels.
 * **Accès :** la cellule IA demande à l'administrateur une clé d'application (`X-App-Key`) à son nom. Il la crée avec `POST /api/v1/admin/app-keys`.
 * **Points à valider avec la cellule IA :** ce format, et la fréquence de lecture conseillée (le cache de 120 s côté IA convient).
 
@@ -56,7 +58,7 @@ Conformes au schéma `Evenement`. Ils sont écrits dans l'outbox de Boutique, pu
 
 | Événement | Déclencheur | Champs |
 |---|---|---|
-| `VENTE_PAYEE` | paiement confirmé | `idCommandeAnonyme`, `canal`, `lignes` (`idProduit`, `idAccompagnement`, `supplements`, `quantite`) |
+| `VENTE_PAYEE` | paiement confirmé | `idCommandeAnonyme`, `canal`, `lignes` (`idProduit`, `idAccompagnement`, `supplements`, `quantite`), `creneau` |
 | `ANNULATION` | annulation d'une commande déjà payée | `idCommandeAnonyme` |
 | `INCIDENT` | échec de livraison signalé par Livraison | `idCommandeAnonyme` (toute la commande) |
 | `AVIS_PUBLIE` | avis déposé (achat livré vérifié) | `idCommandeAnonyme`, `idAvis`, `idProduit`, `note`, `achatVerifie` (le commentaire n'est jamais envoyé) |
@@ -64,6 +66,7 @@ Conformes au schéma `Evenement`. Ils sont écrits dans l'outbox de Boutique, pu
 
 * **`idCommandeAnonyme` :** empreinte HMAC-SHA256 de l'identifiant de commande, avec une clé secrète du serveur. Elle est stable, mais ne permet pas de remonter à la commande ni au client.
 * **`idEvenement` :** UUID v5 déterministe (type + objet). Un renvoi garde le même identifiant, et l'IA l'ignore comme doublon.
+* **`creneau` (ventes) :** format validé avec la cellule IA : jour en minuscules, tiret, heure de début sur 2 chiffres, puis `h` (`jeudi-12h`, `mardi-09h`). Les minutes sont ignorées (12h30 donne `12h`). Le libellé est fourni par Livraison au moment de l'envoi. Si le créneau est introuvable ou si Livraison ne répond pas, la vente part sans `creneau` plutôt que d'être bloquée.
 * **Relance :** si l'IA est injoignable, en erreur 5xx ou refuse le jeton (401), le lot est retenté avec un délai qui double à chaque essai (60 s, puis jusqu'à 1 h maximum). Après 10 essais, le lot passe en `ECHEC`. Un lot refusé en entier (422) passe en `ECHEC` sans nouvel essai.
 * **Sans `AI_SERVICE_TOKEN` configuré, aucun événement n'est produit.**
 
@@ -78,4 +81,3 @@ Les jetons ne doivent contenir **aucun espace**, et ne doivent jamais se trouver
 
 ## 6. Reste à faire (v1.1)
 * `GET /api/v1/ia/forecasts` (Admin, Fournisseur) : à router quand la cellule IA l'aura déployé.
-* Ajouter `creneau` aux événements de vente, une fois le format du créneau validé avec la cellule IA (ex. `jeudi-12h`).
