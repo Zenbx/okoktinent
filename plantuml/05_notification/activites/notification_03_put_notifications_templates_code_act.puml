@@ -1,0 +1,38 @@
+@startuml
+skinparam shadowing false
+skinparam ActivityBackgroundColor #FFFFFF
+skinparam ActivityBorderColor #444444
+skinparam ArrowColor #444444
+title Activité : PUT /api/v1/notifications/templates/{code} (Créer ou modifier un modèle de notification)
+
+start
+:Recevoir la demande de création ou de modification;
+if (Clé d'application valide ?) then (non)
+  :Répondre 401;
+  stop
+endif
+if (Jeton valide ?) then (non)
+  :Répondre 401;
+  stop
+endif
+if (Rôle ADMIN ?) then (non)
+  :Répondre 403;
+  stop
+endif
+:Nettoyer le code (espaces retirés, majuscules);
+if (Code de 1 à 50 caractères ?) then (non)
+  :Répondre 422;
+  stop
+endif
+if (Corps valide : langue, canal, corpsTemplate ?) then (non)
+  :Répondre 422;
+  stop
+endif
+if (Modèle existant pour code, langue et canal ?) then (oui)
+  :Remplacer le sujet, le corps et l'indicateur actif;
+else (non)
+  :Créer le modèle;
+endif
+:Répondre 200 avec le modèle;
+stop
+@enduml

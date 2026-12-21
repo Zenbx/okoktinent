@@ -1,0 +1,101 @@
+@startuml
+title Séquence : POST /api/v1/commandes (Passer une commande)
+skinparam shadowing false
+skinparam maxMessageSize 160
+skinparam sequenceMessageAlign left
+skinparam defaultFontName SansSerif
+actor "Client ou Visiteur" as C
+participant "Nginx\n(passerelle)" as N
+participant "Service auth" as A
+participant "Service boutique" as S
+participant "Service livraison" as L
+database "schema_boutique\n(PostgreSQL)" as DB
+queue "Redis" as R
+
+C -> N : POST /api/v1/commandes\n(X-App-Key, Authorization: Bearer (facultatif), Idempotency-Key, X-Visitor-Token)
+note over N : limit_req api_limit : 429 si le débit est dépassé
+N -> A : verifierCleApplication(X-App-Key: String): Boolean\n[auth_request GET /internal/app-keys/verify]
+alt clé manquante, invalide ou révoquée
+  A --> N : 401
+  N --> C : 401 Unauthorized (RFC 7807)
+else clé valide
+  A --> N : 200
+  N -> S : transmet la requête\n(X-Correlation-ID)
+  opt en-tête Authorization fourni
+    S -> S : verifierJetonRS256(jeton: String): Claims\n(émetteur, exp, sub, role, jti, type access)
+    S -> R : estJtiRevoque(jti: String): Boolean
+    alt jeton invalide, expiré ou révoqué
+      S --> N : 401 Unauthorized (RFC 7807)
+      N --> C : 401 Unauthorized
+    end
+  end
+  alt en-tête Idempotency-Key absent
+    S --> N : 422 Unprocessable Entity
+    N --> C : 422
+  end
+  alt canalVente = VENTE_DIRECTE et rôle ni FOURNISSEUR ni ADMIN
+    S --> N : 403 Forbidden
+    N --> C : 403
+  end
+  S -> S : creerCommande(idempotencyKey: UUID, modeRemise: String, idCreneau: UUID,\nidZone: UUID?, destinataire: Destinataire, canalVente: String): Commande
+  S -> DB : BEGIN (transaction atomique)
+  S -> DB : commandeParCleIdempotence(cle: UUID): Commande?
+  alt commande déjà créée avec cette clé
+    S --> N : 201 commande existante (rejeu idempotent)
+    N --> C : 201
+  end
+  opt client connecté et destinataire incomplet
+    S -> A : GET /internal/users/{id_utilisateur}\n(X-Internal-Service-Token)
+    A --> S : nom, prénom, téléphone, adresse
+  end
+  S -> DB : panierVerrouille(id_utilisateur / jeton visiteur): Panier\n(SELECT FOR UPDATE)
+  alt panier vide
+    S --> N : 422 Le panier est vide
+  end
+  alt visiteur sans nom ou téléphone
+    S --> N : 422 Nom et téléphone requis
+  end
+  opt fenêtre de commande activée
+    S -> L : GET /internal/creneaux/{id_creneau}/disponibilite
+    alt créneau indisponible
+      S --> N : 422 Commandes fermées ou créneau indisponible
+    end
+  end
+  opt modeRemise = LIVRAISON
+    S -> L : GET /internal/zones/{id_zone}
+    alt zone introuvable (404)
+      S --> N : 422 Zone introuvable ou inactive
+    end
+    L --> S : tarif_fcfa
+  end
+  S -> DB : offresPromotionnellesActives(now): List<Offre>
+  loop pour chaque ligne du panier
+    S -> DB : reserverStock(id_produit, quantite): Int\n(UPDATE conditionnel : stock_disponible -= q, stock_reserve += q)
+    alt stock insuffisant
+      S --> N : 409 Stock insuffisant
+    end
+  end
+  S -> L : POST /internal/creneaux/{id_creneau}/reserve\n{idCommande, ttlMin: 15}
+  alt créneau complet ou erreur
+    S -> DB : libérer le stock réservé
+    S --> N : 409 Créneau complet ou indisponible
+  end
+  S -> S : calculerMontants(lignes, promotions, suppléments, frais): Montants
+  S -> DB : créerCommande(EN_ATTENTE_PAIEMENT, reference OKK-XXXXXXXX, expire +15 min)
+  alt violation d'unicité sur la clé d'idempotence
+    S -> L : DELETE /internal/creneaux/reservations/{id}
+    S --> N : 409 Commande déjà créée pour cette Idempotency-Key
+  end
+  S -> DB : créerLignesEtSupplements (copie des noms et prix)
+  S -> DB : créerHistoriqueStatut(EN_ATTENTE_PAIEMENT)
+  S -> DB : créerEvenementOutbox(COMMANDE_CREEE)
+  S -> DB : viderPanier()
+  S -> DB : COMMIT
+  opt produit au stock critique
+    S -> R : publier(events:notification, ALERTE_STOCK_BAS)
+  end
+  S -> R : publier(events:notification, COMMANDE_CREEE, canal SMS)
+  S --> N : 201 commande créée (EN_ATTENTE_PAIEMENT)
+  N --> C : 201 commande créée (EN_ATTENTE_PAIEMENT)
+end
+@enduml

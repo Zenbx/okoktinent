@@ -1,0 +1,34 @@
+@startuml
+title Activité : GET /api/v1/admin/tableau-de-bord (Tableau de bord administrateur)
+skinparam shadowing false
+skinparam defaultFontName SansSerif
+skinparam ActivityBackgroundColor #F7F7F7
+
+start
+:Lire le jeton et le rôle;
+if (Rôle ADMIN ?) then (non)
+  :Réponse 401 ou 403 (RFC 7807);
+  stop
+endif
+if (Paramètre date fourni ?) then (oui)
+  if (Format YYYY-MM-DD valide ?) then (non)
+    :Réponse 422 : date invalide;
+    stop
+  endif
+else (non)
+  :Utiliser la date du jour;
+endif
+:Calculer le chiffre d'affaires du jour\n(commandes confirmées à livrées);
+:Calculer le chiffre d'affaires total;
+:Compter les commandes par statut;
+:Lister jusqu'à 20 produits au stock critique;
+:Interroger le service livraison (statistiques);
+if (Réponse 200 ?) then (oui)
+  :Reprendre livraisons en cours et incidents ouverts;
+else (non)
+  :Laisser les compteurs à 0;
+endif
+:Charger les 10 dernières commandes;
+:Réponse 200 avec le tableau de bord;
+stop
+@enduml

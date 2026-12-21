@@ -1,0 +1,60 @@
+@startuml
+skinparam shadowing false
+skinparam ActivityBackgroundColor #FFFFFF
+skinparam ActivityBorderColor #444444
+skinparam ArrowColor #444444
+title Activité : POST /api/v1/paiements (Initier le paiement d'une commande)
+
+start
+:Recevoir la demande de paiement;
+if (Clé d'application valide ?) then (non)
+  :Répondre 401;
+  stop
+endif
+if (Idempotency-Key, idCommande et montant valides ?) then (non)
+  :Répondre 422;
+  stop
+endif
+if (Clé d'idempotence déjà enregistrée ?) then (oui)
+  :Répondre 409;
+  stop
+endif
+if (Opérateur autorisé ?) then (non)
+  :Répondre 422;
+  stop
+endif
+:Interroger la boutique sur la commande;
+if (Commande introuvable ?) then (oui)
+  :Répondre 404;
+  stop
+endif
+if (Boutique joignable avec réponse 200 ?) then (oui)
+  if (Commande en attente de paiement et réservation valide ?) then (non)
+    :Répondre 409;
+    stop
+  endif
+  if (Commande du client connecté ?) then (non)
+    :Répondre 403;
+    stop
+  endif
+  if (Montant égal au total de la commande ?) then (non)
+    :Répondre 422;
+    stop
+  endif
+endif
+:Créer le paiement au statut EN_ATTENTE\navec une référence de transaction;
+:Écrire l'écriture comptable INITIATION;
+if (Paiement en espèces ?) then (oui)
+  :Répondre 201;
+  stop
+endif
+:Demander le paiement à l'opérateur;
+if (Demande acceptée ?) then (non)
+  :Passer le paiement à ECHOUE\net enregistrer le motif;
+  :Répondre 503;
+  stop
+endif
+:Enregistrer la référence opérateur;
+:Répondre 202;
+stop
+@enduml

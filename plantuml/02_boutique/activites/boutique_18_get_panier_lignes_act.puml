@@ -1,0 +1,22 @@
+@startuml
+title Activité : GET /api/v1/panier/lignes (Consulter son panier)
+skinparam shadowing false
+start
+:Vérifier la clé d'application (Nginx);
+if (clé valide ?) then (non)
+  :Répondre 401;
+  stop
+endif
+:Lire l'identité : client authentifié\nou en-tête X-Visitor-Token;
+if (client authentifié ?) then (oui)
+  :Récupérer ou créer le panier du client;
+elseif (jeton visiteur UUID valide ?) then (oui)
+  :Récupérer ou créer le panier du visiteur;
+else (non)
+  :Créer un panier vide avec un nouveau jeton visiteur;
+endif
+note right : expiration du panier : 3 jours
+:Charger les lignes avec produit et accompagnement;
+:Répondre 200 avec id_panier, jeton_visiteur et lignes;
+stop
+@enduml

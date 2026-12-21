@@ -1,0 +1,59 @@
+@startuml
+title Activité : DELETE /api/v1/users/me (supprimer mon compte)
+skinparam shadowing false
+skinparam defaultFontName SansSerif
+start
+:Requête HTTPS reçue par la passerelle Nginx;
+if (Débit dans la limite de la zone api_limit ?) then (non)
+  #pink:Réponse 429 (trop de requêtes);
+  stop
+endif
+if (En-tête X-App-Key présent, valide et non révoqué ?) then (non)
+  #pink:Réponse 401 (clé d'application refusée);
+  stop
+endif
+if (Jeton JWT RS256 valide, non expiré et non révoqué ?) then (non)
+  #pink:Réponse 401 (jeton refusé);
+  stop
+endif
+if (Rôle du jeton : CLIENT ?) then (non)
+  #pink:Réponse 403 (rôle insuffisant);
+  stop
+endif
+if (Rôle du jeton : CLIENT ?) then (non)
+  #pink:Réponse 403;
+  stop
+endif
+if (Compte retrouvé et ACTIF ?) then (non)
+  #pink:Réponse 404 ou 403;
+  stop
+endif
+if (Corps valide (motDePasse) ?) then (non)
+  #pink:Réponse 422;
+  stop
+endif
+if (Action non bloquée ?) then (non)
+  #pink:Réponse 429;
+  stop
+endif
+if (Mot de passe de confirmation correct ?) then (non)
+  :Incrémenter les échecs;
+  if (3 échecs consécutifs ?) then (oui)
+    :Bloquer l'action 15 minutes;
+    #pink:Réponse 429;
+  else (non)
+    #pink:Réponse 401;
+  endif
+  stop
+endif
+:Interroger Boutique (appel interne) sur les commandes en cours;
+if (Boutique répond 200 avec une commande en cours ?) then (oui)
+  #pink:Réponse 409;
+  stop
+endif
+:Anonymiser le compte (statut SUPPRIME, nom, téléphone, e-mail, mot de passe);
+:Révoquer les codes, sessions et jetons (base et Redis);
+:Journaliser ACCOUNT_DELETED;
+:Réponse 200;
+stop
+@enduml

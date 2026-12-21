@@ -1,0 +1,25 @@
+@startuml
+title Activité : DELETE /api/v1/menus/{id_menu} (Supprimer un menu)
+skinparam shadowing false
+skinparam defaultFontName SansSerif
+skinparam ActivityBackgroundColor #F7F7F7
+
+start
+:Lire le jeton et le rôle;
+if (Rôle ADMIN ?) then (non)
+  :Réponse 401 ou 403;
+  stop
+endif
+:Verrouiller le menu;
+if (Menu trouvé ?) then (non)
+  :Réponse 404;
+  stop
+endif
+if (Produits du menu encore actifs ?) then (oui)
+  :Réponse 409 : suppression impossible;
+  stop
+endif
+:Passer le menu au statut RETIRE (suppression logique);
+:Réponse 200 avec ok = true;
+stop
+@enduml

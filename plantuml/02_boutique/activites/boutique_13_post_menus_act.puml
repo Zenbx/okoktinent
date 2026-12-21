@@ -1,0 +1,48 @@
+@startuml
+title Activité : POST /api/v1/menus (Créer un menu)
+skinparam shadowing false
+skinparam defaultFontName SansSerif
+skinparam ActivityBackgroundColor #F7F7F7
+
+start
+:Lire le jeton et le rôle;
+if (Rôle ADMIN ?) then (non)
+  :Réponse 401 ou 403;
+  stop
+endif
+if (Nom renseigné ?) then (non)
+  :Réponse 422;
+  stop
+endif
+if (Nom déjà utilisé (sans casse) ?) then (oui)
+  :Réponse 409;
+  stop
+endif
+if (Catégorie valide ?) then (non)
+  :Réponse 422;
+  stop
+endif
+if (PLAT_CUISINE sans accompagnement ?) then (oui)
+  :Réponse 422;
+  stop
+endif
+:Créer le menu;
+repeat
+  :Valider l'UUID et retrouver l'accompagnement actif;
+  if (Trouvé ?) then (non)
+    :Réponse 404 (transaction annulée);
+    stop
+  endif
+  :Lier l'accompagnement au menu;
+repeat while (Autre accompagnement ?) is (oui)
+repeat
+  :Valider l'UUID et retrouver le supplément;
+  if (Trouvé ?) then (non)
+    :Réponse 404 (transaction annulée);
+    stop
+  endif
+  :Lier le supplément au menu;
+repeat while (Autre supplément ?) is (oui)
+:Réponse 201 avec le menu;
+stop
+@enduml

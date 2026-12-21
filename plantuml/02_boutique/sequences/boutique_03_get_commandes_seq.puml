@@ -1,0 +1,44 @@
+@startuml
+title Séquence : GET /api/v1/commandes (Lister les commandes)
+skinparam shadowing false
+skinparam maxMessageSize 160
+skinparam sequenceMessageAlign left
+skinparam defaultFontName SansSerif
+actor "Utilisateur connecté" as C
+participant "Nginx\n(passerelle)" as N
+participant "Service auth" as A
+participant "Service boutique" as S
+database "schema_boutique\n(PostgreSQL)" as DB
+queue "Redis" as R
+
+C -> N : GET /api/v1/commandes\n(X-App-Key, Authorization: Bearer)
+note over N : limit_req api_limit : 429 si le débit est dépassé
+N -> A : verifierCleApplication(X-App-Key: String): Boolean\n[auth_request GET /internal/app-keys/verify]
+alt clé manquante, invalide ou révoquée
+  A --> N : 401
+  N --> C : 401 Unauthorized (RFC 7807)
+else clé valide
+  A --> N : 200
+  N -> S : transmet la requête\n(X-Correlation-ID)
+  S -> S : verifierJetonRS256(jeton: String): Claims\n(émetteur, exp, sub, role, jti, type access)
+  S -> R : estJtiRevoque(jti: String): Boolean
+  alt jeton absent, invalide, expiré ou révoqué
+    S --> N : 401 Unauthorized (RFC 7807)
+    N --> C : 401 Unauthorized
+  end
+  alt rôle ADMIN
+    S -> DB : toutesLesCommandes(): QuerySet
+  else rôle FOURNISSEUR
+    S -> DB : commandesContenantSesProduits(id_utilisateur: UUID): QuerySet
+    note right : téléphone du client masqué
+  else autre rôle (client)
+    S -> DB : commandesDuClient(id_client_ref: UUID): QuerySet
+  end
+  opt paramètre statut fourni
+    S -> DB : filtrerParStatut(statut: String)
+  end
+  S -> DB : lirePage(cursor: String, limit: Int <= 100): List<Commande>
+  S --> N : 200 page de commandes
+  N --> C : 200 page de commandes
+end
+@enduml

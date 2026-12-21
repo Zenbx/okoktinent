@@ -1,0 +1,45 @@
+@startuml
+title Activité : POST /api/v1/commandes/{id_commande}/annuler (Annuler une commande)
+skinparam shadowing false
+skinparam defaultFontName SansSerif
+skinparam ActivityBackgroundColor #F7F7F7
+
+start
+:Lire le jeton;
+if (Jeton valide ?) then (non)
+  :Réponse 401;
+  stop
+endif
+if (Commande trouvée ?) then (non)
+  :Réponse 404;
+  stop
+endif
+if (ADMIN ou client propriétaire ?) then (non)
+  :Réponse 403;
+  stop
+endif
+if (Motif d'annulation fourni ?) then (non)
+  :Réponse 422;
+  stop
+endif
+if (Statut EN_LIVRAISON, LIVREE, ANNULEE ou EXPIREE ?) then (oui)
+  :Réponse 409 : non annulable;
+  stop
+endif
+if (Client (non ADMIN) et statut EN_PREPARATION ou PRETE ?) then (oui)
+  :Réponse 409 : préparation commencée;
+  stop
+endif
+:Passer la commande à ANNULEE;
+:Restituer le stock des lignes;
+:Libérer la réservation du créneau de livraison;
+if (Commande déjà payée ?) then (oui)
+  :Demander le remboursement au service paiement;
+  if (Erreur serveur (>= 500) ?) then (oui)
+    :Enregistrer REMBOURSEMENT_A_RELANCER dans l'outbox;
+  endif
+endif
+:Écrire l'historique et l'événement COMMANDE_ANNULEE (outbox);
+:Réponse 200 avec la commande annulée;
+stop
+@enduml

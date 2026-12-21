@@ -1,0 +1,54 @@
+@startuml
+title Activité : POST /api/v1/livraisons/{id_livraison}/annuler (Annuler une livraison)
+skinparam shadowing false
+skinparam defaultFontName SansSerif
+skinparam ActivityBackgroundColor #F7F7F7
+skinparam ActivityBorderColor #444444
+start
+:Vérifier la clé d'application (X-App-Key);
+if (clé valide ?) then (non)
+  :Répondre 401 Non autorisé;
+  stop
+endif
+:Appliquer la limitation de débit;
+if (débit respecté ?) then (non)
+  :Répondre 429 Trop de requêtes;
+  stop
+endif
+:Décoder le jeton JWT RS256 et contrôler la révocation;
+if (jeton valide et non révoqué ?) then (non)
+  :Répondre 401 Non autorisé;
+  stop
+endif
+:Contrôler le rôle (ADMIN, LIVREUR);
+if (rôle autorisé ?) then (non)
+  :Répondre 403 Accès refusé;
+  stop
+endif
+if (motifAnnulation renseigné ?) then (non)
+  :Répondre 422 Motif d'annulation requis;
+  stop
+endif
+:Ouvrir une transaction et verrouiller la livraison;
+if (livraison trouvée ?) then (non)
+  :Répondre 404 Livraison introuvable;
+  stop
+endif
+if (acteur administrateur ou livreur assigné ?) then (non)
+  :Répondre 403 Annulation refusée;
+  stop
+endif
+if (statut différent de LIVREE et ANNULEE ?) then (non)
+  :Répondre 409 Course non annulable;
+  stop
+endif
+:Passer la livraison à ANNULEE et retirer le livreur;
+:Libérer la réservation du créneau (si RESERVEE);
+:Demander à la boutique le statut ECHEC_LIVRAISON;
+:Demander au paiement le remboursement de la commande;
+:Écrire l'événement LIVRAISON_ANNULEE dans la table outbox;
+:Valider la transaction;
+:Publier l'événement de notification (SMS au client);
+:Répondre 200 avec la livraison annulée;
+stop
+@enduml

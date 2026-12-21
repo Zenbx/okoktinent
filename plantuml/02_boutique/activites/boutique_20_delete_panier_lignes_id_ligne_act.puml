@@ -1,0 +1,18 @@
+@startuml
+title Activité : DELETE /api/v1/panier/lignes/{id_ligne} (Retirer une ligne du panier)
+skinparam shadowing false
+start
+:Vérifier la clé d'application (Nginx);
+if (clé valide ?) then (non)
+  :Répondre 401;
+  stop
+endif
+:Résoudre le panier du client ou du visiteur;
+:Supprimer la ligne du panier résolu;
+if (une ligne supprimée ?) then (non)
+  :Répondre 404 "Ligne de panier introuvable.";
+  stop
+endif
+:Répondre 200 {"ok": true};
+stop
+@enduml

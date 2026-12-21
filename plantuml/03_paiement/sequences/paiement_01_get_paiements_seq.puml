@@ -1,0 +1,33 @@
+@startuml
+skinparam shadowing false
+skinparam sequenceMessageAlign left
+skinparam maxMessageSize 200
+title Séquence : GET /api/v1/paiements (Lister tous les paiements)
+
+actor "Administrateur" as C
+participant "Nginx\n(passerelle)" as N
+participant "Service Paiement" as P
+database "schema_paiement" as DB
+participant "Redis" as R
+
+C -> N : GET /api/v1/paiements?statut&operateur\nX-App-Key, Authorization: Bearer
+N -> N : auth_request : verifierCleApplication(cle: String): Boolean
+alt clé absente, invalide ou révoquée
+  N --> C : 401 Non autorisé
+else clé valide
+  N -> P : transmettre la requête
+  P -> P : verifierJwtRs256(jeton: String): Principal
+  P -> R : estJetonRevoque(jti: String): Boolean
+  R --> P : booleen
+  alt jeton absent, invalide, expiré ou révoqué
+    P --> C : 401 Non autorisé (RFC 7807)
+  else rôle différent de ADMIN
+    P --> C : 403 Interdit (RFC 7807)
+  else administrateur
+    P -> DB : SELECT * FROM paiement\n[WHERE statut_paiement = :statut]\n[AND operateur = :operateur]
+    DB --> P : liste de Paiement
+    P -> P : paginer(liste, page, taille): PageDePaiements
+    P --> C : 200 OK (page de paiements)
+  end
+end
+@enduml

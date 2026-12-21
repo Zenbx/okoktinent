@@ -1,0 +1,24 @@
+@startuml
+title Activité : GET /api/v1/commandes/{id_commande}/livraison (Retrouver la livraison d'une commande)
+skinparam shadowing false
+skinparam defaultFontName SansSerif
+skinparam ActivityBackgroundColor #F7F7F7
+
+start
+if (Commande trouvée ?) then (non)
+  :Réponse 404;
+  stop
+endif
+:Autoriser le lecteur (admin, propriétaire, fournisseur concerné\nou visiteur avec téléphone correspondant);
+if (Lecteur autorisé ?) then (non)
+  :Réponse 403 ou 404;
+  stop
+endif
+:Interroger le service livraison par identifiant de commande;
+if (Livraison trouvée ?) then (non)
+  :Réponse 200 avec id_livraison nul\net carteDisponible faux;
+else (oui)
+  :Réponse 200 avec statut de la commande\net données de livraison;
+endif
+stop
+@enduml

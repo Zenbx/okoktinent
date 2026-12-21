@@ -1,0 +1,50 @@
+@startuml
+title Séquence : POST /api/v1/admin/app-keys (générer une clé d'application)
+skinparam shadowing false
+skinparam defaultFontName SansSerif
+skinparam sequenceMessageAlign left
+skinparam maxMessageSize 180
+actor "Administrateur" as C
+participant "Nginx\n(passerelle)" as N
+participant "Auth\n(Django/DRF)" as S
+database "schema_auth\n(PostgreSQL)" as D
+database "Redis" as R
+
+C -> N : HTTPS POST /api/v1/admin/app-keys\nEn-têtes : Authorization: Bearer
+alt limite de débit dépassée (zone api_limit)
+  N --> C : 429
+end
+note over N : Route exemptée de X-App-Key (protégée par le jeton JWT du rôle ADMIN)
+N -> S : proxy_pass (X-Correlation-ID, X-Forwarded-For)
+S -> S : verifierJwtRS256(jeton: String): Claims
+S -> R : estRevoque(jti: String, idUtilisateur: String): Boolean
+R --> S : Boolean
+alt jeton absent, expiré, invalide ou révoqué
+  S --> N : 401
+  N --> C : 401
+end
+alt Redis indisponible (politique fail-closed sur les écritures)
+  S --> N : 503
+  N --> C : 503
+end
+alt rôle du jeton différent de ADMIN
+  S --> N : 403
+  N --> C : 403
+end
+alt corps invalide (nom absent ou trop long)
+  S --> N : 422
+  N --> C : 422
+end
+S -> D : chargerAdministrateur(idUtilisateur: UUID): CompteUtilisateur
+S -> S : genererCle(): (clair: String, prefixe: String, empreinte: String)
+note right : Clé ok_app_ + 32 octets aléatoires ; empreinte HMAC-SHA256 avec APP_KEY_PEPPER
+S -> D : creerApplicationClient(nom, description, prefixeCle, cleHachee, estActive=true)
+alt nom déjà utilisé (contrainte d'unicité)
+  S --> N : 409
+  N --> C : 409
+end
+S -> D : journaliser(action: "CREATION_CLE_APP", ip: String): JournalActivite
+S -> R : ecrireCache(empreinte, "active", 60 s)
+S --> N : 201 ApplicationClient + cle (en clair, une seule fois)
+N --> C : 201
+@enduml

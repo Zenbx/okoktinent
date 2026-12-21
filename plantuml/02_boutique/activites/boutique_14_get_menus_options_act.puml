@@ -1,0 +1,13 @@
+@startuml
+title Activité : GET /api/v1/menus/options (Lister les accompagnements et suppléments)
+skinparam shadowing false
+skinparam defaultFontName SansSerif
+skinparam ActivityBackgroundColor #F7F7F7
+
+start
+:Lire les accompagnements actifs;
+:Lire tous les suppléments;
+:Réponse 200 avec les deux listes;
+note right : route publique, aucune pagination
+stop
+@enduml

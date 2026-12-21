@@ -1,0 +1,31 @@
+@startuml
+title Activité : GET /api/v1/avis (Modérer et consulter les avis)
+skinparam shadowing false
+skinparam defaultFontName SansSerif
+skinparam ActivityBackgroundColor #F7F7F7
+
+start
+:Lire le jeton et le rôle;
+if (Rôle FOURNISSEUR ou ADMIN ?) then (non)
+  :Réponse 401 ou 403 (RFC 7807);
+  stop
+endif
+if (Rôle FOURNISSEUR ?) then (oui)
+  :Limiter aux avis de ses propres produits;
+else (non)
+  if (Filtre fournisseur fourni ?) then (oui)
+    :Valider l'UUID (422 si invalide);
+    :Filtrer sur ce fournisseur;
+  endif
+endif
+if (Filtre produit fourni ?) then (oui)
+  :Valider l'UUID (422 si invalide);
+  :Filtrer sur ce produit;
+endif
+if (Filtre statut fourni ?) then (oui)
+  :Filtrer sur le statut de modération (majuscules);
+endif
+:Paginer par curseur (limit 20 par défaut, 100 au plus);
+:Réponse 200 avec la page d'avis;
+stop
+@enduml
