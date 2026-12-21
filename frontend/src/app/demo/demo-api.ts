@@ -1,11 +1,16 @@
 import { Injectable } from '@angular/core';
 import {
+  AdminDashboard,
   Avis,
+  AvisSummary,
   AuthTokens,
   Commande,
   Creneau,
   CursorPage,
+  FournisseurDashboard,
+  Incident,
   Livraison,
+  LivreurMe,
   Menu,
   NotificationItem,
   Paiement,
@@ -54,6 +59,7 @@ export class DemoApi {
   notifs = clone(demoNotifs);
   panier: Panier = { id_panier: 'pan-demo', jeton_visiteur: 'visit-demo', lignes: [] };
   paiements: Paiement[] = [];
+  incidents: Incident[] = [];
   pendingOtpPhone: string | null = null;
   livreurDisponible = true;
   activeLivraisonId: string | null = null;
@@ -115,19 +121,30 @@ export class DemoApi {
     return clone(user);
   }
 
-  listMenus(): CursorPage<Menu> {
-    return page(clone(this.menus));
+  listMenus(inclureInactifs = false): CursorPage<Menu> {
+    const data = inclureInactifs ? this.menus : this.menus.filter((m) => m.statut === 'ACTIF');
+    return page(clone(data));
   }
 
-  listProduits(categorie?: string): CursorPage<Produit> {
-    const data = this.produits.filter((p) => p.statut_publication !== 'RETIRE' && (!categorie || p.categorie === categorie));
+  listProduits(categorie?: string, mine = false): CursorPage<Produit> {
+    const data = this.produits.filter((p) => {
+      if (p.statut_publication === 'RETIRE') return false;
+      if (!mine && p.statut_publication !== 'PUBLIE' && p.statut_publication !== 'INDISPONIBLE') return false;
+      return !categorie || p.categorie === categorie;
+    });
     return page(clone(data));
   }
 
   getProduit(id: string): Produit {
     const p = this.produits.find((x) => x.id_produit === id && x.statut_publication !== 'RETIRE');
     if (!p) throw { status: 404, detail: 'Produit introuvable.' };
-    return clone(p);
+    const menu = this.menus.find((m) => m.id_menu === p.menu);
+    return clone({
+      ...p,
+      id_fournisseur: p.id_fournisseur || p.fournisseur,
+      accompagnements: menu?.accompagnements ?? [],
+      supplements: menu?.supplements ?? [],
+    });
   }
 
   saveProduit(input: Partial<Produit> & { idMenu?: string }): Produit {
@@ -135,6 +152,8 @@ export class DemoApi {
       const current = this.produits.find((p) => p.id_produit === input.id_produit);
       if (!current) throw { status: 404, detail: 'Produit introuvable.' };
       Object.assign(current, input, { version: current.version + 1 });
+      const image = (input as { imageUrl?: string }).imageUrl;
+      if (image != null) current.image_url = image;
       current.statut_publication = current.stock_disponible > 0 ? 'PUBLIE' : 'INDISPONIBLE';
       this.persist();
       return clone(current);
@@ -155,6 +174,7 @@ export class DemoApi {
       stock_disponible: Number(input.stock_disponible || 0),
       stock_reserve: 0,
       stock_seuil_critique: 5,
+      image_url: String((input as { imageUrl?: string }).imageUrl || input.image_url || ''),
       statut_publication: Number(input.stock_disponible || 0) > 0 ? 'PUBLIE' : 'INDISPONIBLE',
       version: 1,
     };
@@ -221,6 +241,10 @@ export class DemoApi {
     idZone?: string;
     nomVisiteur?: string;
     telVisiteur?: string;
+    nomDestinataire?: string;
+    telDestinataire?: string;
+    adresseLivraison?: string;
+    repereLivraison?: string;
     canalVente?: 'EN_LIGNE' | 'VENTE_DIRECTE';
   }): Commande {
     if (!this.panier.lignes.length) throw { status: 422, detail: 'Le panier est vide.' };
@@ -247,8 +271,13 @@ export class DemoApi {
       statut_commande: payload.canalVente === 'VENTE_DIRECTE' ? 'CONFIRMEE' : 'EN_ATTENTE_PAIEMENT',
       expire_reservation_a: new Date(Date.now() + 15 * 60_000).toISOString(),
       date_commande: new Date().toISOString(),
-      nom_visiteur: payload.nomVisiteur,
-      tel_visiteur: payload.telVisiteur,
+      nom_visiteur: payload.nomDestinataire || payload.nomVisiteur,
+      tel_visiteur: payload.telDestinataire || payload.telVisiteur,
+      nom_destinataire: payload.nomDestinataire || payload.nomVisiteur,
+      tel_destinataire: payload.telDestinataire || payload.telVisiteur,
+      adresse_livraison: payload.adresseLivraison || '',
+      repere_livraison: payload.repereLivraison || '',
+      nb_articles: this.panier.lignes.reduce((s, l) => s + l.quantite, 0),
       lignes: this.panier.lignes.map((l) => ({
         id_ligne_commande: uid('lc'),
         produit: l.produit,
@@ -274,16 +303,48 @@ export class DemoApi {
     return clone(cmd);
   }
 
-  listCommandes(role: UserRole | null): CursorPage<Commande> {
-    if (role === 'FOURNISSEUR') return page(clone(this.commandes));
-    if (role === 'ADMIN') return page(clone(this.commandes));
-    return page(clone(this.commandes));
+  listCommandes(_role: UserRole | null): CursorPage<Commande> {
+    return page(clone(this.commandes.map((c) => this.normalizeCommande(c))));
   }
 
-  getCommande(id: string): Commande {
+  getCommande(id: string, telephone?: string): Commande {
     const cmd = this.commandes.find((c) => c.id_commande === id || c.reference === id);
     if (!cmd) throw { status: 404, detail: 'Commande introuvable.' };
-    return clone(cmd);
+    if (telephone && cmd.tel_visiteur && telephone !== cmd.tel_visiteur && telephone !== cmd.tel_destinataire) {
+      throw { status: 404, detail: 'Commande introuvable.' };
+    }
+    return clone(this.normalizeCommande(cmd));
+  }
+
+  suiviCommande(reference: string, telephone: string): Commande {
+    const cmd = this.commandes.find((c) => c.reference.toLowerCase() === reference.toLowerCase() && (c.tel_visiteur === telephone || c.tel_destinataire === telephone));
+    if (!cmd) throw { status: 404, detail: 'Commande introuvable.' };
+    return clone(this.normalizeCommande(cmd));
+  }
+
+  livraisonCommande(id: string): SuiviLivraison {
+    const cmd = this.getCommande(id);
+    const liv = this.livraisons.find((l) => l.id_commande_ref === cmd.id_commande);
+    if (!liv) {
+      return {
+        id_livraison: null,
+        id_commande: cmd.id_commande,
+        reference: cmd.reference,
+        statut_commande: cmd.statut_commande,
+        heure_prise_en_charge: null,
+        heure_remise: null,
+        position: null,
+        carteDisponible: false,
+      };
+    }
+    return { ...this.suivi(liv.id_livraison), id_commande: cmd.id_commande, statut_commande: cmd.statut_commande };
+  }
+
+  paiementCommande(id: string): Paiement {
+    const cmd = this.getCommande(id);
+    const p = this.paiements.find((x) => x.id_commande_ref === cmd.id_commande);
+    if (!p) throw { status: 404, detail: 'Aucun paiement enregistré pour cette commande.' };
+    return clone(p);
   }
 
   cancelCommande(id: string, motif: string): Commande {
@@ -313,12 +374,15 @@ export class DemoApi {
         heure_remise: null,
         statut_livraison: 'DISPONIBLE',
         frais_livraison: cmd.frais_livraison,
-        nom_destinataire: cmd.nom_visiteur,
-        tel_destinataire: cmd.tel_visiteur,
-        adresse: 'Campus ENSPY',
+        nom_destinataire: cmd.nom_destinataire || cmd.nom_visiteur,
+        tel_destinataire: cmd.tel_destinataire || cmd.tel_visiteur,
+        adresse_livraison: cmd.adresse_livraison || 'Campus ENSPY',
+        adresse: cmd.adresse_livraison || 'Campus ENSPY',
+        nom_zone: 'Ngoa-Ekelle',
         quartier: 'Ngoa-Ekelle',
         distance_km: 1.5,
-        nb_plats: cmd.lignes?.reduce((s, l) => s + l.quantite, 0) || 1,
+        nb_articles: cmd.nb_articles || cmd.lignes?.reduce((s, l) => s + l.quantite, 0) || 1,
+        nb_plats: cmd.nb_articles || cmd.lignes?.reduce((s, l) => s + l.quantite, 0) || 1,
       });
     }
     this.persist();
@@ -353,12 +417,26 @@ export class DemoApi {
     return clone(p);
   }
 
-  listZones(): CursorPage<Zone> {
-    return page(clone(this.zones));
+  listZones(inclureInactives = false): CursorPage<Zone> {
+    const data = inclureInactives ? this.zones : this.zones.filter((z) => z.active);
+    return page(clone(data));
   }
 
-  listCreneaux(): CursorPage<Creneau> {
-    return page(clone(this.creneaux));
+  listCreneaux(inclureInactifs = false): CursorPage<Creneau> {
+    const data = inclureInactifs ? this.creneaux : this.creneaux.filter((c) => c.statut_creneau !== 'INACTIF');
+    return page(clone(data));
+  }
+
+  updateZone(id: string, body: Record<string, unknown>): Zone {
+    const zone = this.zones.find((z) => z.id_zone === id);
+    if (!zone) throw { status: 404, detail: 'Zone introuvable.' };
+    if (body['nomZone'] != null) zone.nom_zone = String(body['nomZone']);
+    if (body['tarifFcfa'] != null) zone.tarif_fcfa = String(body['tarifFcfa']);
+    if (body['dureeMaxMin'] != null) zone.duree_max_min = Number(body['dureeMaxMin']);
+    if (body['maxArrets'] != null) zone.max_arrets_autorises = Number(body['maxArrets']);
+    if (body['active'] != null) zone.active = Boolean(body['active']);
+    this.persist();
+    return clone(zone);
   }
 
   listPromos(): CursorPage<Promotion> {
@@ -366,7 +444,157 @@ export class DemoApi {
   }
 
   disponibles(): CursorPage<Livraison> {
-    return page(clone(this.livraisons.filter((l) => l.statut_livraison === 'DISPONIBLE')));
+    return page(
+      clone(
+        this.livraisons
+          .filter((l) => l.statut_livraison === 'DISPONIBLE')
+          .map((l) => ({ ...l, tel_destinataire: undefined })),
+      ),
+    );
+  }
+
+  listPaiements(statut?: string): CursorPage<Paiement> {
+    const data = statut ? this.paiements.filter((p) => p.statut_paiement === statut) : this.paiements;
+    return page(clone(data));
+  }
+
+  encaisserEspeces(id: string): Paiement {
+    const p = this.paiements.find((x) => x.id_paiement === id);
+    if (!p) throw { status: 404, detail: 'Paiement introuvable.' };
+    p.statut_paiement = 'PAYE';
+    const cmd = this.commandes.find((c) => c.id_commande === p.id_commande_ref);
+    if (cmd) cmd.statut_commande = 'CONFIRMEE';
+    this.persist();
+    return clone(p);
+  }
+
+  rembourser(id: string, motif: string): Paiement {
+    const p = this.paiements.find((x) => x.id_paiement === id);
+    if (!p) throw { status: 404, detail: 'Paiement introuvable.' };
+    p.statut_paiement = 'REMBOURSE';
+    p.motif_echec = motif;
+    this.persist();
+    return clone(p);
+  }
+
+  tournee(date?: string): CursorPage<Livraison> {
+    const day = date || new Date().toISOString().slice(0, 10);
+    return page(clone(this.livraisons.filter((l) => l.livreur === 'u-livreur' && l.date_livraison === day)));
+  }
+
+  livreurMe(): LivreurMe {
+    const user = this.users.find((u) => u.role === 'LIVREUR')!;
+    return {
+      id_livreur: 'liv-demo',
+      id_utilisateur_ref: user.id_utilisateur,
+      zone_principale: this.zones[0]?.id_zone || 'z-a',
+      nom_zone: this.zones[0]?.nom_zone || 'Campus',
+      nom: user.nom,
+      prenom: user.prenom,
+      telephone: user.telephone,
+      vehicule: 'Moto',
+      plaque_immatriculation: 'CE 1234 AB',
+      disponibilite: this.livreurDisponible,
+      statut: 'ACTIF',
+    };
+  }
+
+  setDisponibilite(disponibilite: boolean): LivreurMe {
+    if (!disponibilite && this.activeLivraison()) {
+      throw { status: 409, detail: 'Impossible de passer indisponible tant qu’une course active est en cours.' };
+    }
+    this.livreurDisponible = disponibilite;
+    this.persist();
+    return this.livreurMe();
+  }
+
+  listIncidents(): CursorPage<Incident> {
+    return page(clone(this.incidents));
+  }
+
+  deciderIncident(id: string, decisionAdmin: string, commentaireAdmin: string): Incident {
+    const inc = this.incidents.find((x) => x.id_incident === id);
+    if (!inc) throw { status: 404, detail: 'Incident introuvable.' };
+    inc.decision_admin = decisionAdmin;
+    inc.commentaire_admin = commentaireAdmin;
+    this.persist();
+    return clone(inc);
+  }
+
+  suiviReference(reference: string, telephone: string): SuiviLivraison {
+    const cmd = this.suiviCommande(reference, telephone);
+    return this.livraisonCommande(cmd.id_commande);
+  }
+
+  avisProduit(id: string): { data: Avis[]; summary: AvisSummary } {
+    const data = this.listAvis(id).filter((a) => a.statut_moderation === 'APPROUVE');
+    const moyenne = data.length ? Number((data.reduce((s, a) => s + a.note, 0) / data.length).toFixed(2)) : null;
+    return { data, summary: { moyenne, nombre_avis: data.length } };
+  }
+
+  listUsers(role?: string, q?: string, statut?: string): CursorPage<UserProfile> {
+    const query = (q || '').toLowerCase();
+    const data = this.users.filter((u) => {
+      if (role && u.role !== role) return false;
+      if (statut && u.statut_compte !== statut) return false;
+      if (query && !`${u.nom} ${u.prenom} ${u.telephone}`.toLowerCase().includes(query)) return false;
+      return true;
+    });
+    return page(clone(data));
+  }
+
+  updateMenu(id: string, body: Record<string, unknown>): Menu {
+    const menu = this.menus.find((m) => m.id_menu === id);
+    if (!menu) throw { status: 404, detail: 'Menu introuvable.' };
+    if (body['nom'] != null) menu.nom = String(body['nom']);
+    if (body['categorie'] != null) menu.categorie = String(body['categorie']);
+    if (body['description'] != null) menu.description = String(body['description']);
+    if (body['imageUrl'] != null) menu.image_url = String(body['imageUrl']);
+    if (body['statut'] != null) menu.statut = String(body['statut']);
+    this.persist();
+    return clone(menu);
+  }
+
+  deleteMenu(id: string): void {
+    const linked = this.produits.some((p) => p.menu === id && p.statut_publication !== 'RETIRE');
+    if (linked) throw { status: 409, detail: 'Des produits actifs sont encore liés à ce menu.' };
+    this.menus = this.menus.filter((m) => m.id_menu !== id);
+    this.persist();
+  }
+
+  tableauAdmin(date?: string): AdminDashboard {
+    const day = date || new Date().toISOString().slice(0, 10);
+    const paid = ['CONFIRMEE', 'EN_PREPARATION', 'PRETE', 'EN_LIVRAISON', 'LIVREE'];
+    const by: Record<string, number> = {};
+    for (const c of this.commandes) by[c.statut_commande] = (by[c.statut_commande] || 0) + 1;
+    const caJour = this.commandes
+      .filter((c) => paid.includes(c.statut_commande) && c.date_commande.slice(0, 10) === day)
+      .reduce((s, c) => s + Number(c.montant_total), 0);
+    const caTotal = this.commandes.filter((c) => paid.includes(c.statut_commande)).reduce((s, c) => s + Number(c.montant_total), 0);
+    return {
+      date: day,
+      chiffre_affaires_jour_fcfa: String(caJour),
+      chiffre_affaires_periode_fcfa: String(caTotal),
+      commandes_par_statut: by,
+      produits_stock_bas: clone(this.produits.filter((p) => p.stock_disponible <= p.stock_seuil_critique && p.statut_publication !== 'RETIRE')),
+      livraisons_en_cours: this.livraisons.filter((l) => ['ASSIGNEE', 'EN_COURS'].includes(l.statut_livraison)).length,
+      incidents_ouverts: this.incidents.filter((i) => !['CLOTURE', 'SANS_SUITE'].includes(i.decision_admin)).length,
+      dernieres_commandes: clone(this.commandes.slice(0, 10).map((c) => this.normalizeCommande(c))),
+    };
+  }
+
+  tableauFournisseur(): FournisseurDashboard {
+    const by: Record<string, number> = {};
+    for (const c of this.commandes) by[c.statut_commande] = (by[c.statut_commande] || 0) + 1;
+    const ca = this.commandes
+      .filter((c) => ['CONFIRMEE', 'EN_PREPARATION', 'PRETE', 'EN_LIVRAISON', 'LIVREE'].includes(c.statut_commande))
+      .reduce((s, c) => s + Number(c.montant_produits), 0);
+    return {
+      chiffre_affaires_fcfa: String(ca),
+      commandes_par_statut: by,
+      produits_stock_bas: clone(this.produits.filter((p) => p.stock_disponible <= p.stock_seuil_critique && p.statut_publication !== 'RETIRE')),
+      dernieres_commandes: clone(this.commandes.slice(0, 10).map((c) => this.normalizeCommande(c))),
+    };
   }
 
   toutesLivraisons(): CursorPage<Livraison> {
@@ -423,8 +651,17 @@ export class DemoApi {
     const liv = this.livraisons.find((l) => l.id_livraison === id);
     if (!liv) throw { status: 404, detail: 'Livraison introuvable.' };
     liv.statut_livraison = 'INCIDENT';
-    void type;
-    void description;
+    this.incidents.unshift({
+      id_incident: uid('inc'),
+      livraison: liv.id_livraison,
+      reference_commande: liv.reference_commande,
+      type_incident: type,
+      description,
+      decision_admin: 'EN_ANALYSE',
+      commentaire_admin: '',
+      repas_isole: false,
+      date_signalement: new Date().toISOString(),
+    });
     this.persist();
   }
 
@@ -459,6 +696,7 @@ export class DemoApi {
       statut_moderation: 'APPROUVE',
       date_publication: new Date().toISOString(),
       auteur: 'Aïcha',
+      auteur_nom: 'Aïcha',
     };
     this.avis.unshift(avis);
     this.persist();
@@ -480,13 +718,13 @@ export class DemoApi {
     this.persist();
   }
 
-  createMenu(nom: string, categorie: string, description: string): Menu {
+  createMenu(nom: string, categorie: string, description: string, imageUrl = ''): Menu {
     const menu: Menu = {
       id_menu: uid('m'),
       nom,
       categorie,
       description,
-      image_url: '',
+      image_url: imageUrl,
       statut: 'ACTIF',
       accompagnements: categorie === 'PLAT_CUISINE' ? this.menus[0].accompagnements : [],
       supplements: this.menus[0].supplements,
@@ -560,10 +798,23 @@ export class DemoApi {
         notifs: this.notifs,
         panier: this.panier,
         paiements: this.paiements,
+        incidents: this.incidents,
         pendingOtpPhone: this.pendingOtpPhone,
+        livreurDisponible: this.livreurDisponible,
         activeLivraisonId: this.activeLivraisonId,
       }),
     );
+  }
+
+  private normalizeCommande(cmd: Commande): Commande {
+    return {
+      ...cmd,
+      nom_destinataire: cmd.nom_destinataire || cmd.nom_visiteur,
+      tel_destinataire: cmd.tel_destinataire || cmd.tel_visiteur,
+      nom_visiteur: cmd.nom_visiteur || cmd.nom_destinataire,
+      tel_visiteur: cmd.tel_visiteur || cmd.tel_destinataire,
+      nb_articles: cmd.nb_articles ?? cmd.lignes?.reduce((s, l) => s + l.quantite, 0),
+    };
   }
 
   private restore(): void {

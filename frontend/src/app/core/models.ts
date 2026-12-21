@@ -69,17 +69,21 @@ export interface Produit {
   menu_nom: string;
   categorie: string;
   fournisseur: string;
+  id_fournisseur?: string;
   nom: string;
   prix_fcfa: string;
   poids_net_g: number;
   unite_vente: string;
   composition: string;
   allergenes: string;
+  image_url?: string;
   stock_disponible: number;
   stock_reserve: number;
   stock_seuil_critique: number;
   statut_publication: 'BROUILLON' | 'PUBLIE' | 'INDISPONIBLE' | 'RETIRE';
   version: number;
+  accompagnements?: Accompagnement[];
+  supplements?: Supplement[];
 }
 
 export interface Promotion {
@@ -97,6 +101,7 @@ export interface LignePanier {
   produit: string;
   nom_produit: string;
   prix_fcfa: string;
+  image_url?: string;
   accompagnement: string | null;
   nom_accompagnement: string;
   quantite: number;
@@ -123,6 +128,11 @@ export interface Commande {
   statut_commande: string;
   expire_reservation_a: string;
   date_commande: string;
+  nom_destinataire?: string;
+  tel_destinataire?: string;
+  adresse_livraison?: string;
+  repere_livraison?: string;
+  nb_articles?: number;
   nom_visiteur?: string;
   tel_visiteur?: string;
   lignes?: Array<{
@@ -166,6 +176,7 @@ export interface Livraison {
   livreur: string | null;
   creneau: string;
   zone: string;
+  nom_zone?: string;
   date_livraison: string;
   heure_prise_en_charge: string | null;
   heure_remise: string | null;
@@ -173,18 +184,26 @@ export interface Livraison {
   frais_livraison: string;
   nom_destinataire?: string;
   tel_destinataire?: string;
+  adresse_livraison?: string;
+  repere_livraison?: string;
+  nb_articles?: number;
   adresse?: string;
   quartier?: string;
   distance_km?: number;
   nb_plats?: number;
+  ordre_tournee?: number;
+  position?: { lat: string; lon: string } | null;
 }
 
 export interface SuiviLivraison {
-  id_livraison: string;
-  id_commande_ref: string;
-  reference_commande: string;
-  statut_livraison: string;
-  frais_livraison: string;
+  id_livraison: string | null;
+  id_commande_ref?: string;
+  id_commande?: string;
+  reference_commande?: string;
+  reference?: string;
+  statut_livraison?: string;
+  statut_commande?: string;
+  frais_livraison?: string;
   heure_prise_en_charge: string | null;
   heure_remise: string | null;
   position: { lat: string; lon: string } | null;
@@ -219,12 +238,63 @@ export interface NotificationItem {
 export interface Avis {
   id_avis: string;
   produit: string;
+  produit_nom?: string;
   commande: string;
   note: number;
   commentaire: string;
   statut_moderation: string;
   date_publication: string;
+  auteur_nom?: string;
   auteur?: string;
+}
+
+export interface AvisSummary {
+  moyenne: number | null;
+  nombre_avis: number;
+}
+
+export interface Incident {
+  id_incident: string;
+  livraison: string;
+  reference_commande: string;
+  type_incident: string;
+  description: string;
+  decision_admin: string;
+  commentaire_admin: string;
+  repas_isole: boolean;
+  date_signalement: string;
+}
+
+export interface LivreurMe {
+  id_livreur: string;
+  id_utilisateur_ref: string;
+  zone_principale: string;
+  nom_zone: string;
+  nom: string;
+  prenom: string;
+  telephone: string;
+  vehicule: string;
+  plaque_immatriculation: string;
+  disponibilite: boolean;
+  statut: string;
+}
+
+export interface AdminDashboard {
+  date: string;
+  chiffre_affaires_jour_fcfa: string;
+  chiffre_affaires_periode_fcfa: string;
+  commandes_par_statut: Record<string, number>;
+  produits_stock_bas: Produit[];
+  livraisons_en_cours: number;
+  incidents_ouverts: number;
+  dernieres_commandes: Commande[];
+}
+
+export interface FournisseurDashboard {
+  chiffre_affaires_fcfa: string;
+  commandes_par_statut: Record<string, number>;
+  produits_stock_bas: Produit[];
+  dernieres_commandes: Commande[];
 }
 
 export interface SessionState {

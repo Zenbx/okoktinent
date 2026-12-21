@@ -38,7 +38,9 @@ export const visitorInterceptor: HttpInterceptorFn = (req, next) => {
   if (environment.demoMode) return next(req);
   const auth = inject(AuthService);
   const visitor = localStorage.getItem('okok_visitor_token');
-  const needsVisitor = !auth.accessToken() && (req.url.includes('/panier') || req.url.includes('/commandes'));
+  const needsVisitor =
+    !auth.accessToken() &&
+    (req.url.includes('/panier') || req.url.includes('/commandes') || req.url.includes('/paiements') || req.url.includes('/livraisons/suivi'));
   const cloned = needsVisitor && visitor ? req.clone({ setHeaders: { 'X-Visitor-Token': visitor } }) : req;
   return next(cloned);
 };
