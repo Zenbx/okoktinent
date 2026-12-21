@@ -36,6 +36,7 @@ import { LabelPipe } from '../../shared/label.pipe';
         <a class="tile" routerLink="/fournisseur/produits"><app-icon name="package" /><strong>Mes produits</strong><span>Prix et stocks</span></a>
         <a class="tile" routerLink="/fournisseur/proposer"><app-icon name="plus" /><strong>Proposer</strong><span>Nouveau plat</span></a>
         <a class="tile" routerLink="/fournisseur/commandes"><app-icon name="list" /><strong>Commandes</strong><span>Préparation</span></a>
+        <a class="tile" routerLink="/fournisseur/livraisons"><app-icon name="map" /><strong>Livraisons</strong><span>Suivi de vos courses</span></a>
         <a class="tile" routerLink="/fournisseur/avis"><app-icon name="star" /><strong>Avis</strong><span>Retours clients</span></a>
       </div>
       <div class="split-desk" style="margin-top:16px">

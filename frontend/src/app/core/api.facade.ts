@@ -108,7 +108,7 @@ export class ApiFacade {
   }
 
   commandes(): Promise<CursorPage<Commande>> {
-    return this.demoOr(() => this.demo.listCommandes(this.auth.role()), () => this.get('/commandes'));
+    return this.demoOr(() => this.demo.listCommandes(this.auth.role()), () => this.get('/commandes?limit=100'));
   }
 
   commande(id: string, telephone?: string): Promise<Commande> {
@@ -171,7 +171,7 @@ export class ApiFacade {
   }
 
   livraisons(): Promise<CursorPage<Livraison>> {
-    return this.demoOr(() => this.demo.toutesLivraisons(), () => this.get('/livraisons'));
+    return this.demoOr(() => this.demo.toutesLivraisons(), () => this.get('/livraisons?limit=100'));
   }
 
   async courseActive(): Promise<Livraison | null> {

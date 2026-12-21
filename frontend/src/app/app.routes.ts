@@ -51,6 +51,8 @@ export const routes: Routes = [
       { path: 'produits', loadComponent: () => import('./features/fournisseur/products.page').then((m) => m.FournisseurProductsPage) },
       { path: 'proposer', loadComponent: () => import('./features/fournisseur/propose.page').then((m) => m.ProposePage) },
       { path: 'commandes', loadComponent: () => import('./features/fournisseur/orders.page').then((m) => m.FournisseurOrdersPage) },
+      { path: 'livraisons', loadComponent: () => import('./features/fournisseur/deliveries.page').then((m) => m.FournisseurDeliveriesPage) },
+
       { path: 'avis', loadComponent: () => import('./features/fournisseur/reviews.page').then((m) => m.FournisseurReviewsPage) },
       { path: 'compte', loadComponent: () => import('./features/fournisseur/account.page').then((m) => m.FournisseurAccountPage) },
     ],

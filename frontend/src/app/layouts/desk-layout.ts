@@ -51,6 +51,7 @@ export class DeskLayout {
         { to: '/fournisseur/produits', icon: 'package', label: 'Mes produits' },
         { to: '/fournisseur/proposer', icon: 'plus', label: 'Proposer un produit' },
         { to: '/fournisseur/commandes', icon: 'list', label: 'Commandes' },
+        { to: '/fournisseur/livraisons', icon: 'map', label: 'Livraisons' },
         { to: '/fournisseur/avis', icon: 'star', label: 'Avis clients' },
         { to: '/fournisseur/compte', icon: 'user', label: 'Compte' },
       ];

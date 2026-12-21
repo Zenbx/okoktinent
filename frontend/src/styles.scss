@@ -484,6 +484,11 @@ body:has(app-desk-layout) app-desk-layout {
   overflow: hidden;
   background: var(--surface-2);
 }
+.map-desk,
+.page-desk .map {
+  height: 360px;
+  border-radius: 8px;
+}
 
 .demo-bar {
   display: flex;
