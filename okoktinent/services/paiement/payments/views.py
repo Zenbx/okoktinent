@@ -50,7 +50,7 @@ class PaiementsView(APIView):
         "Les résultats peuvent être filtrés par statut du paiement et par opérateur.",
         parameters=[
             OpenApiParameter("statut", str, description="Filtre sur le statut du paiement (par exemple EN_ATTENTE, PAYE, ECHEC)."),
-            OpenApiParameter("operateur", str, description="Filtre sur l'opérateur (MTN_MOMO, ORANGE_MONEY, CASH, SANDBOX)."),
+            OpenApiParameter("operateur", str, description="Filtre sur l'opérateur (MTN_MOMO, ORANGE_MONEY, ESPECES, SANDBOX)."),
         ],
         responses={200: PaiementSerializer(many=True), 401: None, 403: None},
     )
