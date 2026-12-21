@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import logging
 from datetime import date, timedelta
 from decimal import Decimal
 from typing import Any
@@ -28,6 +29,8 @@ from .models import (
     PositionGps,
     ReservationCreneau,
 )
+
+logger = logging.getLogger("okok.livraison")
 
 
 def _persist_failed_pin(id_livraison: Any) -> int:
@@ -140,11 +143,38 @@ class LivraisonService:
 
     @staticmethod
     @transaction.atomic
+    def confirm_reservation(*, id_commande: str) -> ReservationCreneau | None:
+        """Rend definitive la reservation d'une commande payee : elle n'expire plus apres le TTL.
+
+        Si la place a deja ete rendue (TTL depasse avant la confirmation du paiement), elle est
+        reprise meme au-dela de la capacite : le client a paye, on ne peut pas lui refuser son creneau.
+        """
+        res = ReservationCreneau.objects.select_for_update().filter(id_commande_ref=id_commande).first()
+        if not res:
+            return None
+        if res.statut_reservation == "CONFIRMEE":
+            return res
+        if res.statut_reservation in ("EXPIREE", "LIBEREE"):
+            CreneauHoraire.objects.filter(id_creneau=res.creneau_id).update(
+                reservations_actuelles=F("reservations_actuelles") + 1
+            )
+            creneau = CreneauHoraire.objects.get(id_creneau=res.creneau_id)
+            if creneau.reservations_actuelles > creneau.capacite_max:
+                logger.warning(
+                    "Creneau %s en surcapacite (%s/%s) apres confirmation tardive de la commande %s",
+                    creneau.id_creneau, creneau.reservations_actuelles, creneau.capacite_max, id_commande,
+                )
+        res.statut_reservation = "CONFIRMEE"
+        res.save(update_fields=["statut_reservation"])
+        return res
+
+    @staticmethod
+    @transaction.atomic
     def release_reservation(*, id_commande: str) -> None:
         res = (
             ReservationCreneau.objects.select_for_update()
             .select_related("creneau")
-            .filter(id_commande_ref=id_commande, statut_reservation="RESERVEE")
+            .filter(id_commande_ref=id_commande, statut_reservation__in=("RESERVEE", "CONFIRMEE"))
             .first()
         )
         if not res:

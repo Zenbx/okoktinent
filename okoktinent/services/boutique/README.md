@@ -92,6 +92,7 @@
 ```
 * **Calcul serveur autoritaire** : `montant_produits`, `montant_remise` (promos actives), `frais_livraison` (lu depuis `ZoneLivraison` côté Livraison) et `montant_total` sont calculés **exclusivement côté serveur**. Ne jamais se fier au sous-total calculé côté navigateur pour payer.
 * **TTL 15 minutes** : la réponse contient `expire_reservation_a`. Si le client ne paie pas avant cette échéance, la commande expire (`EXPIREE`) et libère stock + créneau.
+* **Tâches planifiées** : le conteneur `boutique-scheduler` (`python manage.py run_scheduler`) passe toutes les 30 s. Il expire les commandes non payées et relance les appels inter-services ratés, enregistrés dans l'outbox (`CRENEAU_A_CONFIRMER`, `LIVRAISON_A_CREER`, `REMBOURSEMENT_A_RELANCER`). Les relances suivent un délai qui double à chaque essai, plafonné à 1 h. Après 10 essais, la ligne passe en `ECHEC` et une erreur est journalisée. Pour un seul passage manuel : `run_scheduler --once`.
 
 ### `PATCH /api/v1/produits/{id}` (Optimistic Locking)
 Toujours renvoyer le champ `"version"` reçu lors du dernier `GET` afin de détecter les éditions concurrentes (`409 Conflict`).

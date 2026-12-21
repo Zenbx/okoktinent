@@ -24,8 +24,10 @@ IID=$(aws elasticbeanstalk describe-environment-resources --environment-name "$E
 
 for SVC in "$@"; do
   echo "=== Deploiement cible : $SVC @ $SHA sur $IID ==="
-  # notification partage son image avec le worker Celery : les deux sont recrees ensemble.
-  TARGETS="$SVC"; [ "$SVC" = notification ] && TARGETS="notification notif-worker"
+  # Services qui partagent leur code avec un conteneur annexe : les deux sont reconstruits et recrees ensemble.
+  TARGETS="$SVC"
+  [ "$SVC" = notification ] && TARGETS="notification notif-worker"
+  [ "$SVC" = boutique ] && TARGETS="boutique boutique-scheduler"
 
   read -r -d '' REMOTE <<EOF || true
 set -euo pipefail
@@ -38,7 +40,7 @@ tar -xzf "\$TMP/src.tgz" -C "\$TMP/src" --strip-components=3 --wildcards "*/okok
 echo "[$SVC] remplacement de services/$SVC uniquement"
 rsync -a --delete "\$TMP/src/$SVC/" "services/$SVC/"
 echo "[$SVC] build (les autres services ne sont pas touches)"
-docker compose build $SVC
+docker compose build $TARGETS
 echo "[$SVC] recreation de : $TARGETS"
 docker compose up -d --no-deps --force-recreate $TARGETS
 set -a; [ -f .env ] && . ./.env; set +a
