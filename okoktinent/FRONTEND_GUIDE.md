@@ -79,6 +79,26 @@ Lancer ensuite : `ng serve --proxy-config proxy.conf.json`.
 3. Appeler `POST /api/v1/admin/app-keys` avec `{"nom": "front-angular"}` et copier la clé retournée **une seule fois** dans `environment.ts` / `environment.prod.ts`.
 4. Révoquer la clé `bootstrap` via `DELETE /api/v1/admin/app-keys/{id_bootstrap}`.
 
+### Comptes de test et données de démonstration
+Pour tester sans passer par l'inscription et l'OTP, le propriétaire du serveur crée **un compte actif par rôle** et un jeu de données de démonstration. Il lance, sur l'instance :
+```bash
+docker compose exec -T auth python manage.py seed_test_accounts      # 4 comptes, mots de passe affichés une seule fois
+docker compose exec -T livraison python manage.py seed_demo          # 2 zones de Yaoundé + créneaux mardi et jeudi 12h-14h
+docker compose exec -T boutique python manage.py seed_demo           # 5 menus et produits de démonstration (prix fictifs)
+```
+En local, `make seed-demo` lance les trois. Les commandes sont idempotentes : les relancer ne duplique rien.
+
+| Rôle | Téléphone de connexion |
+|---|---|
+| `CLIENT` | `+237699000001` |
+| `FOURNISSEUR` | `+237699000002` (propriétaire du catalogue de démo) |
+| `LIVREUR` | `+237699000003` |
+| `ADMIN` | `+237699000004` |
+
+* Les mots de passe sont transmis **par canal privé**. Ils ne figurent jamais dans le dépôt.
+* `seed_test_accounts --reset-passwords` en génère de nouveaux.
+* `--email CLIENT=adresse@exemple.com` associe une adresse e-mail à un compte. Utile pour recevoir l'OTP par e-mail une fois le canal `EMAIL` activé.
+
 ---
 
 ## 4. Gestion standardisée des erreurs RFC 7807

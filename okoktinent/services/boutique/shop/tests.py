@@ -296,3 +296,21 @@ class OpenApiContractTests(APITestCase):
                 self.assertIsNone(re.search(r"\b(UC|B|EF)-\d", text), f"code interne dans la doc : {label}")
                 if method in {"post", "put", "patch"} and "/internal/" not in path:
                     self.assertIn("requestBody", op, f"requestBody manquant : {label}")
+
+
+class SeedDemoTests(APITestCase):
+    def test_seed_demo_needs_the_test_supplier_then_builds_catalogue_once(self):
+        from django.core.management import call_command
+        from django.core.management.base import CommandError
+        from shop.models import Fournisseur, Menu
+
+        with self.assertRaises(CommandError):
+            call_command("seed_demo", stdout=open(os.devnull, "w"))
+        Fournisseur.objects.create(id_utilisateur_ref=uuid.uuid4(), nom_etablissement="Test", telephone="+237699000002")
+        call_command("seed_demo", stdout=open(os.devnull, "w"))
+        call_command("seed_demo", stdout=open(os.devnull, "w"))
+        self.assertEqual(Menu.objects.count(), 5)
+        self.assertEqual(Produit.objects.filter(statut_publication="PUBLIE").count(), 5)
+        r = self.client.get("/api/v1/produits")
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(len(r.data["data"]), 5)

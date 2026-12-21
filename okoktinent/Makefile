@@ -1,4 +1,4 @@
-.PHONY: help keys up down logs migrate views test-all lint package-eb smoke-test openapi-check deploy-service
+.PHONY: help keys up down logs migrate views seed-demo test-all lint package-eb smoke-test openapi-check deploy-service
 
 help:
 	@echo "OkokTinent v4.1 — Cibles locales & Elastic Beanstalk"
@@ -6,6 +6,7 @@ help:
 	@echo "  make up           Démarrer toute la pile locale (Docker Compose)"
 	@echo "  make migrate      Exécuter les migrations des 5 microservices"
 	@echo "  make views        Créer les 4 vues RO sans PII pour ia_readonly"
+	@echo "  make seed-demo    Comptes de test (1 par rôle) + zones, créneaux et catalogue de démo"
 	@echo "  make test-all     Exécuter les tests locaux des 5 microservices"
 	@echo "  make package-eb   Créer okoktinent-eb-bundle.zip pour AWS Elastic Beanstalk"
 	@echo "  make smoke-test   Tester une URL déployée (URL=http://localhost:8080)"
@@ -29,6 +30,13 @@ migrate:
 	docker compose exec paiement python manage.py migrate
 	docker compose exec livraison python manage.py migrate
 	docker compose exec notification python manage.py migrate
+
+# Ordre impose : le fournisseur de test (auth) doit exister avant le catalogue (boutique).
+# Les mots de passe des comptes de test ne s'affichent qu'a la creation.
+seed-demo:
+	docker compose exec -T auth python manage.py seed_test_accounts
+	docker compose exec -T livraison python manage.py seed_demo
+	docker compose exec -T boutique python manage.py seed_demo
 
 views:
 	docker compose exec -T postgres psql -U $${POSTGRES_USER:-postgres} -d $${POSTGRES_DB:-okoktinent} < infra/postgres/create_ia_views.sql

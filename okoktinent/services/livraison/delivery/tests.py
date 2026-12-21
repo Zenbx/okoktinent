@@ -173,3 +173,13 @@ class OpenApiContractTests(APITestCase):
                 self.assertIsNone(re.search(r"\b(UC|B)-\d", texts), f"code interne dans la doc: {where}")
                 if method in {"post", "put", "patch"} and not path.endswith("/accepter"):
                     self.assertIn("requestBody", op, f"requestBody manquant: {where}")
+
+
+class SeedDemoTests(APITestCase):
+    def test_seed_demo_creates_zones_and_tuesday_thursday_slots_once(self):
+        from django.core.management import call_command
+
+        call_command("seed_demo", stdout=open(os.devnull, "w"))
+        call_command("seed_demo", stdout=open(os.devnull, "w"))
+        self.assertEqual(ZoneLivraison.objects.count(), 2)
+        self.assertEqual(sorted(CreneauHoraire.objects.values_list("jour_semaine", flat=True)), [1, 3])
