@@ -19,4 +19,6 @@ class Command(BaseCommand):
             return
         self.stdout.write("Listening to Redis stream events:notification...")
         while True:
-            consume_events_stream(block_ms=2000, dispatch_celery=dispatch_celery)
+            # Attente bloquante plus courte que socket_timeout du client Redis (1,5 s, settings_helper),
+            # sinon redis-py coupe la lecture et la commande s'arrete sur TimeoutError.
+            consume_events_stream(block_ms=1000, dispatch_celery=dispatch_celery)
