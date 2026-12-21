@@ -33,9 +33,9 @@ migrate:
 
 # Ordre impose : le fournisseur de test (auth) doit exister avant le catalogue (boutique).
 # Les mots de passe des comptes de test ne s'affichent qu'a la creation.
-seed-demo:
-	docker compose exec -T auth python manage.py seed_test_accounts
+seed-demo:  # ordre : zones d'abord (sinon le livreur cree une zone par defaut), puis comptes, puis catalogue
 	docker compose exec -T livraison python manage.py seed_demo
+	docker compose exec -T auth python manage.py seed_test_accounts
 	docker compose exec -T boutique python manage.py seed_demo
 
 views:
