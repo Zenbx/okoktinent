@@ -1,0 +1,64 @@
+# Copie en lecture seule du depot sur GitLab (https://gitlab.com/peguy.pangui/okoktinent).
+# GitHub reste la seule source : chaque push, tag ou suppression de branche ici est reporte sur GitLab.
+# Ne jamais pousser directement sur GitLab : ce serait ecrase ou bloquerait la synchronisation.
+#
+# Prerequis (une seule fois) :
+#  - GitLab : cle de deploiement avec acces en ecriture (Settings > Repository > Deploy keys).
+#  - GitHub : secret GITLAB_MIRROR_SSH_KEY = cle privee correspondante (Settings > Secrets > Actions).
+name: Miroir GitLab
+
+on:
+  push:
+    branches: ["**"]
+    tags: ["**"]
+  delete:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gitlab-mirror
+  cancel-in-progress: false
+
+env:
+  GITLAB_REPO: git@gitlab.com:peguy.pangui/okoktinent.git
+
+jobs:
+  mirror:
+    # Pas de synchro depuis une copie (fork) du depot.
+    if: github.repository == 'mayega-git/okoktinant-dev'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Verifier la presence du secret
+        env:
+          KEY: ${{ secrets.GITLAB_MIRROR_SSH_KEY }}
+        run: |
+          if [ -z "$KEY" ]; then
+            echo "::error::Secret GITLAB_MIRROR_SSH_KEY absent : synchro GitLab impossible."
+            exit 1
+          fi
+
+      - name: Cloner toutes les branches et tous les tags
+        run: |
+          git clone --bare "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" repo.git
+
+      - name: Pousser vers GitLab
+        env:
+          KEY: ${{ secrets.GITLAB_MIRROR_SSH_KEY }}
+        run: |
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "$KEY" > ~/.ssh/gitlab_mirror && chmod 600 ~/.ssh/gitlab_mirror
+          # Cle d'hote publiee par GitLab (SHA256:eUXGGm1YGsMAS7vkcx6JOJdOGHPem5gQp4taiCfCLB8).
+          echo "gitlab.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAfuCHKVTjquxvt6CM6tdG4SLp1Btn/nOeHHE5UOzRdf" > ~/.ssh/known_hosts
+          export GIT_SSH_COMMAND="ssh -i ~/.ssh/gitlab_mirror -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes"
+          cd repo.git
+          # Branches et tags uniquement (pas les refs internes de GitHub comme refs/pull/*).
+          # --prune supprime sur GitLab les branches supprimees ici. Pas de force : un historique
+          # reecrit sur GitHub fait echouer la synchro au lieu d'ecraser GitLab en silence.
+          git push --prune "$GITLAB_REPO" 'refs/heads/*:refs/heads/*' 'refs/tags/*:refs/tags/*'
+
+      - name: Nettoyer la cle
+        if: always()
+        run: rm -f ~/.ssh/gitlab_mirror
