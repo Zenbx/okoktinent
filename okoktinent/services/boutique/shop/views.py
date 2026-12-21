@@ -1170,9 +1170,12 @@ class IaCatalogueView(APIView):
             "Résumé du catalogue en snake_case pour le moteur de recommandation : produits (prix, stock disponible et "
             "réservé, statut de publication, allergènes, note moyenne), menus avec accompagnements et suppléments "
             "autorisés, accompagnements, suppléments. Aucune donnée personnelle. Exige l'en-tête "
-            "Authorization: Bearer <IA_CATALOGUE_TOKEN> en plus de X-App-Key. Erreur : 401 jeton absent ou faux."
+            "Authorization: Bearer <IA_CATALOGUE_TOKEN> en plus de X-App-Key. Dans Swagger, bouton Authorize : "
+            "coller IA_CATALOGUE_TOKEN dans BearerAuth (à la place d'un jeton de connexion) et la clé dans AppKeyAuth. "
+            "Erreur : 401 jeton absent ou faux."
         ),
-        responses={200: OpenApiTypes.OBJECT},
+        auth=[{"BearerAuth": []}],
+        responses={200: OpenApiTypes.OBJECT, 401: None},
     )
     def get(self, request):
         if not ia.catalogue_token_ok(request.headers.get("Authorization", "")):
