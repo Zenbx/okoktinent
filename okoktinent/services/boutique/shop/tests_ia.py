@@ -148,3 +148,12 @@ class IaIntegrationTests(APITestCase):
         BoutiqueService.cancel_order(id_commande=str(cmd.id_commande), motif="test", actor_id=str(uuid.uuid4()), actor_role="ADMIN")
         types = [e.charge_json["typeEvenement"] for e in EvenementOutbox.objects.filter(type_evenement="IA_EVENEMENT").order_by("date_creation")]
         self.assertEqual(types, ["VENTE_PAYEE", "ANNULATION"])
+
+
+class IaCatalogueSwaggerTests(APITestCase):
+    def test_swagger_asks_for_the_ia_token_and_the_app_key(self):
+        from drf_spectacular.generators import SchemaGenerator
+
+        op = SchemaGenerator().get_schema(request=None, public=True)["paths"]["/api/v1/ia/catalogue"]["get"]
+        self.assertEqual(op["security"], [{"BearerAuth": [], "AppKeyAuth": []}])
+        self.assertIn("401", op["responses"])
