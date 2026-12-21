@@ -463,6 +463,54 @@ class SeedSharedPasswordTests(APITestCase):
         self.assertEqual(CompteUtilisateur.objects.filter(telephone__startswith="+23769900000").count(), 0)
 
 
+class SeedRandomTestAccountsTests(APITestCase):
+    PATCH = "accounts.management.commands.seed_test_accounts.call_internal_service"
+
+    def _run(self, *args, env=None):
+        from io import StringIO
+
+        with patch(self.PATCH, return_value=(201, {})), patch.dict(os.environ, env or {}, clear=False):
+            call_command("seed_random_test_accounts", *args, stdout=StringIO(), stderr=StringIO())
+
+    def test_creates_requested_count_with_rotating_roles_and_unique_phones(self):
+        self._run("--count", "6")
+        comptes = CompteUtilisateur.objects.filter(telephone__startswith="+2376991")
+        self.assertEqual(comptes.count(), 6)
+        self.assertEqual(len({c.telephone for c in comptes}), 6)
+        self.assertEqual(sorted(c.role.code_role for c in comptes), ["CLIENT"] * 2 + ["FOURNISSEUR"] * 2 + ["LIVREUR"] * 2)
+        self.assertTrue(all(c.statut_compte == CompteUtilisateur.Statut.ACTIF and not c.doit_changer_mdp for c in comptes))
+
+    def test_role_option_restricts_roles(self):
+        self._run("--count", "3", "--role", "CLIENT")
+        roles = set(CompteUtilisateur.objects.filter(telephone__startswith="+2376991").values_list("role__code_role", flat=True))
+        self.assertEqual(roles, {"CLIENT"})
+
+    def test_shared_password_applies_and_login_hash_matches(self):
+        from django.contrib.auth.hashers import check_password
+
+        self._run("--count", "2", env={"SEED_TEST_PASSWORD": "Mot2Passe-Commun-Test"})
+        for c in CompteUtilisateur.objects.filter(telephone__startswith="+2376991"):
+            self.assertTrue(check_password("Mot2Passe-Commun-Test", c.mot_de_passe_hache))
+
+    def test_count_out_of_range_is_refused(self):
+        from django.core.management.base import CommandError
+
+        for bad in ("0", "51"):
+            with self.assertRaises(CommandError):
+                self._run("--count", bad)
+        self.assertEqual(CompteUtilisateur.objects.filter(telephone__startswith="+2376991").count(), 0)
+
+    def test_purge_removes_only_random_range(self):
+        self._run()
+        fixe = CompteUtilisateur.objects.create(
+            role=RoleActeur.objects.get(code_role="CLIENT"), nom="Fixe", telephone="+237699000001",
+            mot_de_passe_hache="x", statut_compte=CompteUtilisateur.Statut.ACTIF,
+        )
+        self._run("--purge")
+        self.assertEqual(CompteUtilisateur.objects.filter(telephone__startswith="+2376991").count(), 0)
+        self.assertTrue(CompteUtilisateur.objects.filter(pk=fixe.pk).exists())
+
+
 @override_settings(JWT_PRIVATE_KEY=_PRIV_PEM, JWT_PUBLIC_KEY=_PUB_PEM)
 class OtpEmailCopyTests(APITestCase):
     """Un compte avec e-mail recoit aussi son code OTP par e-mail (canal EMAIL)."""
