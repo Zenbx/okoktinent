@@ -13,13 +13,13 @@ from okok_common.exceptions import (
 from okok_common.openapi import safe_extend_schema
 from okok_common.pagination import paginate_queryset_response
 from okok_common.permissions import IsInternalService, require_roles
-from drf_spectacular.utils import OpenApiParameter
-from rest_framework import status
+from drf_spectacular.utils import OpenApiParameter, inline_serializer
+from rest_framework import serializers, status
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from .models import Paiement
+from .models import Paiement, Remboursement
 from .serializers import (
     PaiementInitierSerializer,
     PaiementSerializer,
@@ -218,6 +218,57 @@ class PaiementRembourserAdminView(APIView):
             RemboursementSerializer(remb).data,
             status=status.HTTP_200_OK if immediate else status.HTTP_202_ACCEPTED,
         )
+
+
+_ID_REMB = OpenApiParameter("id_remboursement", str, OpenApiParameter.PATH, description="Identifiant (UUID) du remboursement.")
+
+
+class RemboursementsAdminView(APIView):
+    permission_classes = [require_roles("ADMIN")]
+
+    @safe_extend_schema(
+        tags=TAG,
+        summary="Lister les remboursements (administrateur)",
+        description=(
+            "Liste paginée des remboursements, du plus récent au plus ancien. Filtre statut : EFFECTUE, "
+            "A_TRAITER_MANUELLEMENT (à traiter par l'admin) ou REFUSE. Réservé aux administrateurs."
+        ),
+        parameters=[OpenApiParameter("statut", str, OpenApiParameter.QUERY, required=False, description="Statut du remboursement.")],
+        responses={200: RemboursementSerializer(many=True)},
+    )
+    def get(self, request):
+        qs = Remboursement.objects.select_related("paiement").order_by("-date_demande")
+        statut = request.query_params.get("statut")
+        if statut:
+            qs = qs.filter(statut_remboursement=statut.strip().upper())
+        return paginate_queryset_response(qs, request, RemboursementSerializer)
+
+
+class RemboursementTraiterAdminView(APIView):
+    permission_classes = [require_roles("ADMIN")]
+
+    @safe_extend_schema(
+        tags=TAG,
+        summary="Clore un remboursement manuel (administrateur)",
+        description=(
+            "Pour un remboursement en A_TRAITER_MANUELLEMENT (l'opérateur l'a refusé ou était injoignable). "
+            "decision = EFFECTUE : l'argent a été rendu hors plateforme, le paiement passe REMBOURSE et le client est notifié. "
+            "decision = REFUSE : le remboursement n'aura pas lieu. Erreurs : 404, 409 déjà clos, 422 décision invalide."
+        ),
+        parameters=[_ID_REMB],
+        request=inline_serializer("RemboursementTraiterIn", {
+            "decision": serializers.ChoiceField(choices=["EFFECTUE", "REFUSE"]),
+            "commentaire": serializers.CharField(required=False, help_text="Ex. référence du dépôt MoMo manuel."),
+        }),
+        responses={200: RemboursementSerializer},
+    )
+    def post(self, request, id_remboursement: str):
+        remb = PaiementService.close_manual_refund(
+            id_remboursement=str(id_remboursement),
+            decision=str(request.data.get("decision", "")),
+            commentaire=str(request.data.get("commentaire", "")),
+        )
+        return Response(RemboursementSerializer(remb).data, status=status.HTTP_200_OK)
 
 
 class InternalPaiementRefundView(APIView):
