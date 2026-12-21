@@ -109,3 +109,84 @@ class TemplateDetailView(APIView):
             },
         )
         return Response(ModeleSerializer(tpl).data, status=status.HTTP_200_OK)
+
+
+# ---------------------------------------------------------------------------
+# Administration : catalogue des modeles et suivi des envois.
+from rest_framework import serializers as drf_serializers  # noqa: E402
+
+_T_ADM = ["Notification - Administration"]
+
+
+def _mask_contact(contact: str) -> str:
+    """Masque le destinataire : 4 derniers chiffres d'un numero, domaine d'un e-mail."""
+    contact = contact or ""
+    if "@" in contact:
+        return "***@" + contact.rsplit("@", 1)[1]
+    if contact.lower() in ("", "client", "livreur", "fournisseur", "admin"):
+        return contact
+    return "***" + contact[-4:]
+
+
+class EnvoiAdminSerializer(drf_serializers.ModelSerializer):
+    code_evenement = drf_serializers.CharField(source="modele.code_evenement", read_only=True)
+    destinataire = drf_serializers.SerializerMethodField()
+
+    class Meta:
+        model = Notification
+        fields = ["id_notification", "code_evenement", "canal", "destinataire", "id_utilisateur_ref", "statut_envoi", "date_creation"]
+
+    def get_destinataire(self, obj) -> str:
+        return _mask_contact(obj.contact_destinataire)
+
+
+class TemplatesListView(APIView):
+    permission_classes = [require_roles("ADMIN")]
+
+    @safe_extend_schema(
+        tags=_T_ADM,
+        summary="Lister tous les modèles de notification",
+        description="Retourne tous les modèles (événement, langue, canal SMS, IN_APP ou EMAIL, sujet, texte, actif), triés par code. Filtres : code, canal. Réservé aux administrateurs.",
+        parameters=[
+            OpenApiParameter("code", str, OpenApiParameter.QUERY, required=False, description="Code d'événement, ex. OTP_INSCRIPTION."),
+            OpenApiParameter("canal", str, OpenApiParameter.QUERY, required=False, description="SMS, IN_APP ou EMAIL."),
+        ],
+        responses={200: ModeleSerializer(many=True)},
+    )
+    def get(self, request):
+        qs = ModeleNotification.objects.all().order_by("code_evenement", "canal", "langue")
+        if code := request.query_params.get("code"):
+            qs = qs.filter(code_evenement=code.strip().upper())
+        if canal := request.query_params.get("canal"):
+            qs = qs.filter(canal=canal.strip().upper())
+        return Response(ModeleSerializer(qs, many=True).data, status=status.HTTP_200_OK)
+
+
+class EnvoisAdminView(APIView):
+    permission_classes = [require_roles("ADMIN")]
+
+    @safe_extend_schema(
+        tags=_T_ADM,
+        summary="Suivre les envois de notifications",
+        description=(
+            "Journal paginé des notifications produites, de la plus récente à la plus ancienne, pour repérer les échecs "
+            "(statut ECHEC_REPRISE ou ECHEC_DEFINITIF). Le texte n'est jamais renvoyé (il peut contenir un code OTP) "
+            "et le destinataire est masqué. Filtres : statut, canal, code. Réservé aux administrateurs."
+        ),
+        parameters=[
+            OpenApiParameter("statut", str, OpenApiParameter.QUERY, required=False, description="EN_ATTENTE, ENVOYEE, ECHEC_REPRISE ou ECHEC_DEFINITIF."),
+            OpenApiParameter("canal", str, OpenApiParameter.QUERY, required=False, description="SMS, IN_APP ou EMAIL."),
+            OpenApiParameter("code", str, OpenApiParameter.QUERY, required=False, description="Code d'événement."),
+        ],
+        responses={200: EnvoiAdminSerializer(many=True)},
+    )
+    def get(self, request):
+        qs = Notification.objects.select_related("modele")
+        if st := request.query_params.get("statut"):
+            qs = qs.filter(statut_envoi=st.strip().upper())
+        if canal := request.query_params.get("canal"):
+            qs = qs.filter(canal=canal.strip().upper())
+        if code := request.query_params.get("code"):
+            qs = qs.filter(modele__code_evenement=code.strip().upper())
+        return paginate_queryset_response(qs, request, EnvoiAdminSerializer)
+

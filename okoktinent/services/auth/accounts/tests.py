@@ -404,3 +404,27 @@ class AppKeyAndSeedTests(APITestCase):
             self.assertEqual(sec["SECURE_HSTS_SECONDS"], 31536000)
             self.assertTrue(sec["SESSION_COOKIE_SECURE"])
             self.assertTrue(sec["CSRF_COOKIE_SECURE"])
+
+
+@override_settings(JWT_PRIVATE_KEY=_PRIV_PEM, JWT_PUBLIC_KEY=_PUB_PEM, OKOK_REDIS_CACHE=None)
+class JournalActiviteAdminTests(APITestCase):
+    def test_admin_reads_audit_log_without_secrets(self):
+        with patch.dict(os.environ, {"SEED_ADMIN_TELEPHONE": "+237600000000", "SEED_ADMIN_PASSWORD": "SeedAdminPass123!"}, clear=False):
+            call_command("seed_admin")
+        self.client.post("/api/v1/auth/login", {"telephone": "+237600000000", "motDePasse": "mauvais-mdp-1"}, format="json")
+        tok = self.client.post("/api/v1/auth/login", {"telephone": "+237600000000", "motDePasse": "SeedAdminPass123!"}, format="json").data["accessToken"]
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {tok}")
+        r = self.client.get("/api/v1/admin/journal")
+        self.assertEqual(r.status_code, 200)
+        actions = [x["type_action"] for x in r.data["data"]]
+        self.assertIn("LOGIN_FAILED", actions)
+        self.assertIn("LOGIN_SUCCESS", actions)
+        self.assertNotIn("SeedAdminPass123!", str(r.data))
+        self.assertNotIn("mauvais-mdp-1", str(r.data))
+        r = self.client.get("/api/v1/admin/journal?typeAction=login_failed&depuis=2020-01-01")
+        self.assertEqual({x["type_action"] for x in r.data["data"]}, {"LOGIN_FAILED"})
+        self.assertEqual(self.client.get("/api/v1/admin/journal?depuis=hier").status_code, 422)
+        self.assertEqual(self.client.get("/api/v1/admin/journal?idUtilisateur=abc").status_code, 422)
+
+    def test_non_admin_refused(self):
+        self.assertIn(self.client.get("/api/v1/admin/journal").status_code, (401, 403))

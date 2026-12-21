@@ -238,3 +238,14 @@ export interface SuiviLivraison {
    * Encaissement espèces via `GET /commandes/{id}/paiement` → `POST /paiements/{id}/encaisser-especes`, puis remise (`POST /livraisons/{id}/terminer` avec `codeRemise`, `tempArriveeC >= 60`, `integriteScelle`) ou incident (`POST /incidents`).
 4. **Back-office Admin (`/admin`, `/admin/users`, `/admin/menus`, `/admin/promos`, `/admin/creneaux-zones`, `/admin/livraisons`)** :
    * Tableau de bord (`GET /admin/tableau-de-bord`), gestion clients & staff (`GET /users`, `GET /users/{id}`, `/users/staff`, `/users/{id}/statut`), menus/options (`GET ?inclureInactifs=true`, `PATCH/DELETE /menus/{id}`), promotions, créneaux/zones (`PATCH /zones/{id}`, `?inclureInactifs=true`, `?inclureInactives=true`), suivi livraisons & incidents (`GET /livraisons`, `GET /incidents`, `PATCH /incidents/{id}`), modération avis (`GET /avis`), paiements & remboursements (`GET /paiements`, `POST /paiements/{id}/rembourser`) et templates.
+   * Compléments d'administration (tous réservés au rôle `ADMIN`) :
+
+     | Écran | Routes |
+     |---|---|
+     | Fournisseurs | `GET /fournisseurs?statut=`, `PATCH /fournisseurs/{id}` (`SUSPENDU` dépublie ses produits) |
+     | Livreurs | `GET /livreurs?idZone=&disponible=&statut=`, `PATCH /livreurs/{id}` (zone, véhicule, plaque, `ACTIF`/`INACTIF`) |
+     | Accompagnements et suppléments | `PATCH/DELETE /menus/options/accompagnements/{id}`, `PATCH/DELETE /menus/options/supplements/{id}` (409 si déjà commandé) |
+     | Promotions | `PATCH /promotions/{id}` (nom, valeur, dates) |
+     | Remboursements | `GET /paiements/remboursements?statut=A_TRAITER_MANUELLEMENT`, `POST /paiements/remboursements/{id}/traiter` (`decision` : `EFFECTUE` ou `REFUSE`) |
+     | Notifications | `GET /notifications/templates`, `PUT /notifications/templates/{code}`, `GET /notifications/envois?statut=ECHEC_DEFINITIF` (texte masqué) |
+     | Sécurité | `GET /admin/journal?typeAction=LOGIN_FAILED&depuis=2026-12-01`, `GET/POST/DELETE /admin/app-keys` |
