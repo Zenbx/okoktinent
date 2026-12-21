@@ -17,6 +17,7 @@ from django.utils import timezone
 from okok_common.auth import is_jti_revoked, load_jwt_public_key
 from okok_common.events import call_internal_service, publish_domain_event
 from okok_common.exceptions import (
+    BadRequestProblem,
     ConflictProblem,
     ForbiddenProblem,
     NotFoundProblem,
@@ -393,7 +394,8 @@ class AuthService:
     @staticmethod
     def change_password(*, user: CompteUtilisateur, ancien_mdp: str, nouveau_mdp: str, access_jti: str, ip: str) -> CompteUtilisateur:
         if not check_password(ancien_mdp, user.mot_de_passe_hache):
-            raise UnauthorizedProblem("Mot de passe actuel incorrect.")
+            # 400 et non 401 : la session est valide. Un 401 ferait rafraichir le jeton au frontend et rejouer la requete.
+            raise BadRequestProblem("Mot de passe actuel incorrect.")
         user.mot_de_passe_hache = make_password(nouveau_mdp)
         user.doit_changer_mdp = False
         user.expiration_provisoire = None
@@ -549,7 +551,7 @@ class AuthService:
         if bad_pwd:
             if blocked_now:
                 raise TooManyRequestsProblem("3 mots de passe incorrects : blocage de 15 minutes.", retry_after=900)
-            raise UnauthorizedProblem("Mot de passe de confirmation incorrect.")
+            raise BadRequestProblem("Mot de passe de confirmation incorrect.")
 
         # Step 2: Check active orders server-side via Boutique internal endpoint (UC-05 5a)
         code_http, resp_btq = call_internal_service(
