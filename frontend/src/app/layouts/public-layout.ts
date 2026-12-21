@@ -20,7 +20,7 @@ import { LogoComponent } from '../shared/logo.component';
             <a routerLink="/panier" routerLinkActive="active">Panier</a>
             <a routerLink="/commandes" routerLinkActive="active">Commandes</a>
             @if (auth.isLoggedIn()) {
-              <a [routerLink]="auth.homeForRole(auth.role())">Compte</a>
+              <a [routerLink]="auth.accountForRole(auth.role())">Compte</a>
             } @else {
               <a routerLink="/connexion" class="btn">Connexion</a>
             }
@@ -33,7 +33,7 @@ import { LogoComponent } from '../shared/logo.component';
         <a routerLink="/" routerLinkActive="active" [routerLinkActiveOptions]="{ exact: true }"><app-icon name="house" /> Accueil</a>
         <a routerLink="/catalogue" routerLinkActive="active"><app-icon name="food" /> Menu</a>
         <a routerLink="/panier" routerLinkActive="active"><app-icon name="bag" /> Panier</a>
-        <a routerLink="/compte" routerLinkActive="active"><app-icon name="user" /> Compte</a>
+        <a [routerLink]="auth.isLoggedIn() ? auth.accountForRole(auth.role()) : '/compte'" routerLinkActive="active"><app-icon name="user" /> Compte</a>
       </nav>
     </div>
   `,
