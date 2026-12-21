@@ -72,6 +72,16 @@ try:
     for k, v in eb_vars.items():
         if v is not None and str(v) != "":
             env_map[str(k)] = str(v)
+    # Une variable presente dans la console au passage precedent et absente maintenant a ete supprimee
+    # par l'operateur : on la retire aussi du .env et de la copie durable (sinon elle y resterait).
+    console_keys_file = persist_env_file.parent / "console_keys"
+    current_console = {str(k) for k, v in eb_vars.items() if v is not None and str(v) != ""}
+    if console_keys_file.exists():
+        for removed in set(console_keys_file.read_text(encoding="utf-8").split()) - current_console:
+            env_map.pop(removed, None)
+    console_keys_file.parent.mkdir(parents=True, exist_ok=True)
+    console_keys_file.write_text("\n".join(sorted(current_console)) + "\n", encoding="utf-8")
+    os.chmod(console_keys_file, 0o600)
 except Exception:
     pass
 

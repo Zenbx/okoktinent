@@ -58,7 +58,16 @@ for d in dirs:                       # .env genere par EB (variables de la conso
     merged.update({k: v for k, v in parse(d / ".env").items() if v != ""})
 try:                                 # source de verite des variables de la console
     out = subprocess.check_output(os.environ["OKOK_GET_CONFIG"].split(), text=True, timeout=10)
-    merged.update({str(k): str(v) for k, v in json.loads(out).items() if v not in (None, "")})
+    console = {str(k): str(v) for k, v in json.loads(out).items() if v not in (None, "")}
+    merged.update(console)
+    # Variable presente dans la console au passage precedent et absente maintenant : supprimee par
+    # l'operateur, on la retire aussi du .env et de la copie durable.
+    keys_file = persist.parent / "console_keys"
+    if keys_file.exists():
+        for removed in set(keys_file.read_text(encoding="utf-8").split()) - set(console):
+            merged.pop(removed, None)
+    keys_file.write_text("\n".join(sorted(console)) + "\n", encoding="utf-8")
+    os.chmod(keys_file, 0o600)
 except Exception as exc:
     print(f"[confighook] get-config indisponible ({exc}) : .env genere par EB utilise.")
 
