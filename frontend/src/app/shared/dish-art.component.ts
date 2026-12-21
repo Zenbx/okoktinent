@@ -12,8 +12,9 @@ import { dishPhoto } from '../core/dish';
 export class DishArtComponent {
   readonly kind = input('blanc');
   readonly label = input('Plat OkokTinent');
+  readonly imageUrl = input('');
 
   src(): string {
-    return dishPhoto(`${this.kind()} ${this.label()}`);
+    return dishPhoto(`${this.kind()} ${this.label()}`, this.imageUrl());
   }
 }

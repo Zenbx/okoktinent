@@ -3,7 +3,7 @@ import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { ApiFacade } from '../../core/api.facade';
 import { detailOf } from '../../core/errors';
 import { fcfa } from '../../core/money';
-import { Avis, Menu, Produit, Supplement } from '../../core/models';
+import { Avis, AvisSummary, Menu, Produit, Supplement } from '../../core/models';
 import { ToastService } from '../../core/toast.service';
 import { DishArtComponent } from '../../shared/dish-art.component';
 import { IconComponent } from '../../shared/icon.component';
@@ -21,7 +21,7 @@ import { IconComponent } from '../../shared/icon.component';
       } @else {
         <article class="product-sheet">
           <div class="product-visual">
-            <div class="dish-photo"><app-dish-art [kind]="produit()!.nom" [label]="produit()!.nom" /></div>
+            <div class="dish-photo"><app-dish-art [kind]="produit()!.nom" [label]="produit()!.nom" [imageUrl]="produit()!.image_url || ''" /></div>
           </div>
 
           <div class="product-buy">
@@ -31,18 +31,21 @@ import { IconComponent } from '../../shared/icon.component';
             <div class="product-meta">
               <strong>{{ fcfa(produit()!.prix_fcfa) }}</strong>
               <span class="chip">{{ produit()!.poids_net_g }} g</span>
-              <span class="chip" [class.warn]="produit()!.statut_publication !== 'PUBLIE'">
-                {{ produit()!.statut_publication === 'PUBLIE' ? 'Disponible' : 'Indisponible' }}
+              <span class="chip" [class.warn]="soldOut()">
+                {{ soldOut() ? 'Épuisé' : 'Disponible' }}
               </span>
             </div>
             <p class="tiny">Allergènes : {{ produit()!.allergenes || 'non renseignés' }} · stock {{ produit()!.stock_disponible }}</p>
+            @if (soldOut()) {
+              <p class="chip warn">Ce plat est épuisé pour le moment. Il reste visible, sans ajout au panier.</p>
+            }
 
-            @if (menu()?.accompagnements?.length) {
+            @if (accompagnements().length) {
               <section class="choice-block">
                 <h2>Accompagnement</h2>
                 <p class="tiny">Inclus avec le plat. Choisissez-en un.</p>
                 <div class="choice-list">
-                  @for (a of menu()!.accompagnements; track a.id_accompagnement) {
+                  @for (a of accompagnements(); track a.id_accompagnement) {
                     <button
                       type="button"
                       class="choice"
@@ -62,12 +65,12 @@ import { IconComponent } from '../../shared/icon.component';
               </section>
             }
 
-            @if (menu()?.supplements?.length) {
+            @if (supplements().length) {
               <section class="choice-block">
                 <h2>Suppléments</h2>
                 <p class="tiny">Ajoutez seulement ce dont vous avez besoin. Le total se met à jour tout de suite.</p>
                 <div class="choice-list">
-                  @for (s of menu()!.supplements; track s.id_supplement) {
+                  @for (s of supplements(); track s.id_supplement) {
                     <div class="supp-row">
                       <div>
                         <strong>{{ s.nom }}</strong>
@@ -121,12 +124,15 @@ import { IconComponent } from '../../shared/icon.component';
 
             <section class="product-reviews">
               <h2>Avis</h2>
+              @if (summary().nombre_avis) {
+                <p class="tiny">{{ summary().moyenne }}/5 · {{ summary().nombre_avis }} avis</p>
+              }
               @if (!avis().length) {
                 <p class="muted">Aucun avis publié pour ce plat.</p>
               }
               @for (a of avis(); track a.id_avis) {
                 <article class="panel">
-                  <div class="between"><strong>{{ a.auteur || 'Client' }}</strong><span class="stars">{{ a.note }}/5</span></div>
+                  <div class="between"><strong>{{ a.auteur_nom || a.auteur || 'Client' }}</strong><span class="stars">{{ a.note }}/5</span></div>
                   <p>{{ a.commentaire }}</p>
                 </article>
               }
@@ -147,6 +153,7 @@ export class ProductPage {
   readonly produit = signal<Produit | null>(null);
   readonly menu = signal<Menu | null>(null);
   readonly avis = signal<Avis[]>([]);
+  readonly summary = signal<AvisSummary>({ moyenne: null, nombre_avis: 0 });
   readonly qty = signal(1);
   readonly accomp = signal('');
   readonly suppQty = signal<Record<string, number>>({});
@@ -155,7 +162,7 @@ export class ProductPage {
   readonly platTotal = computed(() => Number(this.produit()?.prix_fcfa || 0) * this.qty());
   readonly extraLines = computed(() => {
     const qty = this.suppQty();
-    return (this.menu()?.supplements || [])
+    return this.supplements()
       .map((s) => {
         const quantite = qty[s.id_supplement] || 0;
         return { id: s.id_supplement, nom: s.nom, quantite, total: Number(s.prix_fcfa) * quantite };
@@ -165,8 +172,21 @@ export class ProductPage {
   readonly total = computed(() => this.platTotal() + this.extraLines().reduce((sum, line) => sum + line.total, 0));
   readonly canAdd = computed(() => {
     const produit = this.produit();
-    return !!produit && produit.statut_publication === 'PUBLIE' && this.qty() <= produit.stock_disponible;
+    return !!produit && !this.soldOut() && this.qty() <= produit.stock_disponible;
   });
+
+  soldOut(): boolean {
+    const produit = this.produit();
+    return !produit || produit.statut_publication !== 'PUBLIE' || produit.stock_disponible <= 0;
+  }
+
+  accompagnements() {
+    return this.produit()?.accompagnements || this.menu()?.accompagnements || [];
+  }
+
+  supplements() {
+    return this.produit()?.supplements || this.menu()?.supplements || [];
+  }
 
   constructor() {
     void this.load();
@@ -186,13 +206,16 @@ export class ProductPage {
   private async load(): Promise<void> {
     const id = this.route.snapshot.paramMap.get('id') || '';
     try {
-      const [produit, menus, avis] = await Promise.all([this.api.produit(id), this.api.menus(), this.api.avis(id)]);
+      const [produit, menus, avis] = await Promise.all([this.api.produit(id), this.api.menus(), this.api.avisProduit(id)]);
       this.produit.set(produit);
       const menu = menus.data.find((m) => m.id_menu === produit.menu) ?? null;
       this.menu.set(menu);
-      this.accomp.set(menu?.accompagnements[0]?.id_accompagnement || '');
-      this.suppQty.set(Object.fromEntries((menu?.supplements || []).map((s) => [s.id_supplement, 0])));
-      this.avis.set(avis);
+      const accomp = produit.accompagnements || menu?.accompagnements || [];
+      const supps = produit.supplements || menu?.supplements || [];
+      this.accomp.set(accomp[0]?.id_accompagnement || '');
+      this.suppQty.set(Object.fromEntries(supps.map((s) => [s.id_supplement, 0])));
+      this.avis.set(avis.data);
+      this.summary.set(avis.summary);
     } catch (err) {
       this.toast.show(detailOf(err));
     } finally {

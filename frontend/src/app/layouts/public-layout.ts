@@ -12,7 +12,7 @@ import { LogoComponent } from '../shared/logo.component';
   imports: [RouterOutlet, RouterLink, RouterLinkActive, LogoComponent, IconComponent],
   template: `
     <div class="app-shell">
-      @if (!isLanding()) {
+      @if (!isBare()) {
         <header class="site-header">
           <a routerLink="/"><app-logo /></a>
           <nav class="site-nav">
@@ -53,5 +53,10 @@ export class PublicLayout {
 
   isLanding(): boolean {
     return this.url() === '/';
+  }
+
+  isBare(): boolean {
+    const path = this.url();
+    return path === '/' || path === '/connexion' || path === '/inscription' || path === '/otp';
   }
 }

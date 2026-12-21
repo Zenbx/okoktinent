@@ -1,11 +1,15 @@
 import { Component, input } from '@angular/core';
 import {
+  LucideArrowRight,
   LucideBell,
   LucideBike,
   LucideCheck,
   LucideChevronLeft,
+  LucideClock,
   LucideClipboardList,
+  LucideFlame,
   LucideHouse,
+  LucideLeaf,
   LucideLayoutDashboard,
   LucideLogOut,
   LucideMapPinned,
@@ -19,20 +23,26 @@ import {
   LucideShoppingBag,
   LucideStar,
   LucideStore,
+  LucideTrash2,
   LucideTriangleAlert,
   LucideUser,
   LucideUsers,
+  LucideImagePlus,
   LucideUtensils,
   LucideWallet,
+  LucideEye,
+  LucideEyeOff,
 } from '@lucide/angular';
 
 @Component({
   selector: 'app-icon',
   imports: [
-    LucideBell, LucideBike, LucideCheck, LucideChevronLeft, LucideClipboardList, LucideHouse,
+    LucideArrowRight, LucideBell, LucideBike, LucideCheck, LucideChevronLeft, LucideClock, LucideClipboardList,
+    LucideFlame, LucideHouse, LucideLeaf,
     LucideLayoutDashboard, LucideLogOut, LucideMapPinned, LucideMenu, LucideMinus, LucidePackage, LucidePhone,
     LucidePlus, LucideSearch, LucideSettings, LucideShoppingBag, LucideStar, LucideStore,
-    LucideTriangleAlert, LucideUser, LucideUsers, LucideUtensils, LucideWallet,
+    LucideTrash2, LucideTriangleAlert, LucideUser, LucideUsers, LucideUtensils, LucideWallet,
+    LucideImagePlus, LucideEye, LucideEyeOff,
   ],
   template: `
     @switch (name()) {
@@ -60,6 +70,14 @@ import {
       @case ('back') { <svg lucideChevronLeft [size]="size()" [strokeWidth]="1.8"></svg> }
       @case ('menu') { <svg lucideMenu [size]="size()" [strokeWidth]="1.8"></svg> }
       @case ('logout') { <svg lucideLogOut [size]="size()" [strokeWidth]="1.8"></svg> }
+      @case ('clock') { <svg lucideClock [size]="size()" [strokeWidth]="1.8"></svg> }
+      @case ('leaf') { <svg lucideLeaf [size]="size()" [strokeWidth]="1.8"></svg> }
+      @case ('flame') { <svg lucideFlame [size]="size()" [strokeWidth]="1.8"></svg> }
+      @case ('arrow') { <svg lucideArrowRight [size]="size()" [strokeWidth]="1.8"></svg> }
+      @case ('trash') { <svg lucideTrash2 [size]="size()" [strokeWidth]="1.8"></svg> }
+      @case ('image') { <svg lucideImagePlus [size]="size()" [strokeWidth]="1.8"></svg> }
+      @case ('eye') { <svg lucideEye [size]="size()" [strokeWidth]="1.8"></svg> }
+      @case ('eye-off') { <svg lucideEyeOff [size]="size()" [strokeWidth]="1.8"></svg> }
     }
   `,
   styles: `:host { display: inline-flex; line-height: 0; pointer-events: none; }`,

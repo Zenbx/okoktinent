@@ -1,6 +1,7 @@
 import { Component, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { ActivatedRoute, Router } from '@angular/router';
+import { ActivatedRoute, Router, RouterLink } from '@angular/router';
+import { NgmMotionDirective, type Transition } from '@scripttype/ng-motion';
 import { environment } from '../../../environments/environment';
 import { AuthService } from '../../core/auth.service';
 import { detailOf } from '../../core/errors';
@@ -9,21 +10,33 @@ import { LogoComponent } from '../../shared/logo.component';
 
 @Component({
   selector: 'app-otp-page',
-  imports: [FormsModule, LogoComponent],
+  imports: [FormsModule, RouterLink, LogoComponent, NgmMotionDirective],
   template: `
-    <main class="auth-shell">
-      <section class="auth-brand">
-        <app-logo subtitle="Activation du compte" [onDark]="true" />
+    <main class="auth-page otp">
+      <section
+        class="auth-visual"
+        ngmMotion
+        [initial]="{ opacity: 0, x: -18 }"
+        [animate]="{ opacity: 1, x: 0 }"
+        [transition]="ease"
+      >
+        <a routerLink="/"><app-logo subtitle="Activation du compte" [onDark]="true" /></a>
         <h1>Le code SMS.</h1>
-        <p>Saisissez le code reçu au {{ telephone }}.</p>
+        <p class="lead">Saisissez le code reçu au {{ telephone }}.</p>
       </section>
-      <section class="auth-panel">
+      <section
+        class="auth-form-side"
+        ngmMotion
+        [initial]="{ opacity: 0, y: 16 }"
+        [animate]="{ opacity: 1, y: 0 }"
+        [transition]="ease"
+      >
         <form (ngSubmit)="submit()">
           <p class="kicker">Vérification</p>
           <h2>Code à 6 chiffres</h2>
           <div class="field">
-            <label>Code OTP</label>
-            <input name="otp" [(ngModel)]="code" maxlength="6" required />
+            <label for="otp">Code OTP</label>
+            <input id="otp" name="otp" [(ngModel)]="code" maxlength="6" inputmode="numeric" required />
           </div>
           @if (demo) { <p class="tiny">En démo, le code est 123456.</p> }
           <button class="btn" type="submit" [disabled]="busy()">Valider</button>
@@ -40,6 +53,7 @@ export class OtpPage {
   private readonly toast = inject(ToastService);
   readonly demo = environment.demoMode;
   readonly busy = signal(false);
+  readonly ease: Transition = { duration: 0.46, ease: [0.22, 1, 0.36, 1] };
   telephone = this.route.snapshot.queryParamMap.get('telephone') || '';
   code = '';
 
