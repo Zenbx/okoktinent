@@ -406,6 +406,41 @@ class AppKeyAndSeedTests(APITestCase):
             self.assertTrue(sec["CSRF_COOKIE_SECURE"])
 
 
+class SeedTestAccountsTests(APITestCase):
+    @patch("accounts.management.commands.seed_test_accounts.call_internal_service", return_value=(201, {}))
+    def test_creates_one_active_account_per_role_and_is_idempotent(self, mock_int):
+        from io import StringIO
+
+        out = StringIO()
+        call_command("seed_test_accounts", "--email", "CLIENT=client.test@example.com", stdout=out)
+        roles = dict(CompteUtilisateur.objects.filter(telephone__startswith="+23769900000").values_list("role__code_role", "statut_compte"))
+        self.assertEqual(roles, {"CLIENT": "ACTIF", "FOURNISSEUR": "ACTIF", "LIVREUR": "ACTIF", "ADMIN": "ACTIF"})
+        self.assertEqual(CompteUtilisateur.objects.get(telephone="+237699000001").email, "client.test@example.com")
+        urls = [c.args[0] for c in mock_int.call_args_list]
+        self.assertTrue(any(u.endswith("/fournisseurs") for u in urls) and any(u.endswith("/livreurs") for u in urls))
+
+        # Le mot de passe affiche permet de se connecter.
+        ligne = next(l for l in out.getvalue().splitlines() if l.startswith("CLIENT"))
+        pwd = ligne.split()[2]
+        self.assertTrue(CompteUtilisateur.objects.get(telephone="+237699000001").mot_de_passe_hache)
+        from django.contrib.auth.hashers import check_password
+        self.assertTrue(check_password(pwd, CompteUtilisateur.objects.get(telephone="+237699000001").mot_de_passe_hache))
+
+        # Second passage : rien de cree, aucun mot de passe reaffiche.
+        out2 = StringIO()
+        call_command("seed_test_accounts", stdout=out2)
+        self.assertEqual(CompteUtilisateur.objects.filter(telephone__startswith="+23769900000").count(), 4)
+        self.assertNotIn(pwd, out2.getvalue())
+        self.assertIn("(inchange)", out2.getvalue())
+
+        # --reset-passwords : nouveau mot de passe, l'ancien ne marche plus.
+        out3 = StringIO()
+        call_command("seed_test_accounts", "--reset-passwords", stdout=out3)
+        new_pwd = next(l for l in out3.getvalue().splitlines() if l.startswith("CLIENT")).split()[2]
+        self.assertNotEqual(pwd, new_pwd)
+        self.assertFalse(check_password(pwd, CompteUtilisateur.objects.get(telephone="+237699000001").mot_de_passe_hache))
+
+
 @override_settings(JWT_PRIVATE_KEY=_PRIV_PEM, JWT_PUBLIC_KEY=_PUB_PEM)
 class OtpEmailCopyTests(APITestCase):
     """Un compte avec e-mail recoit aussi son code OTP par e-mail (canal EMAIL)."""

@@ -175,6 +175,16 @@ class OpenApiContractTests(APITestCase):
                     self.assertIn("requestBody", op, f"requestBody manquant: {where}")
 
 
+class SeedDemoTests(APITestCase):
+    def test_seed_demo_creates_zones_and_tuesday_thursday_slots_once(self):
+        from django.core.management import call_command
+
+        call_command("seed_demo", stdout=open(os.devnull, "w"))
+        call_command("seed_demo", stdout=open(os.devnull, "w"))
+        self.assertEqual(ZoneLivraison.objects.count(), 2)
+        self.assertEqual(sorted(CreneauHoraire.objects.values_list("jour_semaine", flat=True)), [1, 3])
+
+
 @patch.dict(os.environ, {"INTERNAL_SERVICE_TOKEN": "test-s2s-secret"})
 class ReservationConfirmationTests(APITestCase):
     """Une reservation payee ne doit plus expirer ni rendre sa place."""
