@@ -100,6 +100,7 @@ services:
       SEED_ADMIN_NOM: ${SEED_ADMIN_NOM:-Administrateur}
     volumes:
       - ./infra/keys:/run/secrets_dev:ro
+      - media_profils:/app/media
     depends_on:
       postgres: { condition: service_healthy }
       redis-broker: { condition: service_healthy }
@@ -128,6 +129,7 @@ services:
       PAIEMENT_INTERNAL_URL: http://paiement:8000/internal
     volumes:
       - ./infra/keys:/run/secrets_dev:ro
+      - media_produits:/app/media
     depends_on:
       postgres: { condition: service_healthy }
       redis-broker: { condition: service_healthy }
@@ -292,6 +294,9 @@ services:
       - ./infra/nginx/entrypoint.sh:/etc/nginx/entrypoint.sh:ro
       - ./infra/nginx/swagger:/usr/share/nginx/html/docs:ro
       - ./infra/nginx/certs:/etc/nginx/certs
+      # Images servies directement par Nginx (lecture seule) : /media/produits et /media/profils.
+      - media_produits:/var/www/media/produits:ro
+      - media_profils:/var/www/media/profils:ro
     depends_on:
       auth: { condition: service_healthy }
       boutique: { condition: service_healthy }
@@ -311,4 +316,6 @@ networks:
 
 volumes:
   pgdata:
+  media_produits:
+  media_profils:
   redis_broker_data:

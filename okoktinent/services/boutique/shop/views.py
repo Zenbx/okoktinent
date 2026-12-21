@@ -1054,3 +1054,41 @@ class InternalFournisseurProvisionView(APIView):
 from .api_docs import apply_api_docs  # noqa: E402
 
 apply_api_docs(globals())
+
+
+from drf_spectacular.utils import inline_serializer  # noqa: E402
+from okok_common.media import store_image  # noqa: E402
+from okok_common.openapi import safe_extend_schema  # noqa: E402
+from rest_framework import serializers  # noqa: E402
+from rest_framework.parsers import MultiPartParser  # noqa: E402
+
+_UPLOAD_SCHEMA = {
+    "multipart/form-data": {
+        "type": "object",
+        "properties": {"file": {"type": "string", "format": "binary", "description": "Image JPEG, PNG ou WebP, 4 Mo au plus."}},
+        "required": ["file"],
+    }
+}
+
+
+class MediaUploadView(APIView):
+    """Envoi d'une photo de produit ou de menu. L'URL renvoyee se met ensuite dans imageUrl du produit ou du menu."""
+
+    permission_classes = [require_roles("FOURNISSEUR", "ADMIN")]
+    parser_classes = [MultiPartParser]
+
+    @safe_extend_schema(
+        tags=["Boutique - Catalogue (menus, produits, promotions)"],
+        summary="Envoyer une photo de produit",
+        description=(
+            "Enregistre une image (JPEG, PNG ou WebP, 4 Mo au plus ; le type est vérifié sur le contenu du fichier) "
+            "et renvoie son URL publique, par exemple /media/produits/<nom>.jpg. Mettre ensuite cette URL dans "
+            "imageUrl du produit (PATCH /api/v1/produits/{id}) ou du menu. Les images sont servies sans clé d'application. "
+            "Réservé aux fournisseurs et administrateurs."
+        ),
+        request=_UPLOAD_SCHEMA,
+        responses={201: inline_serializer("MediaUploadOut", {"imageUrl": serializers.CharField()})},
+    )
+    def post(self, request):
+        url = store_image(request.FILES.get("file") or request.FILES.get("photo"), url_prefix=settings.MEDIA_URL_PREFIX)
+        return Response({"imageUrl": url}, status=status.HTTP_201_CREATED)

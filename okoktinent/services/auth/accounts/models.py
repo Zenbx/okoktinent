@@ -34,6 +34,7 @@ class CompteUtilisateur(models.Model):
     telephone = models.CharField(max_length=20, unique=True)
     email = models.EmailField(max_length=150, unique=True, null=True, blank=True)
     adresse = models.CharField(max_length=255, blank=True, default="")
+    photo_url = models.CharField(max_length=255, blank=True, default="")
     mot_de_passe_hache = models.CharField(max_length=255)
     statut_compte = models.CharField(max_length=20, choices=Statut.choices, default=Statut.NON_ACTIVE, db_index=True)
     langue_preferee = models.CharField(max_length=2, default="fr")

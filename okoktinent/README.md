@@ -28,6 +28,22 @@ okoktinent/
     └── notification/                # schema_notification · Voir services/notification/README.md
 ```
 
+## Stockage des fichiers (images)
+Pour une preuve de concept à 10 000 utilisateurs, sur une seule instance t3.small, le choix retenu est le suivant.
+
+**Comment ça marche :**
+* `auth` (photos de profil) et `boutique` (photos de produits) ont **chacun leur volume Docker** : `media_profils` et `media_produits`. Chaque service n'écrit que dans le sien.
+* **Nginx sert les images directement** depuis ces volumes, en lecture seule, sous `/media/profils/` et `/media/produits/`. Ni Django ni la base n'interviennent dans l'affichage.
+* Le code passe par l'API de stockage de Django (`okok_common/media.py`). Passer à S3 plus tard ne demandera qu'une configuration (`django-storages`), sans toucher aux vues.
+
+**Pourquoi pas MinIO ni S3 tout de suite :**
+* MinIO ajouterait environ 200 Mo de mémoire à une instance qui fait déjà tourner 12 conteneurs.
+* S3 a un coût, et demanderait des droits IAM en plus.
+
+**Volume à prévoir :** environ 10 000 photos de profil de 300 Ko et quelques centaines de photos de produits, soit environ 3 Go. Cela tient largement dans le disque de 30 Go.
+
+**Sauvegarde :** les volumes vivent sur le disque de l'instance, comme `pgdata`. Ils sont à inclure dans la sauvegarde vers S3, au même titre que la base.
+
 ## Documentation Frontend Angular
 * **Guide d'intégration transverse Angular** : [FRONTEND_GUIDE.md](FRONTEND_GUIDE.md) (Nginx `:8080`, `proxy.conf.json`, intercepteurs JWT/Refresh/Visiteur/`Idempotency-Key`, RFC 7807, types TypeScript, matrice des écrans par rôle).
 * **Contrats d'API par microservice** : `services/<service>/README.md`.

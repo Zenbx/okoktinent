@@ -88,6 +88,7 @@ class ProfileOutSerializer(serializers.ModelSerializer):
             "telephone",
             "email",
             "adresse",
+            "photo_url",
             "statut_compte",
             "langue_preferee",
             "doit_changer_mdp",

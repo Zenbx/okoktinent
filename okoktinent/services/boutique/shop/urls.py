@@ -19,6 +19,7 @@ from .views import (
     InternalVerifyPinView,
     MenuDetailView,
     MenuOptionsView,
+    MediaUploadView,
     MenusView,
     PanierLigneDetailView,
     PanierLignesView,
@@ -31,6 +32,7 @@ from .views import (
 
 urlpatterns = [
     path("menus", MenusView.as_view(), name="menus"),
+    path("medias", MediaUploadView.as_view(), name="medias-upload"),
     path("menus/options", MenuOptionsView.as_view(), name="menus-options"),
     path("menus/<uuid:id_menu>", MenuDetailView.as_view(), name="menu-detail"),
     path("produits", ProduitsListCreateView.as_view(), name="produits"),
