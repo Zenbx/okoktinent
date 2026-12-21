@@ -3,14 +3,14 @@ import { provideHttpClient, withInterceptors } from '@angular/common/http';
 import { provideAnimations } from '@angular/platform-browser/animations';
 import { provideRouter } from '@angular/router';
 import { provideMotionConfig } from '@scripttype/ng-motion';
-import { authInterceptor, visitorInterceptor } from './core/interceptors';
+import { appKeyInterceptor, authInterceptor, visitorInterceptor } from './core/interceptors';
 import { routes } from './app.routes';
 
 export const appConfig: ApplicationConfig = {
   providers: [
     provideBrowserGlobalErrorListeners(),
     provideRouter(routes),
-    provideHttpClient(withInterceptors([authInterceptor, visitorInterceptor])),
+    provideHttpClient(withInterceptors([appKeyInterceptor, authInterceptor, visitorInterceptor])),
     provideAnimations(),
     provideMotionConfig({
       reducedMotion: 'user',

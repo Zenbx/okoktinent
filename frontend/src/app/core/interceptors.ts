@@ -7,6 +7,11 @@ import { AuthService } from './auth.service';
 
 let refreshing: Promise<string | null> | null = null;
 
+export const appKeyInterceptor: HttpInterceptorFn = (req, next) => {
+  if (environment.demoMode || !environment.appKey || !req.url.includes('/api/v1')) return next(req);
+  return next(req.clone({ setHeaders: { 'X-App-Key': environment.appKey } }));
+};
+
 export const authInterceptor: HttpInterceptorFn = (req, next) => {
   if (environment.demoMode) return next(req);
   const auth = inject(AuthService);

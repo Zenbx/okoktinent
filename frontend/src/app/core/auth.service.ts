@@ -7,6 +7,8 @@ import { AuthTokens, UserProfile, UserRole } from './models';
 
 const ACCESS = 'okok_access';
 const REFRESH = 'okok_refresh';
+const ROLE = 'okok_role';
+const CHANGE_MDP = 'okok_doit_changer_mdp';
 
 @Injectable({ providedIn: 'root' })
 export class AuthService {
@@ -83,6 +85,8 @@ export class AuthService {
         confirmationMotDePasse: nouveauMotDePasse,
       }),
     );
+    const tokens = this.tokens();
+    if (tokens) this.persist({ ...tokens, doitChangerMdp: false });
     await this.loadProfile();
   }
 
@@ -115,6 +119,8 @@ export class AuthService {
   logoutLocal(): void {
     localStorage.removeItem(ACCESS);
     localStorage.removeItem(REFRESH);
+    localStorage.removeItem(ROLE);
+    localStorage.removeItem(CHANGE_MDP);
     this.tokens.set(null);
     this.profile.set(null);
   }
@@ -129,6 +135,8 @@ export class AuthService {
   private persist(tokens: AuthTokens): void {
     localStorage.setItem(ACCESS, tokens.accessToken);
     localStorage.setItem(REFRESH, tokens.refreshToken);
+    localStorage.setItem(ROLE, tokens.role);
+    localStorage.setItem(CHANGE_MDP, tokens.doitChangerMdp ? '1' : '0');
     this.tokens.set(tokens);
   }
 
@@ -136,8 +144,15 @@ export class AuthService {
     const accessToken = localStorage.getItem(ACCESS);
     const refreshToken = localStorage.getItem(REFRESH);
     if (!accessToken || !refreshToken) return null;
-    const role = (environment.demoMode ? accessToken.replace('demo-', '') : 'CLIENT') as UserRole;
-    return { accessToken, refreshToken, expiresIn: 900, role, doitChangerMdp: false };
+    const storedRole = localStorage.getItem(ROLE);
+    const role = (environment.demoMode ? accessToken.replace('demo-', '') : storedRole || 'CLIENT') as UserRole;
+    return {
+      accessToken,
+      refreshToken,
+      expiresIn: 900,
+      role,
+      doitChangerMdp: localStorage.getItem(CHANGE_MDP) === '1',
+    };
   }
 
   private async loadProfile(): Promise<void> {

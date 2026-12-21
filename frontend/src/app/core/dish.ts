@@ -1,3 +1,5 @@
+import { environment } from '../../environments/environment';
+
 export const DISH_PHOTOS = [
   { src: '/photos/okok-mixe.jpg', label: 'Okok mixé' },
   { src: '/photos/okok-manioc.jpg', label: 'Okok et manioc' },
@@ -16,8 +18,17 @@ export function dishKind(idOrName: string): string {
   return 'blanc';
 }
 
+export function mediaSrc(imageUrl?: string): string {
+  if (!imageUrl) return '';
+  if (imageUrl.startsWith('/media/')) {
+    const origin = environment.apiBase.replace(/\/api\/v1\/?$/, '');
+    return origin ? `${origin}${imageUrl}` : imageUrl;
+  }
+  return imageUrl;
+}
+
 export function dishPhoto(idOrName: string, imageUrl?: string): string {
-  if (imageUrl) return imageUrl;
+  if (imageUrl) return mediaSrc(imageUrl);
   switch (dishKind(idOrName)) {
     case 'feuilles':
       return '/photos/okok-feuilles.jpg';
