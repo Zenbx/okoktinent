@@ -441,6 +441,27 @@ class SeedTestAccountsTests(APITestCase):
         self.assertFalse(check_password(pwd, CompteUtilisateur.objects.get(telephone="+237699000001").mot_de_passe_hache))
 
 
+class SeedSharedPasswordTests(APITestCase):
+    @patch("accounts.management.commands.seed_test_accounts.call_internal_service", return_value=(201, {}))
+    def test_shared_password_from_environment_applies_to_all_accounts(self, _mock):
+        from io import StringIO
+        from django.contrib.auth.hashers import check_password
+
+        with patch.dict(os.environ, {"SEED_TEST_PASSWORD": "Mot2Passe-Commun-Test"}, clear=False):
+            call_command("seed_test_accounts", stdout=StringIO())
+        comptes = CompteUtilisateur.objects.filter(telephone__startswith="+23769900000")
+        self.assertEqual(comptes.count(), 4)
+        self.assertTrue(all(check_password("Mot2Passe-Commun-Test", c.mot_de_passe_hache) for c in comptes))
+
+    def test_too_short_shared_password_is_refused(self):
+        from django.core.management.base import CommandError
+
+        with patch.dict(os.environ, {"SEED_TEST_PASSWORD": "court"}, clear=False):
+            with self.assertRaises(CommandError):
+                call_command("seed_test_accounts")
+        self.assertEqual(CompteUtilisateur.objects.filter(telephone__startswith="+23769900000").count(), 0)
+
+
 @override_settings(JWT_PRIVATE_KEY=_PRIV_PEM, JWT_PUBLIC_KEY=_PUB_PEM)
 class OtpEmailCopyTests(APITestCase):
     """Un compte avec e-mail recoit aussi son code OTP par e-mail (canal EMAIL)."""
