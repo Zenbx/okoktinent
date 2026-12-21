@@ -9,7 +9,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from .models import Notification, TentativeEnvoi
-from .services import SmsGatewayAdapter, consume_events_stream, process_domain_event
+from .services import consume_events_stream, process_domain_event, send_on_channel
 
 
 @shared_task(
@@ -40,7 +40,8 @@ def retry_failed_notification_task(self, id_notification: str) -> str:
             return "noop"
         prev_count = notif.tentatives.count()
         attempt_num = prev_count + 1
-        ok, code_resp, err = SmsGatewayAdapter.send(notif.contact_destinataire, notif.contenu_rendu)
+        sujet = notif.modele.sujet if notif.modele_id else "OkokTinent"
+        ok, code_resp, err = send_on_channel(notif.canal, notif.contact_destinataire, sujet, notif.contenu_rendu)
         if ok:
             notif.statut_envoi = Notification.StatutEnvoi.ENVOYEE
             notif.save(update_fields=["statut_envoi"])

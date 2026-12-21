@@ -404,3 +404,33 @@ class AppKeyAndSeedTests(APITestCase):
             self.assertEqual(sec["SECURE_HSTS_SECONDS"], 31536000)
             self.assertTrue(sec["SESSION_COOKIE_SECURE"])
             self.assertTrue(sec["CSRF_COOKIE_SECURE"])
+
+
+@override_settings(JWT_PRIVATE_KEY=_PRIV_PEM, JWT_PUBLIC_KEY=_PUB_PEM)
+class OtpEmailCopyTests(APITestCase):
+    """Un compte avec e-mail recoit aussi son code OTP par e-mail (canal EMAIL)."""
+
+    @staticmethod
+    def _events(mock_pub):
+        return [c.args[1] for c in mock_pub.call_args_list if c.args and c.args[0] == "events:notification"]
+
+    @patch("accounts.services.publish_domain_event")
+    def test_register_with_email_publishes_sms_and_email(self, mock_pub):
+        r = self.client.post(
+            "/api/v1/auth/register",
+            {"nom": "Ndi", "telephone": "+237690004001", "email": "ndi@example.com", "motDePasse": "SecretOkok123!", "confirmationMotDePasse": "SecretOkok123!"},
+            format="json",
+        )
+        self.assertEqual(r.status_code, 201)
+        otp_events = [e for e in self._events(mock_pub) if e["code_evenement"] == "OTP_INSCRIPTION"]
+        self.assertEqual({(e["canal"], e["contact_destinataire"]) for e in otp_events}, {("SMS", "+237690004001"), ("EMAIL", "ndi@example.com")})
+        self.assertEqual(otp_events[0]["variables"], otp_events[1]["variables"])  # meme code sur les deux canaux
+
+    @patch("accounts.services.publish_domain_event")
+    def test_register_without_email_publishes_sms_only(self, mock_pub):
+        self.client.post(
+            "/api/v1/auth/register",
+            {"nom": "Ndi", "telephone": "+237690004002", "motDePasse": "SecretOkok123!", "confirmationMotDePasse": "SecretOkok123!"},
+            format="json",
+        )
+        self.assertEqual([e["canal"] for e in self._events(mock_pub) if e["code_evenement"] == "OTP_INSCRIPTION"], ["SMS"])

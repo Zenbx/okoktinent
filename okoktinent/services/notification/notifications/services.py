@@ -4,10 +4,14 @@ from __future__ import annotations
 import json
 import logging
 import os
+import smtplib
 from datetime import timedelta
 from typing import Any
 
 from django.conf import settings
+from django.core.mail import send_mail
+from django.core.validators import validate_email
+from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
 from django.utils import timezone
 
@@ -63,6 +67,42 @@ class SmsGatewayAdapter:
         return False, "503", f"Provider {provider} non configuré hors sandbox."
 
 
+class EmailGatewayAdapter:
+    """Envoi d'e-mails : CONSOLE (dev, rien n'est envoye) ou SMTP (ex. Gmail avec mot de passe d'application)."""
+
+    @staticmethod
+    def send(contact: str, sujet: str, body: str) -> tuple[bool, str, str]:
+        provider = os.environ.get("EMAIL_PROVIDER", "CONSOLE").upper()
+        if provider == "CONSOLE":
+            logger.info("EMAIL_CONSOLE to=***@%s len=%d", contact.rpartition("@")[2], len(body))
+            return True, "200", ""
+        if provider != "SMTP":
+            return False, "503", f"Fournisseur e-mail {provider} inconnu."
+        if not settings.EMAIL_HOST_USER or not settings.EMAIL_HOST_PASSWORD:
+            return False, "503", "SMTP non configure (EMAIL_HOST_USER / EMAIL_HOST_PASSWORD)."
+        try:
+            sent = send_mail(sujet, body, settings.DEFAULT_FROM_EMAIL, [contact], fail_silently=False)
+        except (smtplib.SMTPException, OSError) as exc:
+            # Pas de detail brut : il peut contenir l'adresse du destinataire.
+            return False, "503", f"Echec SMTP ({type(exc).__name__})."
+        return (True, "250", "") if sent else (False, "503", "Message refuse par le serveur SMTP.")
+
+
+def is_valid_email(contact: str) -> bool:
+    try:
+        validate_email(contact)
+    except ValidationError:
+        return False
+    return True
+
+
+def send_on_channel(canal: str, contact: str, sujet: str, body: str) -> tuple[bool, str, str]:
+    """Envoie sur un canal externe (SMS ou EMAIL). IN_APP n'a pas d'envoi."""
+    if canal == "EMAIL":
+        return EmailGatewayAdapter.send(contact, sujet, body)
+    return SmsGatewayAdapter.send(contact, body)
+
+
 def get_or_seed_template(code_evenement: str, langue: str, canal: str) -> tuple[ModeleNotification | None, str]:
     """Return active template if present/created, or None + rendered fallback if disabled in DB."""
     tpl = ModeleNotification.objects.filter(code_evenement=code_evenement, langue=langue, canal=canal).first()
@@ -70,9 +110,14 @@ def get_or_seed_template(code_evenement: str, langue: str, canal: str) -> tuple[
         if not tpl.actif:
             return None, ""
         return tpl, tpl.corps_template
-    sujet, corps = DEFAULT_TEMPLATES.get(
-        (code_evenement, langue, canal),
-        DEFAULT_TEMPLATES.get((code_evenement, "fr", canal), ("OkokTinent", "Notification OkokTinent : {code_evenement}")),
+    # Canal EMAIL : sans modele dedie, on reprend le texte du SMS puis celui de l'IN_APP.
+    candidats = [(code_evenement, langue, canal), (code_evenement, "fr", canal)]
+    if canal == "EMAIL":
+        for repli in ("SMS", "IN_APP"):
+            candidats += [(code_evenement, langue, repli), (code_evenement, "fr", repli)]
+    sujet, corps = next(
+        (DEFAULT_TEMPLATES[c] for c in candidats if c in DEFAULT_TEMPLATES),
+        ("OkokTinent", "Notification OkokTinent : {code_evenement}"),
     )
     tpl, _ = ModeleNotification.objects.get_or_create(
         code_evenement=code_evenement,
@@ -139,8 +184,17 @@ def process_domain_event(event: dict[str, Any]) -> Notification | None:
         notif.save(update_fields=["statut_envoi"])
         return notif
 
+    if canal == "EMAIL" and not is_valid_email(contact):
+        # Inutile de reessayer : l'adresse ne deviendra pas valide.
+        notif.statut_envoi = Notification.StatutEnvoi.ECHEC_DEFINITIF
+        notif.save(update_fields=["statut_envoi"])
+        TentativeEnvoi.objects.create(
+            notification=notif, numero_tentative=1, code_reponse_passerelle="400", message_erreur="Adresse e-mail invalide."
+        )
+        return notif
+
     attempt_num = 1
-    ok, code_resp, err = SmsGatewayAdapter.send(contact, rendered)
+    ok, code_resp, err = send_on_channel(canal, contact, tpl.sujet, rendered)
     if ok:
         notif.statut_envoi = Notification.StatutEnvoi.ENVOYEE
         notif.save(update_fields=["statut_envoi"])

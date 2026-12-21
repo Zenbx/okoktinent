@@ -85,6 +85,7 @@ defaults = {
     "PAYMENT_MODE": "SANDBOX",
     "SMS_PROVIDER": "CONSOLE",
     "SMS_SENDER_ID": "OkokTinent",
+    "EMAIL_PROVIDER": "CONSOLE",
 }
 for k, v in defaults.items():
     env_map.setdefault(k, v)
