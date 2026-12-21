@@ -308,6 +308,9 @@ services:
       - ./infra/nginx/routes.conf.template:/etc/nginx/routes.conf.template:ro
       - ./infra/nginx/entrypoint.sh:/etc/nginx/entrypoint.sh:ro
       - ./infra/nginx/swagger:/usr/share/nginx/html/docs:ro
+      # Application Angular : fichiers statiques deposes par Jenkins (deploy_frontend.sh), hors du dossier de l'application
+      # pour survivre a un deploiement Elastic Beanstalk. Dossier vide ou absent : seules les routes /api restent servies.
+      - ${FRONTEND_DIR:-/opt/okoktinent-frontend/site}:/usr/share/nginx/html/app:ro
       - ./infra/nginx/certs:/etc/nginx/certs
       # Images servies directement par Nginx (lecture seule) : /media/produits et /media/profils.
       - media_produits:/var/www/media/produits:ro

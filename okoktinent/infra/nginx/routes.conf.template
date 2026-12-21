@@ -226,8 +226,28 @@ location = /healthz {
     return 200 '{"status":"ok","gateway":"nginx"}';
 }
 
-# Route racine informative
-location = / {
+# Application Angular : fichiers statiques deposes par Jenkins (deploy_frontend.sh) dans
+# /opt/okoktinent-frontend/site, montes en lecture seule sur /usr/share/nginx/html/app. Memes origine et certificat que l'API.
+# Fichiers a empreinte (main-XXXXXXXX.js, styles-XXXXXXXX.css) : cache long ; un fichier absent donne 404 (jamais index.html).
+location ~ "^/[A-Za-z0-9_.-]+-[A-Z0-9]{8}\.(js|css)$" {
+    root /usr/share/nginx/html/app;
+    try_files $uri =404;
+    add_header Cache-Control "public, max-age=31536000, immutable" always;
+    add_header X-Content-Type-Options "nosniff" always;
+}
+
+# Route API inconnue : 404 JSON (sans cette regle, elle retomberait sur la page de l'application).
+location ~ ^/api/ {
     default_type application/json;
-    return 200 '{"service":"okoktinent-api-gateway","version":"v1","status":"ready","docs":"/docs"}';
+    return 404 '{"type":"https://okoktinent.cm/errors/not-found","title":"Not Found","status":404,"detail":"Route inconnue."}';
+}
+
+# Toute autre URL : l'application (routage cote navigateur). index.html n'est jamais mis en cache.
+location / {
+    root /usr/share/nginx/html/app;
+    try_files $uri /index.html =404;
+    add_header Cache-Control "no-cache" always;
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header X-Frame-Options "DENY" always;
+    add_header Referrer-Policy "strict-origin-when-cross-origin" always;
 }

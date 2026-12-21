@@ -76,3 +76,27 @@ jobs:
           USE_SQLITE_FOR_TESTS: "1"
         run: |
           python services/${{ matrix.service }}/manage.py test --noinput
+
+  frontend-build:
+    name: Build frontend (Angular)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Installer les dépendances (npm 11.6.2, version figée par packageManager)
+        working-directory: frontend
+        run: npx -y npm@11.6.2 ci --no-audit --no-fund
+
+      - name: Construire l'application (clé d'application factice, jamais une vraie clé)
+        working-directory: frontend
+        env:
+          APP_KEY: __OKOK_APP_KEY__
+          API_BASE: /api/v1
+        run: |
+          npm run build
+          test -f dist/frontend/browser/index.html
+          grep -rl '__OKOK_APP_KEY__' dist/frontend/browser --include='*.js' | grep -q .

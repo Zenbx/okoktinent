@@ -524,7 +524,10 @@ Le script `okoktinent/infra/scripts/classify_changes.sh <commit_base> <commit_ci
 |-------------------|------|-------|
 | Uniquement dans `okoktinent/services/<nom>/` | `<nom>` (ou plusieurs noms) | Seul ce microservice est reconstruit et recréé |
 | `okoktinent/shared/`, `docker-compose.yml`, `infra/` (hors `infra/scripts/`), `.platform/`, `.ebextensions/`, ou tout autre fichier du dossier `okoktinent/` | `full` | Déploiement Elastic Beanstalk complet : tous les conteneurs sont recréés |
+| Uniquement dans `frontend/` | `frontend` | Application Angular reconstruite et publiée, sans toucher aux conteneurs |
 | Seulement `Jenkinsfile`, `Makefile`, `README.md`, `FRONTEND_GUIDE.md`, `infra/scripts/`, documentation hors du dossier `okoktinent/` | `none` | Aucun déploiement |
+
+Les plans se combinent : une modification de `okoktinent/services/auth/` et de `frontend/` donne `auth frontend`, un changement d'infrastructure et de `frontend/` donne `full frontend`. Dans ce dernier cas le frontend est publié après la fin de la mise à jour Elastic Beanstalk.
 
 Le commit de base est le dernier build réussi. On peut aussi forcer le plan à la main avec le paramètre `SERVICE` (`full` ou le nom d'un service).
 
@@ -564,6 +567,29 @@ aws elasticbeanstalk describe-environments --environment-names okoktinent-prod -
 ```
 
 Puis le test `/healthz` et, si l'API a changé, `smoke_admin_flow.sh` (section 8.4).
+
+### 10.6 Le frontend (application Angular)
+
+L'application Angular est servie par le Nginx de la passerelle, sur la même adresse et le même certificat que l'API (`https://<IP_APP>/`). Elle n'ajoute aucun conteneur ni processus : ce sont des fichiers statiques, environ 5 Mo sur le disque.
+
+Chaîne de publication, pilotée par Jenkins quand `frontend/` change :
+
+1. Étape « Build frontend » : `npm ci` (npm 11.6.2, version figée dans `package.json`) puis `npm run build` avec `APP_KEY=__OKOK_APP_KEY__` et `API_BASE=/api/v1`. La clé d'application n'est donc jamais dans Jenkins ni dans le dépôt.
+2. Étape « Deploy frontend » : `infra/scripts/deploy_frontend.sh` envoie l'archive sur S3, l'instance la télécharge par SSM, remplace le marqueur `__OKOK_APP_KEY__` par la clé de `/opt/okoktinent-secrets/front_key.txt`, puis synchronise `/opt/okoktinent-frontend/site` (`rsync --delete`). Le script contrôle ensuite que `GET /` répond 200.
+3. Nginx lit ce dossier en lecture seule (`/usr/share/nginx/html/app`). Les fichiers à empreinte (`main-XXXXXXXX.js`) sont mis en cache un an, `index.html` n'est jamais mis en cache, et toute URL inconnue hors `/api` renvoie l'application (routage côté navigateur).
+
+Points à retenir :
+
+| Sujet | Règle |
+|-------|-------|
+| Prérequis Jenkins | Node 20 ou plus installé sur l'EC2 Jenkins |
+| Le dossier survit aux déploiements | Il est hors de `/var/app/current`. Un déploiement complet ne l'efface pas |
+| Premier déploiement | Le dossier est vide tant que le frontend n'a pas été publié : `/` répond 404, l'API et `/healthz` fonctionnent |
+| Rotation de la clé d'application | Mettre à jour `/opt/okoktinent-secrets/front_key.txt`, puis relancer un build avec `SERVICE=frontend` |
+| Navigateur et certificat | Le certificat est auto-signé : accepter l'avertissement une fois en ouvrant `https://<IP_APP>/` |
+| Retour arrière | Relancer un build de l'ancien commit avec `SERVICE=frontend` (une seule version est conservée sur le serveur) |
+| Version publiée | `/opt/okoktinent-frontend/VERSION` contient le commit |
+| Contrôle des demandes de fusion | Le travail « Build frontend (Angular) » de la CI GitHub reconstruit l'application à chaque push |
 
 ---
 
