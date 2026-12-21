@@ -7,12 +7,16 @@ from .views import (
     PaiementEncaisserEspecesView,
     PaiementRembourserAdminView,
     PaiementsView,
+    RemboursementsAdminView,
+    RemboursementTraiterAdminView,
     WebhookMoMoView,
     WebhookOmView,
 )
 
 urlpatterns = [
     path("paiements", PaiementsView.as_view(), name="paiements"),
+    path("paiements/remboursements", RemboursementsAdminView.as_view(), name="remboursements-admin"),
+    path("paiements/remboursements/<uuid:id_remboursement>/traiter", RemboursementTraiterAdminView.as_view(), name="remboursement-traiter"),
     path("paiements/<uuid:id_paiement>", PaiementDetailView.as_view(), name="paiement-detail"),
     path("paiements/<uuid:id_paiement>/encaisser-especes", PaiementEncaisserEspecesView.as_view(), name="paiement-especes"),
     path("paiements/<uuid:id_paiement>/rembourser", PaiementRembourserAdminView.as_view(), name="paiement-rembourser"),

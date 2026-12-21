@@ -584,3 +584,60 @@ class AppKeyDestroyView(APIView):
             ip=_client_ip(request),
         )
         return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+# ---------------------------------------------------------------------------
+# Administration : journal d'activite (connexions, echecs, changements de compte).
+from rest_framework import serializers as drf_serializers  # noqa: E402
+
+from .models import JournalActivite  # noqa: E402
+
+
+class JournalActiviteSerializer(drf_serializers.ModelSerializer):
+    id_utilisateur = drf_serializers.UUIDField(source="utilisateur_id", read_only=True, allow_null=True)
+    telephone = drf_serializers.SerializerMethodField()
+
+    class Meta:
+        model = JournalActivite
+        fields = ["id_journal", "id_utilisateur", "telephone", "type_action", "adresse_ip", "details_json", "horodatage"]
+
+    def get_telephone(self, obj) -> str:
+        return obj.utilisateur.telephone if obj.utilisateur_id else ""
+
+
+class JournalActiviteAdminView(APIView):
+    permission_classes = [require_roles("ADMIN")]
+
+    @safe_extend_schema(
+        tags=[T_ADM],
+        summary="Consulter le journal d'activité",
+        description=(
+            "Journal paginé des actions sur les comptes, du plus récent au plus ancien : LOGIN_SUCCESS, LOGIN_FAILED, "
+            "LOGIN_FAILED_UNKNOWN, OTP_VERIFIED, PASSWORD_CHANGED, STAFF_CREATED, ACCOUNT_SUSPENDU, ACCOUNT_DELETED, etc. "
+            "Filtres : idUtilisateur, typeAction, depuis (date ISO 8601). Ne contient jamais de mot de passe ni de code OTP. "
+            "Réservé aux administrateurs."
+        ),
+        parameters=_params(
+            _query("idUtilisateur", "Identifiant (UUID) du compte."),
+            _query("typeAction", "Type d'action, ex. LOGIN_FAILED."),
+            _query("depuis", "Date ISO 8601 de début, ex. 2026-12-01."),
+            *_PAGE(),
+        ),
+        responses={200: JournalActiviteSerializer(many=True)},
+    )
+    def get(self, request):
+        from django.utils.dateparse import parse_date, parse_datetime
+        from okok_common.exceptions import UnprocessableProblem, require_uuid
+
+        qs = JournalActivite.objects.select_related("utilisateur").order_by("-horodatage")
+        if uid := request.query_params.get("idUtilisateur"):
+            qs = qs.filter(utilisateur_id=require_uuid(uid, "idUtilisateur"))
+        if action := request.query_params.get("typeAction"):
+            qs = qs.filter(type_action=action.strip().upper())
+        if depuis := request.query_params.get("depuis"):
+            dt = parse_datetime(depuis) or parse_date(depuis)
+            if dt is None:
+                raise UnprocessableProblem("depuis invalide (date ISO 8601 attendue).")
+            qs = qs.filter(horodatage__date__gte=dt) if not hasattr(dt, "hour") else qs.filter(horodatage__gte=dt)
+        return paginate_queryset_response(qs, request, JournalActiviteSerializer)
+

@@ -51,5 +51,13 @@ LOGGING = build_logging_config()
 # Images (voir okok_common/media.py) : volume Docker dedie, servi directement par Nginx sous /media/produits.
 MEDIA_ROOT = os.environ.get("MEDIA_ROOT") or str(BASE_DIR / "media")
 MEDIA_URL_PREFIX = "/media/produits"
+# Microservice IA (cellule IA, heberge hors de notre reseau). Voir shop/ia.py.
+OKOK_IA_BASE_URL = os.environ.get("OKOK_IA_BASE_URL", "https://okok-ia-kjab.onrender.com").rstrip("/")
+IA_TIMEOUT_SEC = float(os.environ.get("IA_TIMEOUT_SEC", "1.5"))
+# Jeton que NOUS presentons a l'IA (historique client, evenements). Fourni par la cellule IA.
+# Vide : pas d'envoi d'evenements, recommandations non personnalisees.
+AI_SERVICE_TOKEN = os.environ.get("AI_SERVICE_TOKEN", "")
+# Jeton que l'IA presente pour lire GET /api/v1/ia/catalogue. Vide : catalogue ferme.
+IA_CATALOGUE_TOKEN = os.environ.get("IA_CATALOGUE_TOKEN", "")
 globals().update(build_https_security_settings())
 reload_drf_settings(SPECTACULAR_SETTINGS)

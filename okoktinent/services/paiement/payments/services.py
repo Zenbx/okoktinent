@@ -288,6 +288,55 @@ class PaiementService:
 
     @staticmethod
     @transaction.atomic
+    def close_manual_refund(*, id_remboursement: str, decision: str, commentaire: str = "") -> Remboursement:
+        """L'admin clot un remboursement qui n'a pas pu passer automatiquement.
+
+        EFFECTUE : l'argent a ete rendu hors plateforme (ex. depot MoMo manuel) ; le paiement passe REMBOURSE.
+        REFUSE : le remboursement n'aura pas lieu ; le paiement reste PAYE.
+        """
+        decision = decision.upper()
+        if decision not in ("EFFECTUE", "REFUSE"):
+            raise UnprocessableProblem("decision attendue : EFFECTUE ou REFUSE.")
+        remb = Remboursement.objects.select_for_update().select_related("paiement").filter(id_remboursement=id_remboursement).first()
+        if not remb:
+            raise NotFoundProblem("Remboursement introuvable.")
+        if remb.statut_remboursement != "A_TRAITER_MANUELLEMENT":
+            raise ConflictProblem(f"Remboursement deja clos ({remb.statut_remboursement}).")
+        remb.statut_remboursement = decision
+        remb.date_traitement = timezone.now()
+        if commentaire.strip():
+            remb.motif = f"{remb.motif}\n[Traitement admin] {commentaire.strip()}"
+        remb.save(update_fields=["statut_remboursement", "date_traitement", "motif"])
+        if decision == "EFFECTUE":
+            paiement = Paiement.objects.select_for_update().get(pk=remb.paiement_id)
+            paiement.statut_paiement = "REMBOURSE"
+            paiement.save(update_fields=["statut_paiement"])
+            EcritureComptable.objects.create(
+                paiement=paiement,
+                reference_comptable=_next_ledger_ref(),
+                type_ecriture="REMBOURSEMENT",
+                montant_fcfa=remb.montant_rembourse_fcfa,
+            )
+            publish_domain_event(
+                "events:notification",
+                {
+                    "id_evenement_source": f"refund-manual-ok:{remb.id_remboursement}",
+                    "code_evenement": "REMBOURSEMENT_EFFECTUE",
+                    "id_utilisateur_ref": str(paiement.id_client_ref or ""),
+                    "canal": "IN_APP",
+                    "contact_destinataire": "client",
+                    "langue": "fr",
+                    "variables": {"ref_tx": paiement.reference_transaction, "montant": str(remb.montant_rembourse_fcfa)},
+                },
+            )
+        EvenementOutbox.objects.create(
+            type_evenement=f"REMBOURSEMENT_MANUEL_{decision}",
+            charge_json={"id_remboursement": str(remb.id_remboursement), "id_paiement": str(remb.paiement_id)},
+        )
+        return remb
+
+    @staticmethod
+    @transaction.atomic
     def refund(*, id_paiement: str, motif: str, montant_fcfa: Decimal | None = None) -> tuple[Remboursement, bool]:
         paiement = Paiement.objects.select_for_update().filter(id_paiement=id_paiement).first()
         if not paiement:

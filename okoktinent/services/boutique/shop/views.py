@@ -14,6 +14,7 @@ from okok_common.exceptions import (
     ConflictProblem,
     ForbiddenProblem,
     NotFoundProblem,
+    UnauthorizedProblem,
     UnprocessableProblem,
     parse_bool_strict,
     require_decimal,
@@ -27,6 +28,7 @@ from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from . import ia
 from .models import (
     Accompagnement,
     Avis,
@@ -834,6 +836,7 @@ class ProduitAvisView(APIView):
                     note=note,
                     commentaire=str(request.data.get("commentaire", "")),
                 )
+                ia.queue_review(avis)
         except IntegrityError as exc:
             raise ConflictProblem("Vous avez déjà déposé un avis pour ce produit sur cette commande.") from exc
         return Response(AvisSerializer(avis).data, status=status.HTTP_201_CREATED)
@@ -843,6 +846,7 @@ class ProduitAvisView(APIView):
         deleted, _ = Avis.objects.filter(id_avis=id_avis, produit_id=id_produit).delete()
         if not deleted:
             raise NotFoundProblem("Avis introuvable.")
+        ia.queue_review_removed(id_avis)
         return Response({"ok": True}, status=status.HTTP_200_OK)
 
 
@@ -996,6 +1000,8 @@ class InternalCommandeStatusView(APIView):
         cmd.statut_commande = new_st
         cmd.save(update_fields=["statut_commande"])
         HistoriqueStatutCommande.objects.create(commande=cmd, ancien_statut=ancien, nouveau_statut=new_st)
+        if new_st == "ECHEC_LIVRAISON":
+            ia.queue_incident(cmd)
         return Response({"ok": True, "statut": new_st}, status=status.HTTP_200_OK)
 
 
@@ -1092,3 +1098,322 @@ class MediaUploadView(APIView):
     def post(self, request):
         url = store_image(request.FILES.get("file") or request.FILES.get("photo"), url_prefix=settings.MEDIA_URL_PREFIX)
         return Response({"imageUrl": url}, status=status.HTTP_201_CREATED)
+
+
+from drf_spectacular.types import OpenApiTypes  # noqa: E402
+from drf_spectacular.utils import inline_serializer  # noqa: E402
+from okok_common.openapi import safe_extend_schema  # noqa: E402
+from rest_framework import serializers  # noqa: E402
+
+_T_IA = "Boutique - Intelligence artificielle (recommandations)"
+
+
+class IaRecommandationsInSerializer(serializers.Serializer):
+    contexte = serializers.ChoiceField(choices=ia.CONTEXTES, help_text="Où s'affichent les suggestions : product, cart, home ou chat.")
+    idProduit = serializers.UUIDField(required=False, help_text="Produit affiché ; obligatoire si contexte = product.")
+    panier = serializers.ListField(child=serializers.DictField(), required=False, max_length=50, help_text="Articles du panier : idProduit, idAccompagnement, supplements, quantite.")
+    preferences = serializers.CharField(required=False, max_length=200, help_text="Texte libre du client (ex. « sans sucre »), jamais stocké.")
+    allergenes = serializers.ListField(child=serializers.CharField(max_length=40), required=False, max_length=10)
+    creneau = serializers.CharField(required=False, max_length=50, help_text="Ex. jeudi-12h.")
+    langue = serializers.ChoiceField(choices=["fr", "en"], required=False, default="fr")
+    limite = serializers.IntegerField(required=False, min_value=1, max_value=10, default=3)
+
+    def validate(self, attrs):
+        if attrs["contexte"] == "product" and not attrs.get("idProduit"):
+            raise serializers.ValidationError({"idProduit": "Obligatoire pour le contexte product."})
+        return attrs
+
+
+class IaRecommandationsView(APIView):
+    """Proxy vers le microservice IA : le frontend n'appelle jamais l'IA directement."""
+
+    permission_classes = [AllowAny]
+
+    @safe_extend_schema(
+        tags=[_T_IA],
+        summary="Obtenir des suggestions de produits",
+        description=(
+            "Transmet la demande au microservice IA et renvoie des suggestions triées par score. Délai maximal 1,5 s, "
+            "réponses identiques gardées 2 minutes. Si l'IA est lente ou en panne, la réponse est 200 avec une liste vide : "
+            "masquer alors le bloc de suggestions. Seuls les produits, accompagnements et suppléments existants et publiés "
+            "sont renvoyés. Pour un client connecté, ses habitudes d'achat sont jointes sans aucun identifiant. "
+            "Ouvert aux visiteurs et aux clients."
+        ),
+        request=IaRecommandationsInSerializer,
+        responses={200: inline_serializer("IaRecommandationsOut", {
+            "items": serializers.ListField(child=serializers.DictField(), help_text="idProduit, type (produit, accompagnement, supplement), score (0 à 1), motif."),
+            "strategie": serializers.CharField(help_text="personnalise, panier, mieux_notes ou defaut."),
+        })},
+    )
+    def post(self, request):
+        ser = IaRecommandationsInSerializer(data=request.data)
+        ser.is_valid(raise_exception=True)
+        data = {k: (str(v) if k == "idProduit" else v) for k, v in ser.validated_data.items()}
+        user = request.user
+        id_client = str(user.id) if getattr(user, "is_authenticated", False) and str(getattr(user, "role", "")).upper() == "CLIENT" else None
+        return Response(
+            ia.get_recommendations(data, id_client=id_client, correlation_id=getattr(request, "correlation_id", "")),
+            status=status.HTTP_200_OK,
+        )
+
+
+class IaCatalogueView(APIView):
+    """Lecture du catalogue par le microservice IA (jeton dedie, aucune donnee personnelle)."""
+
+    authentication_classes = []
+    permission_classes = [AllowAny]
+
+    @safe_extend_schema(
+        tags=[_T_IA],
+        summary="Lire le catalogue (réservé au microservice IA)",
+        description=(
+            "Résumé du catalogue en snake_case pour le moteur de recommandation : produits (prix, stock disponible et "
+            "réservé, statut de publication, allergènes, note moyenne), menus avec accompagnements et suppléments "
+            "autorisés, accompagnements, suppléments. Aucune donnée personnelle. Exige l'en-tête "
+            "Authorization: Bearer <IA_CATALOGUE_TOKEN> en plus de X-App-Key. Erreur : 401 jeton absent ou faux."
+        ),
+        responses={200: OpenApiTypes.OBJECT},
+    )
+    def get(self, request):
+        if not ia.catalogue_token_ok(request.headers.get("Authorization", "")):
+            raise UnauthorizedProblem("Jeton du microservice IA absent ou invalide.")
+        return Response(ia.catalogue_snapshot(), status=status.HTTP_200_OK)
+
+
+# ---------------------------------------------------------------------------
+# Administration : fournisseurs, accompagnements et supplements, modification des promotions.
+from drf_spectacular.types import OpenApiTypes  # noqa: E402
+from drf_spectacular.utils import OpenApiParameter, inline_serializer  # noqa: E402
+from okok_common.openapi import safe_extend_schema  # noqa: E402
+from rest_framework import serializers as drf_serializers  # noqa: E402
+
+from .models import Fournisseur, LigneCommandeSupplement  # noqa: E402
+
+_T_ADM = "Boutique - Administration"
+
+
+def _path_uuid(name: str, desc: str):
+    return OpenApiParameter(name, str, OpenApiParameter.PATH, description=desc)
+
+
+class FournisseurAdminSerializer(drf_serializers.ModelSerializer):
+    nb_produits = drf_serializers.IntegerField(read_only=True)
+
+    class Meta:
+        model = Fournisseur
+        fields = ["id_fournisseur", "id_utilisateur_ref", "nom_etablissement", "telephone", "adresse", "nom_responsable", "statut", "nb_produits"]
+
+
+class FournisseursAdminView(APIView):
+    permission_classes = [require_roles("ADMIN")]
+
+    @safe_extend_schema(
+        tags=[_T_ADM],
+        summary="Lister les fournisseurs",
+        description="Liste paginée des fournisseurs avec le nombre de produits non retirés. Filtre statut (ACTIF, SUSPENDU). Réservé aux administrateurs.",
+        parameters=[OpenApiParameter("statut", str, OpenApiParameter.QUERY, required=False, description="ACTIF ou SUSPENDU.")],
+        responses={200: FournisseurAdminSerializer(many=True)},
+    )
+    def get(self, request):
+        from django.db.models import Count, Q
+
+        qs = Fournisseur.objects.annotate(
+            nb_produits=Count("produits", filter=~Q(produits__statut_publication__in=("SUPPRIME", "RETIRE")))
+        ).order_by("nom_etablissement")
+        if st := request.query_params.get("statut"):
+            qs = qs.filter(statut=st.strip().upper())
+        return paginate_queryset_response(qs, request, FournisseurAdminSerializer)
+
+
+class FournisseurAdminDetailView(APIView):
+    permission_classes = [require_roles("ADMIN")]
+
+    @safe_extend_schema(
+        tags=[_T_ADM],
+        summary="Modifier un fournisseur",
+        description=(
+            "Met à jour l'établissement (nom, adresse, responsable) ou le statut. SUSPENDU dépublie ses produits "
+            "(statut BROUILLON) : ils ne sont plus vendus ; ACTIF ne les republie pas automatiquement. Erreurs : 404, 422."
+        ),
+        parameters=[_path_uuid("id_fournisseur", "Identifiant du fournisseur.")],
+        request=inline_serializer("FournisseurAdminPatchIn", {
+            "nomEtablissement": drf_serializers.CharField(required=False, max_length=120),
+            "adresse": drf_serializers.CharField(required=False),
+            "nomResponsable": drf_serializers.CharField(required=False, max_length=120),
+            "statut": drf_serializers.ChoiceField(choices=["ACTIF", "SUSPENDU"], required=False),
+        }),
+        responses={200: FournisseurAdminSerializer},
+    )
+    @transaction.atomic
+    def patch(self, request, id_fournisseur: str):
+        f = Fournisseur.objects.select_for_update().filter(id_fournisseur=id_fournisseur).first()
+        if not f:
+            raise NotFoundProblem("Fournisseur introuvable.")
+        champs = []
+        for cle, attr, maxlen in (("nomEtablissement", "nom_etablissement", 120), ("adresse", "adresse", 10000), ("nomResponsable", "nom_responsable", 120)):
+            if cle in request.data:
+                val = str(request.data[cle]).strip()
+                if cle == "nomEtablissement" and not val:
+                    raise UnprocessableProblem("nomEtablissement ne peut pas être vide.")
+                setattr(f, attr, val[:maxlen])
+                champs.append(attr)
+        if "statut" in request.data:
+            st = str(request.data["statut"]).upper()
+            if st not in ("ACTIF", "SUSPENDU"):
+                raise UnprocessableProblem("statut attendu : ACTIF ou SUSPENDU.")
+            if st == "SUSPENDU" and f.statut != "SUSPENDU":
+                Produit.objects.filter(fournisseur=f, statut_publication="PUBLIE").update(statut_publication="BROUILLON")
+            f.statut = st
+            champs.append("statut")
+        if champs:
+            f.save(update_fields=champs)
+        f.nb_produits = f.produits.exclude(statut_publication__in=("SUPPRIME", "RETIRE")).count()
+        return Response(FournisseurAdminSerializer(f).data, status=status.HTTP_200_OK)
+
+
+class AccompagnementAdminView(APIView):
+    permission_classes = [require_roles("ADMIN")]
+
+    @safe_extend_schema(
+        tags=[_T_ADM],
+        summary="Modifier un accompagnement",
+        description="Change le nom, le poids ou l'état (actif) d'un accompagnement. Erreurs : 404, 409 nom déjà pris, 422.",
+        parameters=[_path_uuid("id_accompagnement", "Identifiant de l'accompagnement.")],
+        request=inline_serializer("AccompagnementPatchIn", {
+            "nom": drf_serializers.CharField(required=False, max_length=100),
+            "poidsNetG": drf_serializers.IntegerField(required=False, min_value=1),
+            "actif": drf_serializers.BooleanField(required=False),
+        }),
+        responses={200: AccompagnementSerializer},
+    )
+    def patch(self, request, id_accompagnement: str):
+        a = Accompagnement.objects.filter(id_accompagnement=id_accompagnement).first()
+        if not a:
+            raise NotFoundProblem("Accompagnement introuvable.")
+        if "nom" in request.data:
+            a.nom = str(request.data["nom"]).strip()[:100] or a.nom
+        if "poidsNetG" in request.data:
+            a.poids_net_g = require_int(request.data["poidsNetG"], "poidsNetG", min_val=1)
+        if "actif" in request.data:
+            a.actif = parse_bool_strict(request.data["actif"], "actif")
+        try:
+            with transaction.atomic():
+                a.save()
+        except IntegrityError as exc:
+            raise ConflictProblem("Un accompagnement porte déjà ce nom.") from exc
+        return Response(AccompagnementSerializer(a).data, status=status.HTTP_200_OK)
+
+    @safe_extend_schema(
+        tags=[_T_ADM],
+        summary="Retirer un accompagnement",
+        description="Désactive l'accompagnement (actif = false) : il n'est plus proposé, les anciennes commandes gardent leur historique. Erreur : 404.",
+        parameters=[_path_uuid("id_accompagnement", "Identifiant de l'accompagnement.")],
+        responses={200: AccompagnementSerializer},
+    )
+    def delete(self, _request, id_accompagnement: str):
+        a = Accompagnement.objects.filter(id_accompagnement=id_accompagnement).first()
+        if not a:
+            raise NotFoundProblem("Accompagnement introuvable.")
+        a.actif = False
+        a.save(update_fields=["actif"])
+        return Response(AccompagnementSerializer(a).data, status=status.HTTP_200_OK)
+
+
+class SupplementAdminView(APIView):
+    permission_classes = [require_roles("ADMIN")]
+
+    @safe_extend_schema(
+        tags=[_T_ADM],
+        summary="Modifier un supplément",
+        description="Change le nom, l'unité, le prix ou la quantité maximale par plat. Le prix des commandes passées ne change pas. Erreurs : 404, 409 nom déjà pris, 422.",
+        parameters=[_path_uuid("id_supplement", "Identifiant du supplément.")],
+        request=inline_serializer("SupplementPatchIn", {
+            "nom": drf_serializers.CharField(required=False, max_length=100),
+            "unite": drf_serializers.CharField(required=False, max_length=30),
+            "prixFcfa": drf_serializers.DecimalField(required=False, max_digits=12, decimal_places=0),
+            "qteMaxParPlat": drf_serializers.IntegerField(required=False, min_value=1),
+        }),
+        responses={200: SupplementSerializer},
+    )
+    def patch(self, request, id_supplement: str):
+        s = Supplement.objects.filter(id_supplement=id_supplement).first()
+        if not s:
+            raise NotFoundProblem("Supplément introuvable.")
+        if "nom" in request.data:
+            s.nom = str(request.data["nom"]).strip()[:100] or s.nom
+        if "unite" in request.data:
+            s.unite = str(request.data["unite"]).strip()[:30] or s.unite
+        if "prixFcfa" in request.data:
+            s.prix_fcfa = require_decimal(request.data["prixFcfa"], "prixFcfa", allow_zero=False)
+        if "qteMaxParPlat" in request.data:
+            s.qte_max_par_plat = require_int(request.data["qteMaxParPlat"], "qteMaxParPlat", min_val=1)
+        try:
+            with transaction.atomic():
+                s.save()
+        except IntegrityError as exc:
+            raise ConflictProblem("Un supplément porte déjà ce nom.") from exc
+        return Response(SupplementSerializer(s).data, status=status.HTTP_200_OK)
+
+    @safe_extend_schema(
+        tags=[_T_ADM],
+        summary="Supprimer un supplément",
+        description="Supprime un supplément jamais commandé et le retire des menus. Un supplément déjà présent dans une commande ne peut pas être supprimé (409) : le retirer des menus concernés à la place. Erreur : 404.",
+        parameters=[_path_uuid("id_supplement", "Identifiant du supplément.")],
+        responses={200: OpenApiTypes.OBJECT},
+    )
+    @transaction.atomic
+    def delete(self, _request, id_supplement: str):
+        s = Supplement.objects.filter(id_supplement=id_supplement).first()
+        if not s:
+            raise NotFoundProblem("Supplément introuvable.")
+        if LigneCommandeSupplement.objects.filter(supplement=s).exists():
+            raise ConflictProblem("Supplément déjà commandé : retirez-le des menus au lieu de le supprimer.")
+        MenuSupplement.objects.filter(supplement=s).delete()
+        s.delete()
+        return Response({"ok": True}, status=status.HTTP_200_OK)
+
+
+def _promotion_patch(self, request, id_offre: str):
+    offre = OffrePromotionnelle.objects.filter(id_offre=id_offre).first()
+    if not offre:
+        raise NotFoundProblem("Promotion introuvable.")
+    if offre.statut in ("ANNULEE", "EXPIREE"):
+        raise ConflictProblem(f"Promotion {offre.statut} : modification impossible.")
+    if "nom" in request.data:
+        nom = str(request.data["nom"]).strip()
+        if not nom:
+            raise UnprocessableProblem("Nom de l'offre promotionnelle requis.")
+        offre.nom = nom[:120]
+    if "valeur" in request.data:
+        valeur = require_decimal(request.data["valeur"], "valeur", allow_zero=False)
+        if offre.type_reduction == "POURCENTAGE" and valeur > 100:
+            raise UnprocessableProblem("Le pourcentage de réduction doit être <= 100.")
+        offre.valeur = valeur
+    for cle, attr in (("dateDebut", "date_debut"), ("dateFin", "date_fin")):
+        if cle in request.data:
+            dt = parse_datetime(str(request.data[cle]))
+            if not dt:
+                raise UnprocessableProblem(f"{cle} invalide (ISO 8601 attendu).")
+            setattr(offre, attr, timezone.make_aware(dt) if timezone.is_naive(dt) else dt)
+    if offre.date_fin <= offre.date_debut:
+        raise UnprocessableProblem("Plage dateDebut/dateFin invalide (dateFin > dateDebut requis).")
+    if offre.statut in ("ACTIVE", "PROGRAMMEE"):
+        offre.statut = "PROGRAMMEE" if offre.date_debut > timezone.now() else "ACTIVE"
+    offre.save()
+    return Response(PromotionSerializer(offre).data, status=status.HTTP_200_OK)
+
+
+PromotionDetailView.patch = safe_extend_schema(
+    tags=[_T_ADM],
+    summary="Modifier une promotion",
+    description="Change le nom, la valeur ou les dates d'une promotion active ou programmée (le type et les cibles ne changent pas). Erreurs : 404, 409 promotion annulée ou expirée, 422.",
+    parameters=[_path_uuid("id_offre", "Identifiant de la promotion.")],
+    request=inline_serializer("PromotionPatchIn", {
+        "nom": drf_serializers.CharField(required=False),
+        "valeur": drf_serializers.DecimalField(required=False, max_digits=12, decimal_places=2),
+        "dateDebut": drf_serializers.DateTimeField(required=False),
+        "dateFin": drf_serializers.DateTimeField(required=False),
+    }),
+    responses={200: PromotionSerializer},
+)(_promotion_patch)
+
