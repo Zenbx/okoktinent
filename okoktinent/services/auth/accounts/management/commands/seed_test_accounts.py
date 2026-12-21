@@ -1,7 +1,9 @@
-"""Cree un compte de test actif par role (CLIENT, FOURNISSEUR, LIVREUR, ADMIN) pour l'equipe frontend.
+"""Cree un compte de test actif par role (CLIENT, FOURNISSEUR, LIVREUR) pour l'equipe frontend.
 
 Idempotent : un compte deja present n'est pas modifie (son mot de passe n'est pas reaffiche).
 Les mots de passe sont generes aleatoirement et affiches UNE SEULE FOIS : a transmettre par canal prive.
+Si la variable d'environnement SEED_TEST_PASSWORD est definie, ce mot de passe unique est applique a tous les comptes
+(jamais ecrit dans le depot : le fournir au moment de la commande).
 --reset-passwords regenere et reaffiche les mots de passe des comptes de test existants.
 
 Le FOURNISSEUR et le LIVREUR sont aussi declares aupres de Boutique et Livraison, comme le fait
@@ -10,27 +12,34 @@ la creation de staff par l'admin. A lancer en production par le proprietaire :
 """
 from __future__ import annotations
 
+import os
 import secrets
 
 from django.conf import settings
 from django.contrib.auth.hashers import make_password
-from django.core.management.base import BaseCommand
+from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 from okok_common.events import call_internal_service
 
 from accounts.models import CompteUtilisateur, RoleActeur
 from accounts.services import _log_audit, ensure_default_roles
 
+# Pas de compte ADMIN de test : l'administrateur reel est cree au deploiement par seed_admin.
 # Numeros fictifs reserves aux tests (plage +23769900000x), jamais attribues a une vraie personne.
 TEST_ACCOUNTS = (
     {"role": "CLIENT", "telephone": "+237699000001", "nom": "Test", "prenom": "Client"},
     {"role": "FOURNISSEUR", "telephone": "+237699000002", "nom": "Test", "prenom": "Fournisseur"},
     {"role": "LIVREUR", "telephone": "+237699000003", "nom": "Test", "prenom": "Livreur"},
-    {"role": "ADMIN", "telephone": "+237699000004", "nom": "Test", "prenom": "Admin"},
 )
 
 
 def _new_password() -> str:
+    """Mot de passe commun si SEED_TEST_PASSWORD est defini (8 a 128 caracteres), sinon un mot de passe aleatoire."""
+    commun = os.environ.get("SEED_TEST_PASSWORD", "")
+    if commun:
+        if not 8 <= len(commun) <= 128:
+            raise CommandError("SEED_TEST_PASSWORD doit contenir entre 8 et 128 caracteres.")
+        return commun
     # Lettres, chiffres et un symbole : respecte les regles de mot de passe et se recopie facilement.
     return f"Ok{secrets.token_urlsafe(9)}!7"
 
