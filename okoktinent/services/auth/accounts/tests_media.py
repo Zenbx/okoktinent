@@ -16,6 +16,7 @@ from accounts.app_key_service import AppKeyService, hash_app_key
 from accounts.models import ApplicationClient, CompteUtilisateur, JetonRafraichissement, JournalActivite, RoleActeur, VerificationOtp
 from accounts.services import _hash_otp
 
+from accounts import tests as base_tests  # module importe, pas la classe : ses tests ne tournent pas deux fois  # noqa: E402
 from accounts.tests import _PRIV_PEM, _PUB_PEM  # noqa: E402
 
 
@@ -29,7 +30,7 @@ WEBP_HEAD = b"RIFF\x24\x00\x00\x00WEBPVP8 " + b"\x00" * 24
 
 @override_settings(JWT_PRIVATE_KEY=_PRIV_PEM, JWT_PUBLIC_KEY=_PUB_PEM)
 class ProfilePhotoTests(APITestCase):
-    _register_and_activate = AuthEndpointsTests._register_and_activate
+    _register_and_activate = base_tests.AuthEndpointsTests._register_and_activate
 
     def setUp(self):
         self.media = tempfile.mkdtemp()
