@@ -45,7 +45,6 @@ const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
           <div class="field">
             <label for="email">E-mail</label>
             <input id="email" name="email" type="email" [(ngModel)]="email" autocomplete="email" placeholder="vous@exemple.com" required />
-            <span class="tiny">Le code d’activation est envoyé à cette adresse.</span>
           </div>
           <div class="field">
             <label for="adresse">Adresse de livraison (facultatif)</label>
@@ -99,7 +98,7 @@ export class RegisterPage {
   async submit(): Promise<void> {
     const email = this.email.trim();
     if (!EMAIL_RE.test(email)) {
-      this.toast.show('Indiquez une adresse e-mail valide : le code d’activation y est envoyé.');
+      this.toast.show('Indiquez une adresse e-mail valide.');
       return;
     }
     this.busy.set(true);
