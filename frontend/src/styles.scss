@@ -780,6 +780,16 @@ body:has(app-desk-layout) app-desk-layout {
   border-bottom: 1px solid var(--line);
 }
 .order-line img { width: 64px; height: 64px; object-fit: cover; }
+.review-link {
+  display: inline-flex;
+  margin-top: 4px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--green);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.review-link:hover { color: var(--ink); }
 
 .cart-page { gap: 28px; }
 .cart-head {

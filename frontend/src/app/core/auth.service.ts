@@ -21,7 +21,8 @@ export class AuthService {
   readonly isLoggedIn = computed(() => !!this.tokens());
 
   constructor() {
-    if (this.tokens()) void this.loadProfile();
+    // authInterceptor injecte AuthService : la requête doit partir après la construction (sinon NG0200).
+    if (this.tokens()) queueMicrotask(() => void this.loadProfile());
   }
 
   accessToken(): string | null {
