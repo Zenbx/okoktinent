@@ -3,7 +3,7 @@ import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { NgmMotionDirective, type Transition } from '@scripttype/ng-motion';
 import { environment } from '../../../environments/environment';
-import { AuthService } from '../../core/auth.service';
+import { AuthService, OTP_EMAIL_KEY } from '../../core/auth.service';
 import { detailOf } from '../../core/errors';
 import { ToastService } from '../../core/toast.service';
 import { LogoComponent } from '../../shared/logo.component';
@@ -21,8 +21,12 @@ import { LogoComponent } from '../../shared/logo.component';
         [transition]="ease"
       >
         <a routerLink="/"><app-logo subtitle="Activation du compte" [onDark]="true" /></a>
-        <h1>Le code SMS.</h1>
-        <p class="lead">Saisissez le code reçu au {{ telephone }}.</p>
+        <h1>Le code d’activation.</h1>
+        @if (email) {
+          <p class="lead">Saisissez le code envoyé par e-mail à {{ email }}. Pensez à vérifier les courriers indésirables.</p>
+        } @else {
+          <p class="lead">Saisissez le code reçu pour le {{ telephone }}.</p>
+        }
       </section>
       <section
         class="auth-form-side"
@@ -55,12 +59,14 @@ export class OtpPage {
   readonly busy = signal(false);
   readonly ease: Transition = { duration: 0.46, ease: [0.22, 1, 0.36, 1] };
   telephone = this.route.snapshot.queryParamMap.get('telephone') || '';
+  readonly email = sessionStorage.getItem(OTP_EMAIL_KEY) || '';
   code = '';
 
   async submit(): Promise<void> {
     this.busy.set(true);
     try {
       await this.auth.verifyOtp(this.telephone, this.code);
+      sessionStorage.removeItem(OTP_EMAIL_KEY);
       this.toast.show('Compte activé. Connectez-vous.');
       await this.router.navigateByUrl('/connexion');
     } catch (err) {

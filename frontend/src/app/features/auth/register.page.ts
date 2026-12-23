@@ -2,11 +2,13 @@ import { Component, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { Router, RouterLink } from '@angular/router';
 import { NgmMotionDirective, type Transition } from '@scripttype/ng-motion';
-import { AuthService } from '../../core/auth.service';
+import { AuthService, OTP_EMAIL_KEY } from '../../core/auth.service';
 import { detailOf } from '../../core/errors';
 import { ToastService } from '../../core/toast.service';
 import { IconComponent } from '../../shared/icon.component';
 import { LogoComponent } from '../../shared/logo.component';
+
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 @Component({
   selector: 'app-register-page',
@@ -40,7 +42,14 @@ import { LogoComponent } from '../../shared/logo.component';
             <div class="field"><label for="nom">Nom</label><input id="nom" name="nom" [(ngModel)]="nom" autocomplete="family-name" required /></div>
           </div>
           <div class="field"><label for="tel">Téléphone</label><input id="tel" name="tel" [(ngModel)]="telephone" autocomplete="tel" required /></div>
-          <div class="field"><label for="adresse">Adresse</label><input id="adresse" name="adresse" [(ngModel)]="adresse" autocomplete="street-address" /></div>
+          <div class="field">
+            <label for="email">E-mail</label>
+            <input id="email" name="email" type="email" [(ngModel)]="email" autocomplete="email" placeholder="vous@exemple.com" required />
+          </div>
+          <div class="field">
+            <label for="adresse">Adresse de livraison (facultatif)</label>
+            <input id="adresse" name="adresse" [(ngModel)]="adresse" autocomplete="street-address" placeholder="Quartier, repère" />
+          </div>
           <div class="field">
             <label for="mdp">Mot de passe</label>
             <div class="auth-pass">
@@ -82,19 +91,27 @@ export class RegisterPage {
   prenom = '';
   nom = '';
   telephone = '';
+  email = '';
   adresse = '';
   motDePasse = '';
 
   async submit(): Promise<void> {
+    const email = this.email.trim();
+    if (!EMAIL_RE.test(email)) {
+      this.toast.show('Indiquez une adresse e-mail valide.');
+      return;
+    }
     this.busy.set(true);
     try {
       await this.auth.register({
         prenom: this.prenom,
         nom: this.nom,
         telephone: this.telephone,
-        adresse: this.adresse,
+        email,
+        adresse: this.adresse.trim(),
         motDePasse: this.motDePasse,
       });
+      sessionStorage.setItem(OTP_EMAIL_KEY, email);
       await this.router.navigate(['/otp'], { queryParams: { telephone: this.telephone } });
     } catch (err) {
       this.toast.show(detailOf(err));
