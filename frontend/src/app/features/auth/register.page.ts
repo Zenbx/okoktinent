@@ -4,7 +4,7 @@ import { Router, RouterLink } from '@angular/router';
 import { NgmMotionDirective, type Transition } from '@scripttype/ng-motion';
 import { AuthService, OTP_EMAIL_KEY } from '../../core/auth.service';
 import { detailOf } from '../../core/errors';
-import { normalizePhone } from '../../core/phone';
+import { PHONE_HINT, isValidPhone, normalizePhone } from '../../core/phone';
 import { ToastService } from '../../core/toast.service';
 import { IconComponent } from '../../shared/icon.component';
 import { LogoComponent } from '../../shared/logo.component';
@@ -98,25 +98,47 @@ export class RegisterPage {
 
   async submit(): Promise<void> {
     const email = this.email.trim();
+    const telephone = normalizePhone(this.telephone);
+    if (!this.nom.trim()) {
+      this.toast.error('Indiquez votre nom.');
+      return;
+    }
+    if (!isValidPhone(telephone)) {
+      this.toast.error(PHONE_HINT);
+      return;
+    }
     if (!EMAIL_RE.test(email)) {
-      this.toast.show('Indiquez une adresse e-mail valide.');
+      this.toast.error('Indiquez une adresse e-mail valide, par exemple vous@exemple.com.');
+      return;
+    }
+    if (this.motDePasse.length < 8) {
+      this.toast.error('Le mot de passe doit contenir au moins 8 caractères.');
       return;
     }
     this.busy.set(true);
     try {
-      this.telephone = normalizePhone(this.telephone);
+      this.telephone = telephone;
       await this.auth.register({
-        prenom: this.prenom,
-        nom: this.nom,
+        prenom: this.prenom.trim(),
+        nom: this.nom.trim(),
         telephone: this.telephone,
         email,
         adresse: this.adresse.trim(),
         motDePasse: this.motDePasse,
       });
       sessionStorage.setItem(OTP_EMAIL_KEY, email);
+      this.toast.success('Compte créé. Il reste à l’activer avec le code reçu par e-mail.');
       await this.router.navigate(['/otp'], { queryParams: { telephone: this.telephone } });
     } catch (err) {
-      this.toast.show(detailOf(err));
+      const detail = (err as { error?: { detail?: string } }).error?.detail || '';
+      if (/non activé/i.test(detail)) {
+        sessionStorage.setItem(OTP_EMAIL_KEY, email);
+        await this.auth.resendOtp(this.telephone).catch(() => undefined);
+        this.toast.show('Ce numéro a déjà un compte à activer. Saisissez le code reçu par e-mail.');
+        await this.router.navigate(['/otp'], { queryParams: { telephone: this.telephone } });
+        return;
+      }
+      this.toast.error(detailOf(err));
     } finally {
       this.busy.set(false);
     }

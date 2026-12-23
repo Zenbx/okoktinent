@@ -1,6 +1,6 @@
 import { Component, ElementRef, ViewChild, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { Router, RouterLink } from '@angular/router';
+import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { NgmMotionDirective, type Transition } from '@scripttype/ng-motion';
 import { environment } from '../../../environments/environment';
 import { AuthService } from '../../core/auth.service';
@@ -80,6 +80,7 @@ import { LogoComponent } from '../../shared/logo.component';
 export class LoginPage {
   private readonly auth = inject(AuthService);
   private readonly router = inject(Router);
+  private readonly route = inject(ActivatedRoute);
   private readonly toast = inject(ToastService);
   readonly demo = environment.demoMode;
   readonly busy = signal(false);
@@ -95,19 +96,31 @@ export class LoginPage {
     const typed = cleanPhone(this.telInput?.nativeElement.value || this.telephone);
     const motDePasse = this.mdpInput?.nativeElement.value || this.motDePasse;
     if (!typed || !motDePasse) {
-      this.toast.show('Saisissez votre téléphone et votre mot de passe.');
+      this.toast.error(!typed ? 'Saisissez votre numéro de téléphone.' : 'Saisissez votre mot de passe.');
       return;
     }
     this.busy.set(true);
     try {
       const tokens = await this.loginWithVariants(typed, motDePasse);
+      const prenom = this.auth.profile()?.prenom;
+      this.toast.success(prenom ? `Bienvenue, ${prenom}.` : 'Vous êtes connecté.');
       if (tokens.doitChangerMdp) {
         await this.router.navigateByUrl('/changer-mot-de-passe');
         return;
       }
-      await this.router.navigateByUrl(this.auth.homeForRole(tokens.role));
+      const retour = this.route.snapshot.queryParamMap.get('retour');
+      const safe = retour && retour.startsWith('/') && !retour.startsWith('//') && !retour.startsWith('/connexion') ? retour : null;
+      await this.router.navigateByUrl(safe || this.auth.homeForRole(tokens.role));
     } catch (err) {
-      this.toast.show(detailOf(err));
+      const detail = (err as { error?: { detail?: string } }).error?.detail || '';
+      if (/NON_ACTIVE/.test(detail)) {
+        const telephone = normalizePhone(typed);
+        await this.auth.resendOtp(telephone).catch(() => undefined);
+        this.toast.show('Votre compte n’est pas encore activé. Saisissez le code reçu par e-mail.');
+        await this.router.navigate(['/otp'], { queryParams: { telephone } });
+        return;
+      }
+      this.toast.error(detailOf(err));
     } finally {
       this.busy.set(false);
     }

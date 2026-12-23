@@ -3,6 +3,13 @@ export function cleanPhone(raw: string): string {
   return raw.replace(/[\s.\-()]/g, '');
 }
 
+/** Même règle que le serveur : 8 à 15 chiffres, + facultatif. */
+export function isValidPhone(phone: string): boolean {
+  return /^\+?[0-9]{8,15}$/.test(phone);
+}
+
+export const PHONE_HINT = 'Numéro de téléphone invalide. Exemple : 690 00 01 11.';
+
 /** Format international camerounais : 6XXXXXXXX et 2376XXXXXXXX deviennent +2376XXXXXXXX. */
 export function normalizePhone(raw: string): string {
   const tel = cleanPhone(raw);

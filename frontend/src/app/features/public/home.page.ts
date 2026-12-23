@@ -782,7 +782,7 @@ export class HomePage implements AfterViewInit {
       this.produits.set([]);
       this.promos.set([]);
       this.zones.set([]);
-      this.error.set(detailOf(err));
+      this.error.set(detailOf(err, 'Impossible de charger le menu du jour.'));
     } finally {
       this.loading.set(false);
     }

@@ -85,12 +85,35 @@ export class AdminSettingsPage {
   }
 
   private async load(): Promise<void> {
-    const [z, c] = await Promise.all([this.api.zones(true), this.api.creneaux(true)]);
-    this.zones.set(z.data);
-    this.creneaux.set(c.data);
+    try {
+      const [z, c] = await Promise.all([this.api.zones(true), this.api.creneaux(true)]);
+      this.zones.set(z.data);
+      this.creneaux.set(c.data);
+    } catch (err) {
+      this.toast.error(detailOf(err, 'Impossible de charger les paramètres.'));
+    }
   }
 
   async saveZone(zone: Zone): Promise<void> {
+    if (!zone.nom_zone?.trim()) {
+      this.toast.error('Le nom de la zone est obligatoire.');
+      return;
+    }
+    const tarif = Number(zone.tarif_fcfa);
+    const duree = Number(zone.duree_max_min);
+    const arrets = Number(zone.max_arrets_autorises);
+    if (!Number.isFinite(tarif) || tarif < 0) {
+      this.toast.error(`${zone.nom_zone} : le tarif doit être un montant positif ou nul.`);
+      return;
+    }
+    if (!Number.isInteger(duree) || duree < 1) {
+      this.toast.error(`${zone.nom_zone} : la durée maximale doit être d’au moins 1 minute.`);
+      return;
+    }
+    if (!Number.isInteger(arrets) || arrets < 1) {
+      this.toast.error(`${zone.nom_zone} : il faut au moins 1 arrêt autorisé.`);
+      return;
+    }
     try {
       await this.api.sauverZone(zone.id_zone, {
         nomZone: zone.nom_zone,
@@ -99,14 +122,15 @@ export class AdminSettingsPage {
         maxArrets: Number(zone.max_arrets_autorises),
         active: zone.active,
       });
-      this.toast.show('Zone mise à jour.');
+      this.toast.success(`Zone ${zone.nom_zone} mise à jour${zone.active ? '' : ' (désactivée)'}.`);
       await this.load();
     } catch (err) {
-      this.toast.show(detailOf(err));
+      this.toast.error(detailOf(err, `La zone ${zone.nom_zone} n’a pas pu être enregistrée.`));
     }
   }
 
   toggle(): void {
     this.i18n.setLang(this.i18n.lang() === 'fr' ? 'en' : 'fr');
+    this.toast.show(this.i18n.lang() === 'fr' ? 'Langue : français.' : 'Language: English.');
   }
 }

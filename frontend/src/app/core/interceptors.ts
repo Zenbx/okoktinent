@@ -4,6 +4,7 @@ import { Router } from '@angular/router';
 import { catchError, from, switchMap, throwError } from 'rxjs';
 import { environment } from '../../environments/environment';
 import { AuthService } from './auth.service';
+import { ToastService } from './toast.service';
 
 let refreshing: Promise<string | null> | null = null;
 
@@ -16,6 +17,7 @@ export const authInterceptor: HttpInterceptorFn = (req, next) => {
   if (environment.demoMode) return next(req);
   const auth = inject(AuthService);
   const router = inject(Router);
+  const toast = inject(ToastService);
   const token = auth.accessToken();
   const authReq = token ? req.clone({ setHeaders: { Authorization: `Bearer ${token}` } }) : req;
 
@@ -29,7 +31,10 @@ export const authInterceptor: HttpInterceptorFn = (req, next) => {
       return from(refreshing).pipe(
         switchMap((fresh) => {
           if (!fresh) {
-            void router.navigateByUrl('/connexion');
+            toast.show(token ? 'Votre session a expiré. Reconnectez-vous.' : 'Connectez-vous pour continuer.');
+            if (!router.url.startsWith('/connexion')) {
+              void router.navigate(['/connexion'], { queryParams: { retour: router.url } });
+            }
             return throwError(() => err);
           }
           return next(req.clone({ setHeaders: { Authorization: `Bearer ${fresh}` } }));

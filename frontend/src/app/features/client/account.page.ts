@@ -5,6 +5,7 @@ import { ApiFacade } from '../../core/api.facade';
 import { AuthService } from '../../core/auth.service';
 import { detailOf } from '../../core/errors';
 import { I18nService } from '../../core/i18n.service';
+import { ToastService } from '../../core/toast.service';
 import { fcfa } from '../../core/money';
 import { Commande, Creneau, NotificationItem, Zone } from '../../core/models';
 import { IconComponent } from '../../shared/icon.component';
@@ -151,6 +152,7 @@ export class AccountPage {
   readonly i18n = inject(I18nService);
   private readonly api = inject(ApiFacade);
   private readonly router = inject(Router);
+  private readonly toast = inject(ToastService);
   readonly notifs = signal<NotificationItem[]>([]);
   readonly commandes = signal<Commande[]>([]);
   readonly zones = signal<Zone[]>([]);
@@ -169,7 +171,7 @@ export class AccountPage {
       await this.loadCampus();
       if (this.auth.isLoggedIn()) await this.load();
     } catch (err) {
-      this.error.set(detailOf(err));
+      this.error.set(detailOf(err, 'Impossible de charger votre compte.'));
     }
   }
 
@@ -214,12 +216,18 @@ export class AccountPage {
   }
 
   async read(n: NotificationItem): Promise<void> {
-    await this.api.lireNotification(n.id_notification);
-    await this.load();
+    if (n.est_lue) return;
+    try {
+      await this.api.lireNotification(n.id_notification);
+      await this.load();
+    } catch (err) {
+      this.toast.error(detailOf(err, 'La notification n’a pas pu être marquée comme lue.'));
+    }
   }
 
   async logout(): Promise<void> {
     await this.auth.logout();
+    this.toast.show('Vous êtes déconnecté.');
     await this.router.navigateByUrl('/');
   }
 }
