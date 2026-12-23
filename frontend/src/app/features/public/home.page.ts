@@ -145,7 +145,7 @@ import { SectionWaveComponent } from '../../shared/section-wave.component';
               [whileHover]="hoverBtn"
               [whileTap]="tapPress"
               [transition]="spring"
-            >Commander</a>
+            >Commander un plat</a>
           </div>
           <a
             routerLink="/catalogue"
@@ -154,7 +154,7 @@ import { SectionWaveComponent } from '../../shared/section-wave.component';
             [whileHover]="hoverBtn"
             [whileTap]="tapPress"
             [transition]="spring"
-          >Commander</a>
+          >Commander un plat</a>
         </div>
       </header>
 

@@ -2,7 +2,6 @@ import { Component, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ApiFacade } from '../../core/api.facade';
 import { detailOf } from '../../core/errors';
-import { I18nService } from '../../core/i18n.service';
 import { Creneau, Zone } from '../../core/models';
 import { ToastService } from '../../core/toast.service';
 import { LabelPipe } from '../../shared/label.pipe';
@@ -15,19 +14,12 @@ import { LabelPipe } from '../../shared/label.pipe';
       <div class="page-head">
         <p class="kicker">Campus</p>
         <h1>Paramètres</h1>
-        <p class="muted">Langue, zones de livraison et créneaux mardi / jeudi.</p>
+        <p class="muted">Zones de livraison et créneaux mardi / jeudi.</p>
       </div>
       <div class="grid-3" style="margin-bottom:16px">
         <article class="card kpi"><span class="kpi-label">Zones</span><strong>{{ zones().length }}</strong></article>
         <article class="card kpi"><span class="kpi-label">Créneaux</span><strong>{{ creneaux().length }}</strong></article>
         <article class="card kpi"><span class="kpi-label">Places restantes</span><strong>{{ places() }}</strong></article>
-      </div>
-      <div class="card between" style="margin-bottom:16px">
-        <div>
-          <strong>Langue de l’interface</strong>
-          <p class="tiny">Français par défaut, anglais disponible.</p>
-        </div>
-        <button class="btn-ghost btn" type="button" (click)="toggle()">{{ i18n.lang() === 'fr' ? 'English' : 'Français' }}</button>
       </div>
       <div class="split-desk">
         <section class="card stack">
@@ -64,7 +56,6 @@ import { LabelPipe } from '../../shared/label.pipe';
   `,
 })
 export class AdminSettingsPage {
-  readonly i18n = inject(I18nService);
   private readonly api = inject(ApiFacade);
   private readonly toast = inject(ToastService);
   readonly zones = signal<Zone[]>([]);
@@ -127,10 +118,5 @@ export class AdminSettingsPage {
     } catch (err) {
       this.toast.error(detailOf(err, `La zone ${zone.nom_zone} n’a pas pu être enregistrée.`));
     }
-  }
-
-  toggle(): void {
-    this.i18n.setLang(this.i18n.lang() === 'fr' ? 'en' : 'fr');
-    this.toast.show(this.i18n.lang() === 'fr' ? 'Langue : français.' : 'Language: English.');
   }
 }
