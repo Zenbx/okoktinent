@@ -31,9 +31,10 @@ import { PhotoPickComponent } from '../../shared/photo-pick.component';
           </div>
           <div class="field"><label>Nom</label><input name="nom" [(ngModel)]="nom" required /></div>
           <div class="grid-2">
-            <div class="field"><label>Prix FCFA</label><input name="prix" type="number" [(ngModel)]="prix" /></div>
-            <div class="field"><label>Stock</label><input name="stock" type="number" [(ngModel)]="stock" /></div>
+            <div class="field"><label>Prix FCFA</label><input name="prix" type="number" min="0" [(ngModel)]="prix" required /></div>
+            <div class="field"><label>Poids net (g)</label><input name="poids" type="number" min="1" step="1" [(ngModel)]="poidsNetG" required /></div>
           </div>
+          <div class="field"><label>Stock</label><input name="stock" type="number" min="0" [(ngModel)]="stock" /></div>
           <div class="field"><label>Composition</label><textarea name="comp" [(ngModel)]="composition"></textarea></div>
           <app-photo-pick label="Photo du plat" [value]="imageUrl" [fallback]="nom || 'okok'" (valueChange)="imageUrl = $event" />
           <button class="btn" type="submit">Publier</button>
@@ -68,6 +69,7 @@ export class ProposePage {
   idMenu = '';
   nom = '';
   prix = 1500;
+  poidsNetG = 350;
   stock = 10;
   composition = 'Feuilles de gnetum, noix de palme.';
   imageUrl = '';
@@ -81,10 +83,16 @@ export class ProposePage {
   }
 
   async submit(): Promise<void> {
+    const poids = Math.round(Number(this.poidsNetG));
+    if (!poids || poids < 1) {
+      this.toast.show('Indiquez le poids net en grammes.');
+      return;
+    }
     try {
       await this.api.sauverProduit({
         idMenu: this.idMenu,
         nom: this.nom,
+        poids_net_g: poids,
         prix_fcfa: String(this.prix),
         stock_disponible: this.stock,
         composition: this.composition,

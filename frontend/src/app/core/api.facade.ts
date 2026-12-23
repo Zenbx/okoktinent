@@ -13,6 +13,8 @@ import {
   Creneau,
   CursorPage,
   FournisseurDashboard,
+  IaContexte,
+  IaRecommandations,
   Incident,
   Livraison,
   LivreurMe,
@@ -401,6 +403,25 @@ export class ApiFacade {
       });
     }
     return this.get('/menus/options');
+  }
+
+  iaRecommandations(body: {
+    contexte: IaContexte;
+    idProduit?: string;
+    preferences?: string;
+    allergenes?: string[];
+    langue?: 'fr' | 'en';
+    limite?: number;
+  }): Promise<IaRecommandations> {
+    if (environment.demoMode) {
+      const items = this.demo
+        .listProduits()
+        .data.filter((p) => p.statut_publication === 'PUBLIE')
+        .slice(0, body.limite ?? 3)
+        .map((p) => ({ idProduit: p.id_produit, type: 'produit' as const, motif: 'Souvent commandé au campus' }));
+      return Promise.resolve({ items, strategie: 'defaut' });
+    }
+    return this.post('/ia/recommendations', body);
   }
 
   private demoOr<T>(demoFn: () => T, liveFn: () => Promise<T>): Promise<T> {
