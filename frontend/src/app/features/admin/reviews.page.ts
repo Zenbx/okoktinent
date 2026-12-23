@@ -32,7 +32,15 @@ import { LabelPipe } from '../../shared/label.pipe';
                 <p>{{ a.commentaire }}</p>
               </div>
             </div>
-            <button class="btn-danger" type="button" (click)="remove(a)">Supprimer</button>
+            @if (confirming() === a.id_avis) {
+              <div class="row wrap">
+                <span class="tiny">Supprimer définitivement ?</span>
+                <button class="btn-danger" type="button" [disabled]="busy()" (click)="remove(a)">Confirmer</button>
+                <button class="btn-ghost" type="button" (click)="confirming.set(null)">Annuler</button>
+              </div>
+            } @else {
+              <button class="btn-danger" type="button" (click)="confirming.set(a.id_avis)">Supprimer</button>
+            }
           </article>
         }
       </div>
@@ -44,6 +52,8 @@ export class AdminReviewsPage {
   private readonly toast = inject(ToastService);
   readonly avis = signal<Avis[]>([]);
   readonly produits = signal<Produit[]>([]);
+  readonly confirming = signal<string | null>(null);
+  readonly busy = signal(false);
 
   moyenne(): string {
     if (!this.avis().length) return '—';
@@ -73,11 +83,16 @@ export class AdminReviewsPage {
   }
 
   async remove(a: Avis): Promise<void> {
+    this.busy.set(true);
     try {
       await this.api.supprimerAvis(a.produit, a.id_avis);
+      this.confirming.set(null);
+      this.toast.show('Avis supprimé.');
       await this.load();
     } catch (err) {
       this.toast.show(detailOf(err));
+    } finally {
+      this.busy.set(false);
     }
   }
 }

@@ -27,12 +27,15 @@ import { LabelPipe } from '../../shared/label.pipe';
         <div class="split-desk" style="margin-top:16px">
           <section class="card">
             <h2>Plats</h2>
-            @for (l of cmd.lignes || []; track l.id_ligne_commande) {
+            @for (l of cmd.lignes || []; track l.id_ligne_commande; let i = $index) {
               <div class="order-line">
                 <img [src]="dishPhoto(l.nom_produit_snapshot)" [alt]="l.nom_produit_snapshot" />
                 <div>
                   <strong>{{ l.nom_produit_snapshot }} × {{ l.quantite }}</strong>
                   <p class="tiny">{{ l.nom_accomp_snapshot || 'Sans accompagnement' }}</p>
+                  @if (cmd.statut_commande === 'LIVREE' && firstOfProduit(cmd, i)) {
+                    <a class="review-link" [routerLink]="['/avis', l.produit]" [queryParams]="{ commande: cmd.id_commande, nom: l.nom_produit_snapshot }">Noter ce plat</a>
+                  }
                 </div>
                 <span>{{ fcfa(l.sous_total) }}</span>
               </div>
@@ -53,9 +56,6 @@ import { LabelPipe } from '../../shared/label.pipe';
             </section>
             <div class="row wrap">
               <a class="btn" [routerLink]="['/suivi', cmd.id_commande]">Suivre</a>
-              @if (cmd.statut_commande === 'LIVREE' && cmd.lignes?.[0]) {
-                <a class="btn-ghost btn" [routerLink]="['/avis', cmd.lignes![0].produit]" [queryParams]="{ commande: cmd.id_commande }">Laisser un avis</a>
-              }
             </div>
             @if (cmd.statut_commande === 'CONFIRMEE' || cmd.statut_commande === 'EN_ATTENTE_PAIEMENT') {
               <div class="field"><label>Motif d’annulation</label><input [(ngModel)]="motif" /></div>
@@ -80,6 +80,11 @@ export class OrderDetailPage {
 
   constructor() {
     void this.load();
+  }
+
+  firstOfProduit(cmd: Commande, index: number): boolean {
+    const lignes = cmd.lignes || [];
+    return lignes.findIndex((l) => l.produit === lignes[index].produit) === index;
   }
 
   private async load(): Promise<void> {
