@@ -4,6 +4,7 @@ import { Router, RouterLink } from '@angular/router';
 import { NgmMotionDirective, type Transition } from '@scripttype/ng-motion';
 import { AuthService, OTP_EMAIL_KEY } from '../../core/auth.service';
 import { detailOf } from '../../core/errors';
+import { normalizePhone } from '../../core/phone';
 import { ToastService } from '../../core/toast.service';
 import { IconComponent } from '../../shared/icon.component';
 import { LogoComponent } from '../../shared/logo.component';
@@ -103,6 +104,7 @@ export class RegisterPage {
     }
     this.busy.set(true);
     try {
+      this.telephone = normalizePhone(this.telephone);
       await this.auth.register({
         prenom: this.prenom,
         nom: this.nom,
