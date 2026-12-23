@@ -86,6 +86,20 @@ export interface Produit {
   supplements?: Supplement[];
 }
 
+export type IaContexte = 'product' | 'cart' | 'home' | 'chat';
+
+export interface IaSuggestion {
+  idProduit: string;
+  type: 'produit' | 'accompagnement' | 'supplement';
+  score?: number;
+  motif?: string;
+}
+
+export interface IaRecommandations {
+  items: IaSuggestion[];
+  strategie: string;
+}
+
 export interface Promotion {
   id_offre: string;
   nom: string;
