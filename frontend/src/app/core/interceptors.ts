@@ -23,7 +23,7 @@ export const authInterceptor: HttpInterceptorFn = (req, next) => {
 
   return next(authReq).pipe(
     catchError((err: HttpErrorResponse) => {
-      const skip = req.url.includes('/auth/login') || req.url.includes('/auth/refresh');
+      const skip = req.url.includes('/auth/login') || req.url.includes('/auth/refresh') || req.url.includes('/auth/logout');
       if (err.status !== 401 || skip) return throwError(() => err);
       refreshing ??= auth.refresh().finally(() => {
         refreshing = null;
