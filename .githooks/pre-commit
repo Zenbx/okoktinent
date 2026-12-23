@@ -12,7 +12,7 @@ fi
 for file in $STAGED_FILES; do
   case "$file" in
     *.env|*.env.*|.env*|*/.env*|*.pem|*.key|*.p12|*/secrets/*|secrets/*)
-      if [ "$file" != ".env.example" ] && [ "$file" != "okoktinent/.env.example" ]; then
+      if [ "$file" != ".env.example" ] && [ "$file" != "okoktinent/.env.example" ] && [ "$file" != "frontend/.env.example" ]; then
         echo "[PRE-COMMIT BLOQUE] Fichier sensible detecte : $file" >&2
         echo "Retirez-le avec : git reset HEAD $file" >&2
         exit 1

@@ -1,0 +1,11 @@
+{
+  "buildCommand": "npm run build",
+  "outputDirectory": "dist/frontend/browser",
+  "rewrites": [
+    { "source": "/api/v1", "destination": "/api/gateway" },
+    { "source": "/api/v1/(.*)", "destination": "/api/gateway?p=$1" },
+    { "source": "/media", "destination": "/api/media-gateway" },
+    { "source": "/media/(.*)", "destination": "/api/media-gateway?p=$1" },
+    { "source": "/((?!api/).*)", "destination": "/index.html" }
+  ]
+}

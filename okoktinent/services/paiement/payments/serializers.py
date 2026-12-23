@@ -32,10 +32,10 @@ class PaiementInitierSerializer(serializers.Serializer):
         max_digits=12, decimal_places=2, help_text="Montant à payer en francs CFA (strictement positif)."
     )
     operateur = serializers.ChoiceField(
-        choices=["MTN_MOMO", "ORANGE_MONEY", "CASH", "SANDBOX"],
+        choices=["MTN_MOMO", "ORANGE_MONEY", "ESPECES", "SANDBOX"],
         default="SANDBOX",
         required=False,
-        help_text="Moyen de paiement choisi par le client.",
+        help_text="Moyen de paiement choisi par le client. ESPECES = paiement en espèces à la livraison.",
     )
     telPayeur = serializers.CharField(
         required=False, allow_blank=True, help_text="Numéro de téléphone Mobile Money du payeur (format +237...)."

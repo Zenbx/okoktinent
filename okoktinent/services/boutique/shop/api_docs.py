@@ -70,7 +70,7 @@ def _docs() -> dict[str, dict[str, dict[str, Any]]]:
         },
         "PanierLignesView": {
             "get": dict(tags=[_T_PAN], summary="Consulter son panier", description="Retourne le panier courant (client connecte ou visiteur identifie par X-Visitor-Token) avec ses lignes et son total.", parameters=visitor, responses={200: OBJ}),
-            "post": dict(tags=[_T_PAN], summary="Ajouter un produit au panier", description="Ajoute un produit publie au panier. Si la meme combinaison produit, accompagnement et supplements existe deja, la quantite est cumulee. Refuse (409) si le stock est insuffisant.", parameters=visitor, request=s.PanierLigneCreateInSerializer, responses={201: OBJ}),
+            "post": dict(tags=[_T_PAN], summary="Ajouter un produit au panier", description="Ajoute un produit publie au panier. Si la meme combinaison produit, accompagnement et supplements existe deja, la quantite est cumulee. Refuse (409) si le stock est insuffisant. Reponse 200 : le panier complet, avec jeton_visiteur.", parameters=visitor, request=s.PanierLigneCreateInSerializer, responses={200: OBJ}),
         },
         "PanierLigneDetailView": {
             "patch": dict(tags=[_T_PAN], summary="Modifier la quantite d'une ligne du panier", description="Fixe la quantite exacte (1 ou plus) d'une ligne du panier.", parameters=visitor, request=s.PanierLigneUpdateInSerializer, responses={200: OBJ}),

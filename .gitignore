@@ -7,6 +7,8 @@ secrets/
 *.key
 *.crt
 *.p12
+frontend/src/environments/app-key.ts
+frontend/jejj-front.txt
 
 # Python / Django
 __pycache__/
@@ -32,6 +34,8 @@ dist/
 .angular/
 playwright-report/
 test-results/
+.npm-cache/
+.tmp/
 
 # LaTeX (fichiers intermediaires de compilation)
 *.aux
