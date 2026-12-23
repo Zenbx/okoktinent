@@ -7,6 +7,9 @@ import { fcfa } from '../../core/money';
 import { Commande, Paiement } from '../../core/models';
 import { ToastService } from '../../core/toast.service';
 import { LabelPipe } from '../../shared/label.pipe';
+import { environment } from '../../../environments/environment';
+
+const POLL_WINDOW_MS = 3 * 60 * 1000;
 
 @Component({
   selector: 'app-payment-page',
@@ -16,7 +19,7 @@ import { LabelPipe } from '../../shared/label.pipe';
       <div class="page-head">
         <p class="kicker">Caisse</p>
         <h1>Paiement</h1>
-        <p class="muted">MoMo, Orange Money, sandbox ou espèces à la remise.</p>
+        <p class="muted">MoMo, Orange Money ou espèces à la remise.</p>
       </div>
       @if (commande(); as cmd) {
         <div class="stack form-narrow" style="margin-top:18px">
@@ -31,8 +34,10 @@ import { LabelPipe } from '../../shared/label.pipe';
               <select [(ngModel)]="operateur">
                 <option value="MTN_MOMO">MTN MoMo</option>
                 <option value="ORANGE_MONEY">Orange Money</option>
-                <option value="SANDBOX">Sandbox</option>
-                <option value="ESPECES">Espèces à la livraison</option>
+                @if (sandbox) {
+                  <option value="SANDBOX">Sandbox (test)</option>
+                }
+                <option value="ESPECES">Espèces à la remise</option>
               </select>
             </div>
             <div class="field"><label>Téléphone payeur</label><input [(ngModel)]="tel" /></div>
@@ -40,7 +45,12 @@ import { LabelPipe } from '../../shared/label.pipe';
           } @else {
             <p>Statut : <strong>{{ paiement()!.statut_paiement | label }}</strong></p>
             @if (paiement()!.statut_paiement === 'EN_ATTENTE' && operateur !== 'ESPECES') {
-              <p class="muted">Validez le débit USSD sur votre téléphone. Vérification toutes les 4 secondes.</p>
+              @if (waiting()) {
+                <p class="muted">Validez le débit USSD sur votre téléphone. Vérification automatique en cours.</p>
+              } @else {
+                <p class="muted">Aucune confirmation de l’opérateur pour l’instant. Validez le débit sur votre téléphone, puis vérifiez.</p>
+                <button class="btn" type="button" [disabled]="busy()" (click)="checkAgain()">Vérifier le paiement</button>
+              }
             }
             @if (paiement()!.statut_paiement === 'ECHOUE') {
               <p class="chip bad">{{ paiement()!.motif_echec || 'Paiement échoué' }}</p>
@@ -62,9 +72,12 @@ export class PaymentPage implements OnDestroy {
   readonly busy = signal(false);
   readonly remain = signal('15:00');
   readonly fcfa = fcfa;
-  operateur = 'SANDBOX';
+  readonly waiting = signal(false);
+  readonly sandbox = !environment.production || environment.demoMode;
+  operateur = 'MTN_MOMO';
   tel = sessionStorage.getItem('okok_last_tel') || '';
   private poll?: ReturnType<typeof setInterval>;
+  private pollUntil = 0;
   private tick?: ReturnType<typeof setInterval>;
 
   constructor() {
@@ -107,7 +120,7 @@ export class PaymentPage implements OnDestroy {
         await this.router.navigate(['/confirmation', cmd.id_commande]);
         return;
       }
-      this.poll = setInterval(() => void this.refreshPay(paiement.id_paiement), 4000);
+      this.startPolling(paiement.id_paiement);
     } catch (err) {
       this.toast.show(detailOf(err));
     } finally {
@@ -115,16 +128,48 @@ export class PaymentPage implements OnDestroy {
     }
   }
 
+  async checkAgain(): Promise<void> {
+    const pay = this.paiement();
+    if (!pay) return;
+    this.busy.set(true);
+    try {
+      await this.refreshPay(pay.id_paiement);
+      if (this.paiement()?.statut_paiement === 'EN_ATTENTE') this.startPolling(pay.id_paiement);
+    } finally {
+      this.busy.set(false);
+    }
+  }
+
+  private startPolling(id: string): void {
+    this.stopPolling();
+    this.pollUntil = Date.now() + POLL_WINDOW_MS;
+    this.waiting.set(true);
+    this.poll = setInterval(() => {
+      if (Date.now() > this.pollUntil) {
+        this.stopPolling();
+        return;
+      }
+      void this.refreshPay(id);
+    }, 4000);
+  }
+
+  private stopPolling(): void {
+    if (this.poll) clearInterval(this.poll);
+    this.poll = undefined;
+    this.waiting.set(false);
+  }
+
   private async refreshPay(id: string): Promise<void> {
     try {
       const paiement = await this.api.paiement(id, this.tel);
       this.paiement.set(paiement);
       if (paiement.statut_paiement === 'PAYE') {
-        if (this.poll) clearInterval(this.poll);
+        this.stopPolling();
         await this.router.navigate(['/confirmation', paiement.id_commande_ref]);
       }
-      if (paiement.statut_paiement === 'ECHOUE' && this.poll) clearInterval(this.poll);
+      if (paiement.statut_paiement === 'ECHOUE') this.stopPolling();
     } catch (err) {
+      this.stopPolling();
       this.toast.show(detailOf(err));
     }
   }
