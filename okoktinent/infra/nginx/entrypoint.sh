@@ -174,6 +174,19 @@ EOF
     fi
 fi
 
+# 8. Contact affiche par la page de confidentialite (variable Elastic Beanstalk, hors du depot).
+CONTACT="${CONTACT_DONNEES_EMAIL:-}"
+if [ -n "$CONTACT" ] && ! printf '%s' "$CONTACT" | grep -Eq '^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$'; then
+    echo "[nginx-entrypoint] CONTACT_DONNEES_EMAIL invalide : ignore."
+    CONTACT=""
+fi
+cat > /etc/nginx/snippets/legal.conf <<EOF
+location = /legal.json {
+    default_type application/json;
+    return 200 '{"contact":"$CONTACT"}';
+}
+EOF
+
 nginx -t
 # "entrypoint.sh reload" : appele apres l'obtention ou le renouvellement d'un certificat.
 if [ "${1:-}" = "reload" ]; then

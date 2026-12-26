@@ -43,6 +43,9 @@ class CompteUtilisateur(models.Model):
     expiration_provisoire = models.DateTimeField(null=True, blank=True)
     tentatives_echec_connexion = models.SmallIntegerField(default=0)
     bloque_jusqua = models.DateTimeField(null=True, blank=True)
+    # R47 : preuve du consentement donne a l'inscription (case non pre-cochee) et version du texte accepte.
+    date_consentement = models.DateTimeField(null=True, blank=True)
+    version_politique = models.CharField(max_length=20, blank=True, default="")
     date_inscription = models.DateTimeField(auto_now_add=True)
 
     class Meta:
