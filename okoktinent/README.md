@@ -44,7 +44,7 @@ Pour une preuve de concept à 10 000 utilisateurs, sur une seule instance t3.sma
 
 **Volume à prévoir :** environ 10 000 photos de profil de 300 Ko et quelques centaines de photos de produits, soit environ 3 Go. Cela tient largement dans le disque de 30 Go.
 
-**Sauvegarde :** les volumes vivent sur le disque de l'instance, comme `pgdata`. Ils sont à inclure dans la sauvegarde vers S3, au même titre que la base.
+**Sauvegarde :** les volumes vivent sur le disque de l'instance, comme `pgdata`. La base est sauvegardée chaque jour vers S3 (`infra/backup/`, voir `docs/DEPLOIEMENT.md` section 11.5) ; les images sont copiées à l'envoi si `MEDIA_S3_BUCKET` est défini.
 
 ## Appels internes entre services (R43, R44)
 

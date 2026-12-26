@@ -272,6 +272,7 @@ Tout se trouve dans le dossier `okoktinent/` du dépôt :
 | `.platform/hooks/predeploy/01_prepare_env_and_keys.sh` | Génère les clés JWT et le fichier `.env` des secrets (section 6.3) |
 | `.platform/hooks/postdeploy/01_migrate_and_views.sh` | Migrations, comptes de départ, vues de la base (section 6.4) |
 | `infra/scripts/package_eb.sh` | Fabrique le zip |
+| `infra/backup/*.sh`, `.platform/hooks/postdeploy/02_install_backup.sh` | Sauvegarde quotidienne de la base et test de restauration (section 11.5) |
 | `infra/nginx/` | Image de la passerelle, certificat auto-signé |
 | `Jenkinsfile`, `infra/scripts/*.sh` | Pipeline de livraison |
 
@@ -635,15 +636,50 @@ Attention : les migrations de base de données ne sont pas annulées par un reto
 
 ### 11.5 Sauvegarde de la base
 
-Aucune sauvegarde automatique n'est en place à la date de rédaction : c'est le principal risque d'exploitation restant. Pour une copie manuelle, sur l'instance :
+**Ce qui est fait.** Chaque jour vers 01 h 30 UTC, `infra/backup/backup_db.sh` exporte toutes les bases et les rôles (`pg_dumpall`), compresse, vérifie que l'export est complet, puis l'envoie chiffré (SSE-S3, AES256) sous `s3://<bucket>/backups/`. Le bucket est celui de la variable `MEDIA_S3_BUCKET` (section 11.10). Si elle est vide, la sauvegarde est désactivée. Le fichier temporaire (mode 600, sous `/var/tmp`) est supprimé dans tous les cas.
+
+**Installation.** Le hook `.platform/hooks/postdeploy/02_install_backup.sh` installe le timer systemd `okok-backup.timer` à chaque déploiement complet. Une exécution manquée (instance arrêtée) est rattrapée au démarrage.
+
+**Vérifier et lancer à la main** (sur l'instance, par Session Manager) :
+
+```bash
+systemctl list-timers okok-backup.timer
+sudo systemctl start okok-backup.service        # sauvegarde immédiate
+sudo journalctl -u okok-backup.service -n 50    # résultat ; un échec commence par "ECHEC"
+systemctl is-failed okok-backup.service         # "failed" si la dernière sauvegarde a échoué
+```
+
+Aucune alerte automatique n'est envoyée : contrôlez ces commandes, ou la date du dernier objet sous `backups/`, au moins une fois par semaine.
+
+**Tester la restauration** (à faire après la mise en service, puis chaque mois) :
+
+```bash
+cd /var/app/current && sudo ./infra/backup/restore_test.sh
+```
+
+Le script télécharge la dernière sauvegarde, la restaure dans un conteneur PostgreSQL jetable sans réseau, compte les tables, puis supprime le conteneur. La base réelle n'est pas touchée.
+
+**Conservation.** 30 jours (variable `BACKUP_RETENTION_DAYS` pour changer). Seuls les objets `backups/okoktinent-*.sql.gz` sont supprimés. Le bucket étant versionné, une suppression garde l'ancienne version : pour la purger, ajoutez dans la console S3 une règle de cycle de vie **limitée au préfixe `backups/`** qui expire les versions non actuelles après 30 jours. Ne jamais appliquer de règle au préfixe `media/`.
+
+**Droits.** Le rôle d'instance doit avoir `s3:ListBucket`, `s3:PutObject`, `s3:GetObject` et `s3:DeleteObject` sur ce bucket. C'est le cas avec la politique actuelle `PowerUserAccess`. Si vous la remplacez par les politiques de la section 3.2, ajoutez ces droits.
+
+**Restaurer en production** (perte de la base ; les applications sont arrêtées pendant l'opération) :
 
 ```bash
 cd /var/app/current
-sudo docker compose exec -T postgres sh -c 'pg_dump -U "$POSTGRES_USER" "$POSTGRES_DB"' | gzip > /tmp/okoktinent-$(date +%F).sql.gz
-aws s3 cp /tmp/okoktinent-$(date +%F).sql.gz s3://<BUCKET_SAUVEGARDES>/
+aws s3 ls s3://<BUCKET>/backups/                # choisir la sauvegarde
+( umask 077; aws s3 cp s3://<BUCKET>/backups/<FICHIER>.sql.gz /var/tmp/restore.sql.gz )
+sudo docker compose stop                        # arrête tout
+sudo docker compose up -d postgres              # la base seule
+# Supprime la base actuelle : vérifiez le fichier téléchargé avant (gzip -t /var/tmp/restore.sql.gz).
+sudo docker compose exec -T postgres sh -c 'dropdb -U "$POSTGRES_USER" "$POSTGRES_DB"'
+gzip -dc /var/tmp/restore.sql.gz | sudo docker compose exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d postgres'
+rm -f /var/tmp/restore.sql.gz
 ```
 
-Cette procédure n'a pas été exécutée sur l'environnement de production au moment de la rédaction : testez-la, y compris une restauration sur une machine vierge, avant de vous y fier. Le rôle d'instance doit avoir le droit d'écrire dans le bucket choisi.
+Les erreurs `role "..." already exists` sont attendues. Relancez ensuite un déploiement complet, qui réaligne les mots de passe des rôles et redémarre les services.
+
+**Ce que la sauvegarde ne contient pas.** Le `.env` (dont `APP_KEY_PEPPER`) et les clés JWT de `/opt/okoktinent-secrets/`. Sans le même `APP_KEY_PEPPER`, les clés d'application restaurées sont inutilisables. Conservez une copie de ce dossier dans un coffre de mots de passe, hors de l'instance.
 
 ### 11.6 Changer un secret
 
