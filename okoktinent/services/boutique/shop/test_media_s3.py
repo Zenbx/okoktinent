@@ -1,4 +1,5 @@
 """Copie des images sur S3 et restauration quand le fichier manque sur le disque (S3 simule)."""
+import io
 import os
 import tempfile
 from pathlib import Path
@@ -6,10 +7,13 @@ from unittest.mock import patch
 
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import SimpleTestCase, override_settings
+from PIL import Image
 
 from okok_common import media
 
-PNG = b"\x89PNG\r\n\x1a\n" + b"x" * 32
+_tampon = io.BytesIO()
+Image.new("RGB", (2, 2)).save(_tampon, "PNG")
+PNG = _tampon.getvalue()
 
 
 class FakeS3:
@@ -47,7 +51,7 @@ class MediaS3Tests(SimpleTestCase):
 
     def test_upload_is_copied_to_s3(self):
         name = self._store().rsplit("/", 1)[1]
-        self.assertEqual(self.s3.objects[("b", f"media/produits/{name}")], PNG)
+        self.assertEqual(self.s3.objects[("b", f"media/produits/{name}")], Path(self.dir.name, name).read_bytes())
 
     def test_s3_failure_does_not_block_the_upload(self):
         self.s3.fail = True

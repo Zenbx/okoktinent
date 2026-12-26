@@ -1,5 +1,6 @@
 """Tests ajoutes par la branche media (module separe pour eviter les conflits de fusion)."""
 from datetime import timedelta
+import io
 import logging
 import os
 from unittest.mock import patch
@@ -24,8 +25,11 @@ import shutil  # noqa: E402
 import tempfile  # noqa: E402
 
 from django.core.files.uploadedfile import SimpleUploadedFile  # noqa: E402
+from PIL import Image  # noqa: E402
 
-WEBP_HEAD = b"RIFF\x24\x00\x00\x00WEBPVP8 " + b"\x00" * 24
+_tampon = io.BytesIO()
+Image.new("RGB", (2, 2)).save(_tampon, "WEBP")
+WEBP = _tampon.getvalue()
 
 
 @override_settings(JWT_PRIVATE_KEY=_PRIV_PEM, JWT_PUBLIC_KEY=_PUB_PEM)
@@ -44,10 +48,10 @@ class ProfilePhotoTests(APITestCase):
         login = self.client.post("/api/v1/auth/login", {"telephone": "+237690004100", "motDePasse": "SecretOkok123!"}, format="json")
         self.assertEqual(login.status_code, 200, login.data)
         self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {login.data['accessToken']}")
-        r1 = self.client.post("/api/v1/users/me/photo", {"file": SimpleUploadedFile("a.webp", WEBP_HEAD)}, format="multipart")
+        r1 = self.client.post("/api/v1/users/me/photo", {"file": SimpleUploadedFile("a.webp", WEBP)}, format="multipart")
         self.assertEqual(r1.status_code, 200, r1.data)
         self.assertRegex(r1.data["photo_url"], r"^/media/profils/[0-9a-f]{32}\.webp$")
-        r2 = self.client.post("/api/v1/users/me/photo", {"file": SimpleUploadedFile("b.webp", WEBP_HEAD)}, format="multipart")
+        r2 = self.client.post("/api/v1/users/me/photo", {"file": SimpleUploadedFile("b.webp", WEBP)}, format="multipart")
         self.assertEqual(os.listdir(self.media), [r2.data["photo_url"].rsplit("/", 1)[1]])  # ancienne supprimee
         self.assertEqual(self.client.get("/api/v1/users/me").data["photo_url"], r2.data["photo_url"])
         self.assertEqual(self.client.post("/api/v1/users/me/photo", {"file": SimpleUploadedFile("c.png", b"pas une image")}, format="multipart").status_code, 422)
