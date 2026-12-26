@@ -36,7 +36,7 @@ Une seule machine virtuelle AWS (instance EC2) héberge toute la plateforme sous
 | `postgres` | Base PostgreSQL 16, un schéma par service |
 | `redis-broker`, `redis-cache` | Deux instances Redis 7 (messages et cache) |
 
-La machine est gérée par AWS Elastic Beanstalk (EB), en mode « instance unique » (pas de répartiteur de charge), sur la plateforme « Docker sur Amazon Linux 2023 ». Il n'y a pas de nom de domaine : on accède à l'application par son adresse IP, avec un certificat TLS auto-signé.
+La machine est gérée par AWS Elastic Beanstalk (EB), en mode « instance unique » (pas de répartiteur de charge), sur la plateforme « Docker sur Amazon Linux 2023 ». Par défaut, on accède à l'application par son adresse IP, avec un certificat TLS auto-signé ; la section 11.11 décrit le passage à un nom de domaine avec un certificat Let's Encrypt.
 
 ### 1.2 Chaîne de livraison
 
@@ -692,6 +692,34 @@ docker compose exec -T auth python manage.py shell -c "from okok_common import m
 
 Le résultat est `(réussies, échouées)`. Un échec de copie ne bloque pas l'envoi d'une photo : il est écrit dans le journal du service, et ces deux commandes rattrapent les images manquantes. Ne pas ajouter de règle d'expiration qui toucherait le préfixe `media/`.
 
+### 11.11 Nom de domaine et certificat Let's Encrypt
+
+Avec `TLS_MODE=certbot`, le script `okoktinent/infra/tls/certbot_tls.sh` obtient un certificat reconnu par les navigateurs (défi HTTP-01 sur le port 80) et un minuteur systemd (`okok-certbot.timer`, deux fois par jour) le renouvelle puis recharge Nginx. Certificats et fichiers du défi sont dans `/opt/okoktinent-certbot/` (hors du dossier de l'application, ils survivent aux déploiements). Aucun service AWS supplémentaire n'est utilisé. Sans certificat (premier essai en échec), le site reste en ligne avec le certificat auto-signé et le déploiement réussit.
+
+Étapes du propriétaire :
+
+1. Sur https://www.duckdns.org, créer un sous-domaine et y saisir l'adresse IP élastique de l'instance. Vérifier depuis son poste : `nslookup <nom>.duckdns.org` doit renvoyer cette adresse.
+2. Vérifier que le groupe de sécurité de l'instance autorise les ports 80 et 443 depuis `0.0.0.0/0`. Le port 80 doit rester ouvert en permanence, pour les renouvellements.
+3. Fusionner la modification et laisser Jenkins faire un déploiement complet (plan `full`).
+4. Essai : dans la console EB (Configuration, puis propriétés d'environnement), saisir :
+
+| Variable | Valeur |
+|---|---|
+| `TLS_MODE` | `certbot` |
+| `TLS_DOMAIN` | `<nom>.duckdns.org` (sans `https://` ni `/`) |
+| `TLS_EMAIL` | adresse de contact (facultative) |
+| `TLS_STAGING` | `true` |
+
+5. Après la mise à jour, ouvrir `https://<nom>.duckdns.org/`. Le navigateur affiche encore un avertissement, mais l'émetteur du certificat doit être un émetteur de test Let's Encrypt (mention « STAGING »). En cas d'échec, consulter `/var/log/eb-hooks.log` et `/opt/okoktinent-certbot/log/letsencrypt.log` (Session Manager, section 11.1).
+6. Passage au certificat réel : mettre `TLS_STAGING` à `false` et, dans la même mise à jour, `CORS_ALLOW_ORIGIN` à `https://<nom>.duckdns.org` (ajouter les autres origines encore utilisées, séparées par des virgules). Vérifier que le navigateur n'affiche plus d'avertissement.
+7. Si le frontend Vercel est encore utilisé, y définir `API_ORIGIN=https://<nom>.duckdns.org`.
+
+Faire l'essai avec `TLS_STAGING=true` d'abord : Let's Encrypt limite le nombre d'essais et de certificats en production.
+
+Relancer l'obtention sans attendre le minuteur : `sudo systemctl start okok-certbot.service`, puis `journalctl -u okok-certbot.service`. Vérifier le minuteur : `systemctl list-timers okok-certbot.timer`.
+
+`DJANGO_ALLOWED_HOSTS` n'a pas à changer : Nginx transmet `Host: nginx` aux services. L'accès par adresse IP reste possible (`http://<IP_APP>/healthz` répond toujours 200), mais en HTTPS le navigateur signalera que le certificat ne correspond pas à l'adresse. Retour arrière : `TLS_MODE=selfsigned`.
+
 ---
 
 ## 12. Incidents rencontrés et remèdes
@@ -729,7 +757,7 @@ Ces incidents sont réellement arrivés pendant le déploiement initial. Ils ser
 
 Définies par défaut dans `.ebextensions/02_beanstalk_settings.config` et complétées par le `predeploy` :
 
-`DJANGO_ENV`, `DJANGO_DEBUG`, `DJANGO_ALLOWED_HOSTS`, `NGINX_HOST_PORT`, `NGINX_HTTPS_PORT`, `HTTPS_ENABLED`, `TLS_MODE`, `CORS_ALLOW_ORIGIN`, `APP_KEY_REQUIRED_ON_LOGIN`, `PAYMENT_MODE`, `SMS_PROVIDER`, `SMS_SENDER_ID`, `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_HOST`, `POSTGRES_PORT`, `SEED_ADMIN_TELEPHONE`, `SEED_ADMIN_NOM`.
+`DJANGO_ENV`, `DJANGO_DEBUG`, `DJANGO_ALLOWED_HOSTS`, `NGINX_HOST_PORT`, `NGINX_HTTPS_PORT`, `HTTPS_ENABLED`, `TLS_MODE`, `TLS_DOMAIN`, `TLS_EMAIL`, `TLS_STAGING`, `CORS_ALLOW_ORIGIN`, `APP_KEY_REQUIRED_ON_LOGIN`, `PAYMENT_MODE`, `SMS_PROVIDER`, `SMS_SENDER_ID`, `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_HOST`, `POSTGRES_PORT`, `SEED_ADMIN_TELEPHONE`, `SEED_ADMIN_NOM`.
 
 Générées au premier déploiement (secrets) : `POSTGRES_PASSWORD`, `SVC_AUTH_DB_PASS`, `SVC_BOUTIQUE_DB_PASS`, `SVC_PAIEMENT_DB_PASS`, `SVC_LIVRAISON_DB_PASS`, `SVC_NOTIFICATION_DB_PASS`, `IA_READONLY_DB_PASS`, `REDIS_BROKER_PASSWORD`, `REDIS_CACHE_PASSWORD`, `DJANGO_SECRET_KEY_AUTH`, `DJANGO_SECRET_KEY_BOUTIQUE`, `DJANGO_SECRET_KEY_PAIEMENT`, `DJANGO_SECRET_KEY_LIVRAISON`, `DJANGO_SECRET_KEY_NOTIFICATION`, `INTERNAL_SERVICE_TOKEN`, `MOMO_WEBHOOK_SECRET`, `OM_WEBHOOK_SECRET`, `SANDBOX_WEBHOOK_SECRET`, `APP_KEY_PEPPER`, `BOOTSTRAP_APP_KEY`, `SEED_ADMIN_PASSWORD`.
 
