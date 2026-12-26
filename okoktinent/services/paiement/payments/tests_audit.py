@@ -33,8 +33,11 @@ class AuditPaiementTests(APITestCase):
         self.assertEqual(ligne.donnees["corps"], {"montantFcfa": 500, "motif": "Plat froid"})
         self.assertEqual(ligne.donnees["cible"]["id_paiement"], str(p.id_paiement))
 
-    def test_encaissement_especes_trace_avec_le_livreur(self, *_):
+    def test_encaissement_especes_trace_avec_le_livreur(self, _evenement, appel_interne):
         livreur = str(uuid.uuid4())
+        # Seul le livreur assigne peut encaisser : livraison renvoie la course a son nom.
+        assignee = (200, {"id_utilisateur_livreur": livreur, "statut_livraison": "EN_COURS"})
+        appel_interne.side_effect = lambda url, **kw: assignee if "/livraisons/by-commande/" in url else (200, {})
         p = _paiement(mode_paiement="ESPECES_LIVRAISON", operateur="ESPECES", statut_paiement="EN_ATTENTE")
         self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {_jwt(livreur, 'LIVREUR')}")
         r = self.client.post(f"/api/v1/paiements/{p.id_paiement}/encaisser-especes")
