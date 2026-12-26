@@ -79,6 +79,9 @@
 * **Montant et devise** : un webhook `statut: SUCCES` doit porter `montantFcfa`, égal au montant initié (`422` s'il manque, `409` s'il diffère). Une `devise` fournie doit valoir `XAF` (`409` sinon).
 * **Initiation** : le montant, le statut et le propriétaire de la commande sont toujours vérifiés auprès de Boutique ; si Boutique ne répond pas, aucun paiement n'est créé (`503`, le client réessaie).
 
+### Encaissement des espèces (`POST /api/v1/paiements/{id}/encaisser-especes`)
+* Un `LIVREUR` n'encaisse que les commandes dont la livraison lui est assignée (vérifié auprès de Livraison) : `403` pour un autre livreur ou sans livraison, `409` si la livraison est annulée, `503` si Livraison ne répond pas. L'`ADMIN` n'est pas soumis à cette vérification.
+
 ---
 
 ## 3. Indications Frontend Angular
