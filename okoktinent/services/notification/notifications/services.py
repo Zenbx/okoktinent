@@ -69,7 +69,7 @@ class SmsGatewayAdapter:
     def send(contact: str, body: str) -> tuple[bool, str, str]:
         provider = os.environ.get("SMS_PROVIDER", "CONSOLE").upper()
         if provider == "CONSOLE":
-            logger.info("SMS_CONSOLE to=%s len=%d", contact[-4:], len(body))
+            logger.info("SMS_CONSOLE len=%d", len(body))
             return True, "200", ""
         return False, "503", f"Provider {provider} non configuré hors sandbox."
 

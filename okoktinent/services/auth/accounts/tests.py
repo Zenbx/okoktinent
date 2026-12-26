@@ -1,4 +1,5 @@
 from datetime import timedelta
+from io import StringIO
 import logging
 import os
 from unittest.mock import patch
@@ -243,6 +244,39 @@ class AuthEndpointsTests(APITestCase):
             self.assertEqual(r_udet.status_code, 200)
             self.assertNotIn("mot_de_passe_hache", r_udet.data)
 
+    def test_pii_redaction_masks_cameroonian_phone_numbers(self):
+        filt = PIIRedactionFilter()
+
+        def rendu(msg, *args):
+            rec = logging.LogRecord("test", logging.INFO, __file__, 1, msg, args, None)
+            filt.filter(rec)
+            return rec.getMessage()
+
+        for numero in (
+            "+237690009999",
+            "+237 690 00 99 99",
+            "00237690009999",
+            "237690009999",
+            "%2B237690009999",
+            "690009999",
+            "6 90 00 99 99",
+            "690-00-99-99",
+            "222231234",
+        ):
+            self.assertEqual(rendu("client %s.", numero), "client [REDACTED].", numero)
+        self.assertEqual(rendu("GET /x?telephone=690009999&a=1"), "GET /x?telephone=[REDACTED]&a=1")
+
+        for texte in (
+            "montant 15000 FCFA, stock 42, HTTP 200",
+            "horodatage 1766750000, reference 123456789",
+            "transaction 1690009999123, solde 12.690009999",
+            "id 690a0b1c-1234-4abc-8def-690009999123",
+            "id 69000999-9123-4567-8901-234567890123",
+            "id 12345678-6900-0999-9000-000000000000",
+            "commande CMD-690009999",
+        ):
+            self.assertEqual(rendu(texte), texte)
+
 
 @override_settings(JWT_PRIVATE_KEY=_PRIV_PEM, JWT_PUBLIC_KEY=_PUB_PEM)
 class AppKeyAndSeedTests(APITestCase):
@@ -256,9 +290,12 @@ class AppKeyAndSeedTests(APITestCase):
             {"SEED_ADMIN_TELEPHONE": "+237600000000", "SEED_ADMIN_PASSWORD": "SeedAdminPass123!", "SEED_ADMIN_NOM": "SuperAdmin"},
             clear=False,
         ):
-            call_command("seed_admin")
-            call_command("seed_admin")
+            sortie = StringIO()
+            call_command("seed_admin", stdout=sortie)
+            call_command("seed_admin", stdout=sortie)
 
+        self.assertNotIn("600000000", sortie.getvalue())
+        self.assertNotIn("600000000", str(list(JournalActivite.objects.filter(type_action="SEED_ADMIN_INIT").values())))
         admins = CompteUtilisateur.objects.filter(role__code_role="ADMIN")
         self.assertEqual(admins.count(), 1)
         admin = admins.first()
