@@ -320,6 +320,8 @@ services:
       CORS_ALLOW_ORIGIN: ${CORS_ALLOW_ORIGIN:-*}
       HTTPS_ENABLED: ${HTTPS_ENABLED:-true}
       TLS_MODE: ${TLS_MODE:-selfsigned}
+      TLS_DOMAIN: ${TLS_DOMAIN:-}
+      TLS_STAGING: ${TLS_STAGING:-false}
       APP_KEY_REQUIRED_ON_LOGIN: ${APP_KEY_REQUIRED_ON_LOGIN:-true}
     ports:
       - "${NGINX_HOST_PORT:-8080}:80"
@@ -333,6 +335,9 @@ services:
       # pour survivre a un deploiement Elastic Beanstalk. Dossier vide ou absent : seules les routes /api restent servies.
       - ${FRONTEND_DIR:-/opt/okoktinent-frontend/site}:/usr/share/nginx/html/app:ro
       - ./infra/nginx/certs:/etc/nginx/certs
+      # Let's Encrypt (TLS_MODE=certbot) : hors du dossier de l'application pour survivre aux deploiements EB.
+      - ${CERTBOT_DIR:-/opt/okoktinent-certbot}/conf:/etc/letsencrypt:ro
+      - ${CERTBOT_DIR:-/opt/okoktinent-certbot}/www:/var/www/certbot:ro
       # Images servies directement par Nginx (lecture seule) : /media/produits et /media/profils.
       - media_produits:/var/www/media/produits:ro
       - media_profils:/var/www/media/profils:ro

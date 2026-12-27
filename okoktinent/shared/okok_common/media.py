@@ -9,26 +9,35 @@ Si MEDIA_S3_BUCKET est defini, chaque image est aussi copiee dans s3://<bucket>/
 restore_media, qui le recupere dans S3 et le remet dans le volume.
 
 Securite : le type est deduit du contenu du fichier (signature binaire), jamais du nom ni du
-Content-Type envoye par le navigateur ; le nom est aleatoire ; la taille est bornee.
+Content-Type envoye par le navigateur ; le nom est aleatoire ; la taille et les dimensions sont
+bornees. L'image est toujours re-encodee a partir de ses pixels : le fichier envoye n'est jamais
+stocke tel quel (metadonnees EXIF, donnees ajoutees et contenu cache disparaissent).
 """
 from __future__ import annotations
 
+import io
 import logging
 import mimetypes
 import os
 import re
 import tempfile
 import uuid
+import warnings
 from functools import lru_cache
 
 from django.conf import settings
+from django.core.files.base import ContentFile
 from django.core.files.storage import default_storage
 from django.http import FileResponse, Http404
 from django.views.decorators.http import require_safe
+from PIL import Image, ImageOps
 
 from .exceptions import UnprocessableProblem
 
 MAX_IMAGE_BYTES = 4 * 1024 * 1024
+# Un petit fichier peut se decompresser en une image enorme (« bombe ») qui sature la memoire.
+MAX_IMAGE_PIXELS = 25_000_000
+_PIL_FORMATS = {".jpg": "JPEG", ".png": "PNG", ".webp": "WEBP"}
 
 # Signatures binaires (« magic numbers ») des formats acceptes.
 _SIGNATURES = (
@@ -111,6 +120,32 @@ def detect_image_extension(head: bytes) -> str | None:
     return None
 
 
+def _reencode(uploaded, ext: str) -> bytes:
+    """Decode l'image et la reecrit a partir de ses seuls pixels, dans le meme format."""
+    fmt = _PIL_FORMATS[ext]
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", Image.DecompressionBombWarning)
+            with Image.open(uploaded, formats=[fmt]) as source:
+                if source.width * source.height > MAX_IMAGE_PIXELS:  # lu dans l'en-tete, avant decodage
+                    raise UnprocessableProblem("L'image est trop grande (25 mégapixels au plus).")
+                source.load()
+                image = ImageOps.exif_transpose(source)  # applique l'orientation avant de perdre l'EXIF
+                if fmt != "JPEG" and image.has_transparency_data:
+                    image = image.convert("RGBA")
+                elif image.mode not in ("RGB", "L"):
+                    image = image.convert("RGB")
+                image.info.clear()  # EXIF, commentaires, profil ICC : rien n'est recopie
+                output = io.BytesIO()
+                image.save(output, fmt, **({} if fmt == "PNG" else {"quality": 90}))
+    except UnprocessableProblem:
+        raise
+    except Exception as exc:  # Pillow leve des types varies sur un fichier corrompu
+        logger.warning("Image refusee : %s", exc)
+        raise UnprocessableProblem("Le fichier image est illisible ou endommagé.") from exc
+    return output.getvalue()
+
+
 def store_image(uploaded, *, url_prefix: str) -> str:
     """Valide et enregistre une image envoyee en multipart. Renvoie son URL publique (ex. /media/produits/<nom>.jpg)."""
     if uploaded is None:
@@ -122,7 +157,8 @@ def store_image(uploaded, *, url_prefix: str) -> str:
     ext = detect_image_extension(head)
     if not ext:
         raise UnprocessableProblem("Formats acceptés : JPEG, PNG ou WebP.")
-    name = default_storage.save(f"{uuid.uuid4().hex}{ext}", uploaded)
+    content = ContentFile(_reencode(uploaded, ext))
+    name = default_storage.save(f"{uuid.uuid4().hex}{ext}", content)
     if _bucket():
         _backup(url_prefix, name)
     return f"{url_prefix.rstrip('/')}/{name}"
