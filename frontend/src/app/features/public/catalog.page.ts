@@ -6,6 +6,7 @@ import { ApiFacade } from '../../core/api.facade';
 import { detailOf } from '../../core/errors';
 import { I18nService } from '../../core/i18n.service';
 import { fcfa } from '../../core/money';
+import { indisponible, motifIndispo } from '../../core/creneau';
 import { familleOkok } from '../../core/offre';
 import { Produit } from '../../core/models';
 import { DishArtComponent } from '../../shared/dish-art.component';
@@ -41,7 +42,7 @@ import { IconComponent } from '../../shared/icon.component';
               <span class="fact-ico"><app-icon name="map" [size]="16" /></span>
               <div>
                 <strong>Retrait ENSPY</strong>
-                <span>ou livraison Melen, Mvan, Ngoa-Ekelle</span>
+                <span>ou livraison dans les zones proposées à la commande</span>
               </div>
             </div>
             <div class="carte-fact">
@@ -66,9 +67,9 @@ import { IconComponent } from '../../shared/icon.component';
             />
           </label>
           <div class="carte-filters" role="tablist" aria-label="Filtrer la carte">
-            <button type="button" [class.on]="cat() === ''" (click)="setCat('')">Tous</button>
-            <button type="button" [class.on]="cat() === 'sucre'" (click)="setCat('sucre')">Okok sucré</button>
-            <button type="button" [class.on]="cat() === 'sale'" (click)="setCat('sale')">Okok salé</button>
+            <button type="button" role="tab" [attr.aria-selected]="cat() === ''" [class.on]="cat() === ''" (click)="setCat('')">Tous</button>
+            <button type="button" role="tab" [attr.aria-selected]="cat() === 'sucre'" [class.on]="cat() === 'sucre'" (click)="setCat('sucre')">Okok sucré</button>
+            <button type="button" role="tab" [attr.aria-selected]="cat() === 'sale'" [class.on]="cat() === 'sale'" (click)="setCat('sale')">Okok salé</button>
           </div>
         </div>
 
@@ -104,13 +105,13 @@ import { IconComponent } from '../../shared/icon.component';
                 <app-dish-art [kind]="p.nom" [label]="p.nom" [imageUrl]="p.image_url || ''" />
                 <div class="carte-dish-shade"></div>
                 <div class="carte-dish-copy">
-                  <p class="tiny">Okok · {{ p.poids_net_g }} g · {{ p.stock_disponible }} disponible(s)</p>
+                  <p class="tiny">Okok · {{ p.poids_net_g }} g · {{ soldOut(p) ? motifIndispo(p.statut_publication, p.stock_disponible) : p.stock_disponible + ' disponible(s)' }}</p>
                   <h2>{{ p.nom }}</h2>
                   <p class="carte-dish-note">{{ p.composition }}</p>
                   <div class="carte-dish-meta">
                     <strong>{{ fcfa(p.prix_fcfa) }}</strong>
                     @if (soldOut(p)) {
-                      <span class="sold-tag">Épuisé</span>
+                      <span class="sold-tag">{{ motifIndispo(p.statut_publication, p.stock_disponible) }}</span>
                     }
                   </div>
                 </div>
@@ -131,6 +132,7 @@ export class CatalogPage {
   readonly cat = signal('');
   readonly query = signal('');
   readonly fcfa = fcfa;
+  readonly motifIndispo = motifIndispo;
   readonly ease: Transition = { duration: 0.46, ease: [0.22, 1, 0.36, 1] };
   readonly hoverLift: TargetAndTransition = { y: -6 };
   readonly tapPress: TargetAndTransition = { scale: 0.985 };
@@ -148,17 +150,16 @@ export class CatalogPage {
   }
 
   soldOut(p: Produit): boolean {
-    return p.statut_publication !== 'PUBLIE' || p.stock_disponible <= 0;
+    return indisponible(p.statut_publication, p.stock_disponible);
   }
 
   setCat(cat: string): void {
     this.cat.set(cat);
-    void this.load();
   }
 
   clearFilters(): void {
     this.query.set('');
-    this.setCat('');
+    this.cat.set('');
   }
 
   tileIn(index: number): Transition {

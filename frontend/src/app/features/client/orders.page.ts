@@ -29,11 +29,11 @@ import { LabelPipe } from '../../shared/label.pipe';
         </div>
       }
       @if (!auth.isLoggedIn()) {
-        <form class="card stack" (ngSubmit)="lookup()">
+        <form class="card stack" (ngSubmit)="lookup()" novalidate>
           <p class="muted">Saisissez la référence et le téléphone utilisés à la commande.</p>
           <div class="grid-2">
-            <div class="field"><label>Référence</label><input name="ref" [(ngModel)]="reference" placeholder="OKT-0412" required /></div>
-            <div class="field"><label>Téléphone</label><input name="tel" [(ngModel)]="telephone" required /></div>
+            <div class="field"><label for="ref">Référence</label><input id="ref" name="ref" [(ngModel)]="reference" placeholder="OKT-0412" required /></div>
+            <div class="field"><label for="tel-suivi">Téléphone</label><input id="tel-suivi" name="tel" [(ngModel)]="telephone" required inputmode="tel" /></div>
           </div>
           <div class="row wrap">
             <button class="btn" type="submit" [disabled]="busy()">Retrouver la commande</button>

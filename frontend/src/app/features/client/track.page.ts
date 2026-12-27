@@ -1,6 +1,7 @@
 import { Component, OnDestroy, inject, signal } from '@angular/core';
 import { ActivatedRoute } from '@angular/router';
 import { ApiFacade } from '../../core/api.facade';
+import { pollWhileVisible } from '../../core/poll';
 import { detailOf } from '../../core/errors';
 import { labelOf } from '../../core/labels';
 import { SuiviLivraison } from '../../core/models';
@@ -48,16 +49,16 @@ export class TrackPage implements OnDestroy {
   readonly suivi = signal<SuiviLivraison | null>(null);
   readonly lat = signal(3.8667);
   readonly lon = signal(11.5167);
-  private timer?: ReturnType<typeof setInterval>;
+  private stopPoll?: () => void;
   private failed = false;
 
   constructor() {
     void this.load();
-    this.timer = setInterval(() => void this.load(), 30000);
+    this.stopPoll = pollWhileVisible(() => void this.load(), 30000);
   }
 
   ngOnDestroy(): void {
-    if (this.timer) clearInterval(this.timer);
+    this.stopPoll?.();
   }
 
   private async load(): Promise<void> {

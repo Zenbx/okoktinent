@@ -8,6 +8,7 @@ import {
 } from '@scripttype/ng-motion';
 import { ApiFacade } from '../../core/api.facade';
 import { AuthService } from '../../core/auth.service';
+import { indisponible, motifIndispo } from '../../core/creneau';
 import { detailOf } from '../../core/errors';
 import { fcfa } from '../../core/money';
 import { Produit, Promotion, Zone } from '../../core/models';
@@ -158,6 +159,7 @@ import { SectionWaveComponent } from '../../shared/section-wave.component';
         </div>
       </header>
 
+      <main>
       <section class="hero">
         <div class="hero-dots" aria-hidden="true">
           <span></span><span></span><span></span><span></span><span></span><span></span>
@@ -317,7 +319,7 @@ import { SectionWaveComponent } from '../../shared/section-wave.component';
                   <app-dish-art [kind]="p.nom" [label]="p.nom" [imageUrl]="p.image_url || ''" />
                   <div class="carte-tile-shade"></div>
                   <div class="carte-tile-copy">
-                    <p class="tiny">Okok · {{ p.poids_net_g }} g · {{ p.stock_disponible }} disponible(s)</p>
+                    <p class="tiny">Okok · {{ p.poids_net_g }} g · {{ soldOut(p) ? motifIndispo(p.statut_publication, p.stock_disponible) : p.stock_disponible + ' disponible(s)' }}</p>
                     <h3>{{ p.nom }}</h3>
                     @if (i === 0) {
                       <p class="carte-tile-note">{{ p.composition }}</p>
@@ -325,7 +327,7 @@ import { SectionWaveComponent } from '../../shared/section-wave.component';
                     <div class="carte-tile-meta">
                       <strong>{{ fcfa(p.prix_fcfa) }}</strong>
                       @if (soldOut(p)) {
-                        <span>Épuisé</span>
+                        <span>{{ motifIndispo(p.statut_publication, p.stock_disponible) }}</span>
                       }
                     </div>
                   </div>
@@ -548,7 +550,7 @@ import { SectionWaveComponent } from '../../shared/section-wave.component';
             (appInView)="reveal('campus-copy')"
           >
             <p class="kicker">Campus</p>
-            <h2>Melen, Mvan, Ngoa-Ekelle.</h2>
+            <h2>{{ zoneTitre() }}</h2>
             <p>Livraison en zone ou retrait à Polytechnique. Une course, un créneau, un code PIN à la remise.</p>
             <a
               routerLink="/catalogue"
@@ -617,6 +619,7 @@ import { SectionWaveComponent } from '../../shared/section-wave.component';
           <p class="credit">Photos des plats : Minette Lontsie et contributeurs Wikimedia Commons, CC BY-SA. Portrait du livreur : image générée pour OkokTinent.</p>
         </div>
       </footer>
+      </main>
     </div>
   `,
 })
@@ -630,6 +633,7 @@ export class HomePage implements AfterViewInit {
   readonly promos = signal<Promotion[]>([]);
   readonly zones = signal<Zone[]>([]);
   readonly fcfa = fcfa;
+  readonly motifIndispo = motifIndispo;
   readonly activeNav = signal('');
   readonly navHover = signal('');
   readonly headSolid = signal(false);
@@ -744,7 +748,12 @@ export class HomePage implements AfterViewInit {
   }
 
   soldOut(p: Produit): boolean {
-    return p.statut_publication !== 'PUBLIE' || p.stock_disponible <= 0;
+    return indisponible(p.statut_publication, p.stock_disponible);
+  }
+
+  zoneTitre(): string {
+    const noms = this.zones().map((z) => z.nom_zone).filter(Boolean);
+    return noms.length ? `${noms.join(', ')}.` : 'Livraison sur le campus.';
   }
 
   reveal(id: string): void {

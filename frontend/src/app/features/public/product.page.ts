@@ -4,6 +4,7 @@ import { ApiFacade } from '../../core/api.facade';
 import { detailOf } from '../../core/errors';
 import { fcfa } from '../../core/money';
 import { Avis, AvisSummary, Menu, Produit, Supplement } from '../../core/models';
+import { indisponible, motifIndispo } from '../../core/creneau';
 import { commentaireVisible, estAccompagnementAutorise, estSupplementAutorise } from '../../core/offre';
 import { ToastService } from '../../core/toast.service';
 import { DishArtComponent } from '../../shared/dish-art.component';
@@ -38,12 +39,12 @@ import { IconComponent } from '../../shared/icon.component';
               <strong>{{ fcfa(produit()!.prix_fcfa) }}</strong>
               <span class="chip">{{ produit()!.poids_net_g }} g</span>
               <span class="chip" [class.warn]="soldOut()">
-                {{ soldOut() ? 'Épuisé' : produit()!.stock_disponible + ' disponible(s)' }}
+                {{ soldOut() ? motif() : produit()!.stock_disponible + ' disponible(s)' }}
               </span>
             </div>
-            <p class="tiny">Allergènes : {{ produit()!.allergenes || 'non renseignés' }} · quantité disponible {{ produit()!.stock_disponible }}</p>
+            <p class="tiny">Allergènes : {{ produit()!.allergenes || 'non renseignés' }}@if (!soldOut()) { · quantité disponible {{ produit()!.stock_disponible }} }</p>
             @if (soldOut()) {
-              <p class="chip warn">Cet okok est épuisé pour le moment. Il reste visible, sans ajout au panier.</p>
+              <p class="chip warn">{{ motif() === 'Indisponible' ? 'Cet okok n’est pas proposé à la commande pour le moment. Il reste visible, sans ajout au panier.' : 'Cet okok est épuisé pour le moment. Il reste visible, sans ajout au panier.' }}</p>
             }
 
             @if (accompagnements().length) {
@@ -187,7 +188,12 @@ export class ProductPage {
 
   soldOut(): boolean {
     const produit = this.produit();
-    return !produit || produit.statut_publication !== 'PUBLIE' || produit.stock_disponible <= 0;
+    return !produit || indisponible(produit.statut_publication, produit.stock_disponible);
+  }
+
+  motif(): string {
+    const produit = this.produit();
+    return produit ? motifIndispo(produit.statut_publication, produit.stock_disponible) : 'Indisponible';
   }
 
   accompagnements() {
@@ -250,7 +256,7 @@ export class ProductPage {
     const produit = this.produit();
     if (!produit) return;
     if (!this.canAdd()) {
-      this.toast.error(this.soldOut() ? 'Cet okok est épuisé pour le moment.' : `Quantité trop élevée : ${produit.stock_disponible} disponible(s).`);
+      this.toast.error(this.soldOut() ? (this.motif() === 'Indisponible' ? 'Cet okok n’est pas proposé à la commande pour le moment.' : 'Cet okok est épuisé pour le moment.') : `Quantité trop élevée : ${produit.stock_disponible} disponible(s).`);
       return;
     }
     this.busy.set(true);

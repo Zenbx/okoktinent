@@ -1,4 +1,4 @@
-import { Component, ElementRef, ViewChild, inject, signal } from '@angular/core';
+import { Component, ElementRef, HostListener, ViewChild, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
 import { ApiFacade } from '../core/api.facade';
@@ -27,14 +27,14 @@ const PROMPTS = ['Sucré ou salé ?', 'Bâton ou manioc ?', 'Comment commander ?
   imports: [FormsModule, RouterLink, IconComponent],
   template: `
     @if (open()) {
-      <section class="assistant-panel" role="dialog" aria-label="Assistant OkokTinent">
+      <section id="assistant-panel" class="assistant-panel" role="dialog" aria-modal="true" aria-labelledby="assistant-title" #panel>
         <header class="assistant-head">
           <span class="assistant-badge"><app-icon name="sparkles" [size]="18" /></span>
           <div>
-            <strong>Aide OkokTinent</strong>
+            <strong id="assistant-title">Aide OkokTinent</strong>
             <small>Je vous aide à choisir l’okok sucré ou salé, l’accompagnement et le créneau.</small>
           </div>
-          <button type="button" class="assistant-close" aria-label="Fermer l’assistant" (click)="open.set(false)">
+          <button type="button" class="assistant-close" aria-label="Fermer l’assistant" (click)="fermer()">
             <app-icon name="close" [size]="18" />
           </button>
         </header>
@@ -93,8 +93,10 @@ const PROMPTS = ['Sucré ou salé ?', 'Bâton ou manioc ?', 'Comment commander ?
     <button
       type="button"
       class="assistant-fab"
+      #fab
       [class.on]="open()"
       [attr.aria-expanded]="open()"
+      aria-controls="assistant-panel"
       (click)="toggle()"
     >
       <app-icon [name]="open() ? 'close' : 'sparkles'" [size]="18" />
@@ -105,7 +107,7 @@ const PROMPTS = ['Sucré ou salé ?', 'Bâton ou manioc ?', 'Comment commander ?
     :host { position: fixed; right: 20px; bottom: 20px; z-index: 60; display: grid; justify-items: end; gap: 12px; }
     .assistant-fab {
       display: inline-flex; align-items: center; gap: 8px;
-      padding: 12px 18px; border: 0; border-radius: 999px;
+      min-height: 44px; padding: 12px 18px; border: 0; border-radius: 999px;
       background: var(--green); color: var(--paper);
       font: 600 14px/1 var(--font); cursor: pointer;
       transition: background 0.2s ease, transform 0.2s ease;
@@ -168,12 +170,12 @@ const PROMPTS = ['Sucré ou salé ?', 'Bâton ou manioc ?', 'Comment commander ?
       padding: 12px 16px 16px; border-top: 1px solid var(--line);
     }
     .assistant-form input {
-      min-width: 0; padding: 11px 14px; border: 1px solid var(--line); border-radius: 999px;
+      min-width: 0; min-height: 44px; padding: 11px 14px; border: 1px solid var(--line); border-radius: 999px;
       background: var(--paper); font: 400 14px/1.2 var(--font); color: var(--ink);
     }
     .assistant-form input:focus { outline: 2px solid var(--green-soft); border-color: var(--green); }
     .assistant-send {
-      width: 42px; height: 42px; border: 0; border-radius: 50%; display: grid; place-items: center;
+      width: 44px; height: 44px; border: 0; border-radius: 50%; display: grid; place-items: center;
       background: var(--green); color: var(--paper); cursor: pointer;
     }
     .assistant-send:disabled { opacity: 0.45; cursor: default; }
@@ -186,6 +188,8 @@ const PROMPTS = ['Sucré ou salé ?', 'Bâton ou manioc ?', 'Comment commander ?
 export class AssistantComponent {
   private readonly api = inject(ApiFacade);
   @ViewChild('thread') private thread?: ElementRef<HTMLElement>;
+  @ViewChild('panel') private panel?: ElementRef<HTMLElement>;
+  @ViewChild('fab') private fab?: ElementRef<HTMLButtonElement>;
   readonly open = signal(false);
   readonly busy = signal(false);
   readonly messages = signal<Message[]>([
@@ -198,7 +202,40 @@ export class AssistantComponent {
   private catalogue?: Promise<Produit[]>;
 
   toggle(): void {
-    this.open.update((v) => !v);
+    if (this.open()) this.fermer();
+    else {
+      this.open.set(true);
+      queueMicrotask(() => this.panel?.nativeElement.querySelector<HTMLElement>('button, input, a')?.focus());
+    }
+  }
+
+  fermer(): void {
+    this.open.set(false);
+    queueMicrotask(() => this.fab?.nativeElement.focus());
+  }
+
+  @HostListener('document:keydown', ['$event'])
+  onKey(event: KeyboardEvent): void {
+    if (!this.open()) return;
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      this.fermer();
+      return;
+    }
+    if (event.key !== 'Tab' || !this.panel) return;
+    const nodes = [...this.panel.nativeElement.querySelectorAll<HTMLElement>('button, input, a, [tabindex]:not([tabindex="-1"])')].filter(
+      (el) => !el.hasAttribute('disabled'),
+    );
+    if (!nodes.length) return;
+    const first = nodes[0];
+    const last = nodes[nodes.length - 1];
+    if (event.shiftKey && document.activeElement === first) {
+      event.preventDefault();
+      last.focus();
+    } else if (!event.shiftKey && document.activeElement === last) {
+      event.preventDefault();
+      first.focus();
+    }
   }
 
   async ask(text: string): Promise<void> {
