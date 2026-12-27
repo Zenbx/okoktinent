@@ -49,7 +49,7 @@ import { LabelPipe } from '../../shared/label.pipe';
         </div>
         }
         <div class="tiles">
-          <a class="tile" routerLink="/catalogue"><app-icon name="food" /><strong>Menu du jour</strong><span>5 plats et feuilles</span></a>
+          <a class="tile" routerLink="/catalogue"><app-icon name="food" /><strong>Carte de l’okok</strong><span>Sucré ou salé</span></a>
           <a class="tile" routerLink="/panier"><app-icon name="bag" /><strong>Panier</strong><span>Finaliser sans compte</span></a>
           <a class="tile" routerLink="/commandes"><app-icon name="list" /><strong>Dernière commande</strong><span>Suivi de session</span></a>
           <a class="tile" routerLink="/"><app-icon name="house" /><strong>Accueil</strong><span>Créneaux mardi et jeudi</span></a>

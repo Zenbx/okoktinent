@@ -145,7 +145,7 @@ import { SectionWaveComponent } from '../../shared/section-wave.component';
               [whileHover]="hoverBtn"
               [whileTap]="tapPress"
               [transition]="spring"
-            >Commander un plat</a>
+            >Commander l’okok</a>
           </div>
           <a
             routerLink="/catalogue"
@@ -154,7 +154,7 @@ import { SectionWaveComponent } from '../../shared/section-wave.component';
             [whileHover]="hoverBtn"
             [whileTap]="tapPress"
             [transition]="spring"
-          >Commander un plat</a>
+          >Commander l’okok</a>
         </div>
       </header>
 
@@ -171,7 +171,7 @@ import { SectionWaveComponent } from '../../shared/section-wave.component';
             animate="show"
           >
             <h1 ngmMotion [variants]="fadeUp">L’okok du campus, encore chaud.</h1>
-            <p class="hero-lead" ngmMotion [variants]="fadeUp">Feuilles de gnetum, noix de palme et bâtons de manioc. Commandez sans compte, choisissez votre créneau, retirez à l’ENSPY ou faites-vous livrer.</p>
+            <p class="hero-lead" ngmMotion [variants]="fadeUp">Okok sucré ou okok salé, avec bâton ou manioc. Commandez sans compte, choisissez votre créneau, retirez à l’ENSPY ou faites-vous livrer.</p>
             <div class="actions" ngmMotion [variants]="fadeUp">
               <a
                 routerLink="/catalogue"
@@ -250,8 +250,8 @@ import { SectionWaveComponent } from '../../shared/section-wave.component';
             >
               <span class="bubble-ico"><app-icon name="food" [size]="16" /></span>
               <div>
-                <strong>5 plats</strong>
-                <span>Carte du campus</span>
+                <strong>2 menus</strong>
+                <span>Sucré ou salé</span>
               </div>
             </div>
             <div
@@ -298,7 +298,7 @@ import { SectionWaveComponent } from '../../shared/section-wave.component';
               <button class="btn" type="button" (click)="load()">Réessayer</button>
             </div>
           } @else if (!produits().length) {
-            <div class="empty">Aucun plat n’est en carte pour le moment.</div>
+            <div class="empty">Aucun okok n’est en carte pour le moment.</div>
           } @else {
             <div class="carte-bento" [attr.data-count]="carteProduits().length">
               @for (p of carteProduits(); track p.id_produit; let i = $index) {
@@ -317,7 +317,7 @@ import { SectionWaveComponent } from '../../shared/section-wave.component';
                   <app-dish-art [kind]="p.nom" [label]="p.nom" [imageUrl]="p.image_url || ''" />
                   <div class="carte-tile-shade"></div>
                   <div class="carte-tile-copy">
-                    <p class="tiny">{{ p.categorie === 'PLAT_CUISINE' ? 'Plat cuisiné' : 'Feuilles' }} · {{ p.poids_net_g }} g</p>
+                    <p class="tiny">Okok · {{ p.poids_net_g }} g · {{ p.stock_disponible }} disponible(s)</p>
                     <h3>{{ p.nom }}</h3>
                     @if (i === 0) {
                       <p class="carte-tile-note">{{ p.composition }}</p>
@@ -342,8 +342,8 @@ import { SectionWaveComponent } from '../../shared/section-wave.component';
                 [whileTap]="tapPress"
               >
                 <p class="kicker">Carte complète</p>
-                <h3>Cinq plats, deux midis.</h3>
-                <p>Sucre blanc, brun, plantain, nature et feuilles. Accompagnement, créneau, puis retrait ou livraison.</p>
+                <h3>Deux menus, deux midis.</h3>
+                <p>Okok sucré ou okok salé. Bâton ou manioc, créneau, puis retrait ou livraison.</p>
                 <span class="btn">Ouvrir la carte <app-icon name="arrow" [size]="16" /></span>
               </a>
             </div>
@@ -366,7 +366,7 @@ import { SectionWaveComponent } from '../../shared/section-wave.component';
             <span class="photo-stack-back"></span>
             <span class="photo-stack-mid"></span>
             <div class="people-frame">
-              <img src="/photos/gen/cook-okok.jpg" alt="Cuisinier préparant l’okok du campus" />
+              <img src="/photos/okok-feuilles.jpg" alt="Feuilles de gnetum pour l’okok" />
             </div>
           </div>
           <div
@@ -380,10 +380,10 @@ import { SectionWaveComponent } from '../../shared/section-wave.component';
           >
             <p class="kicker">La maison</p>
             <h2>Gnetum, noix de palme, manioc.</h2>
-            <p class="muted">Les feuilles sont coupées puis cuisinées à Polytechnique. Le plat part avec son accompagnement, encore chaud, pour le créneau choisi.</p>
+            <p class="muted">Les feuilles sont coupées puis cuisinées à Polytechnique. L’okok part avec son accompagnement, encore chaud, pour le créneau choisi.</p>
             <ul class="maison-list">
               <li><app-icon name="leaf" [size]="18" /> Feuilles de Gnetum africanum</li>
-              <li><app-icon name="food" [size]="18" /> Accompagnement obligatoire sur les plats</li>
+              <li><app-icon name="food" [size]="18" /> Accompagnement : bâton ou manioc</li>
               <li><app-icon name="flame" [size]="18" /> Remise contrôlée : température et scellé</li>
             </ul>
             <a
@@ -393,7 +393,7 @@ import { SectionWaveComponent } from '../../shared/section-wave.component';
               [whileHover]="hoverBtn"
               [whileTap]="tapPress"
               [transition]="spring"
-            >Composer mon plat</a>
+            >Choisir mon okok</a>
           </div>
         </div>
         <app-section-wave fill="#d8e5d6" />
@@ -412,7 +412,7 @@ import { SectionWaveComponent } from '../../shared/section-wave.component';
           >
             <p class="kicker">À table</p>
             <h2>On mange, et on sourit.</h2>
-            <p class="muted">L’okok arrive chaud, avec son accompagnement. Le midi campus, c’est ça : un plat généreux, encore fumant.</p>
+            <p class="muted">L’okok arrive chaud, avec son accompagnement. Le midi campus, c’est ça : une portion généreuse, encore fumante.</p>
             <a
               routerLink="/catalogue"
               class="btn"
@@ -434,7 +434,7 @@ import { SectionWaveComponent } from '../../shared/section-wave.component';
             <span class="photo-stack-back"></span>
             <span class="photo-stack-mid"></span>
             <div class="people-frame">
-              <img src="/photos/gen/eat-okok.jpg" alt="Étudiante mangeant de l’okok, sourire aux lèvres" />
+              <img src="/photos/okok-mixe.jpg" alt="Okok servi, prêt à être mangé" />
             </div>
           </div>
         </div>
@@ -464,8 +464,8 @@ import { SectionWaveComponent } from '../../shared/section-wave.component';
             >
               <span>01</span>
               <app-icon name="food" [size]="22" />
-              <strong>Choisir le plat</strong>
-              <p class="muted">Accompagnement et suppléments. Le total s’affiche avant le panier.</p>
+              <strong>Choisir l’okok</strong>
+              <p class="muted">Sucré ou salé, puis bâton ou manioc. Le total s’affiche avant le panier.</p>
             </article>
             <article
               ngmMotion
@@ -530,7 +530,7 @@ import { SectionWaveComponent } from '../../shared/section-wave.component';
             >
               <span class="photo-stack-back"></span>
               <span class="photo-stack-mid"></span>
-              <img src="/photos/plantain.jpg" alt="Plantain mûr, accompagnement du campus" />
+              <img src="/photos/batons-manioc.jpg" alt="Bâtons de manioc, accompagnement de l’okok" />
             </div>
           </div>
           <app-section-wave fill="#00473c" ink="#f4f3e7" />
@@ -571,7 +571,7 @@ import { SectionWaveComponent } from '../../shared/section-wave.component';
             <span class="photo-stack-back"></span>
             <span class="photo-stack-mid"></span>
             <div class="people-frame campus-photo">
-              <img src="/photos/gen/courier-okok.jpg" alt="Livreur campus avec sac isotherme" />
+              <img src="/photos/okok-manioc.jpg" alt="Okok livré avec bâtons de manioc" />
             </div>
           </div>
         </div>
@@ -614,7 +614,7 @@ import { SectionWaveComponent } from '../../shared/section-wave.component';
         </div>
         <div class="band-inner footer-base">
           <p>ENSPY · Yaoundé</p>
-          <p class="credit">Photos des plats : Minette Lontsie et contributeurs Wikimedia Commons, CC BY-SA. Portraits landing : images générées pour OkokTinent.</p>
+          <p class="credit">Photos : Minette Lontsie et contributeurs Wikimedia Commons, CC BY-SA.</p>
         </div>
       </footer>
     </div>
@@ -782,7 +782,7 @@ export class HomePage implements AfterViewInit {
       this.produits.set([]);
       this.promos.set([]);
       this.zones.set([]);
-      this.error.set(detailOf(err, 'Impossible de charger le menu du jour.'));
+      this.error.set(detailOf(err, 'Impossible de charger la carte de l’okok.'));
     } finally {
       this.loading.set(false);
     }
