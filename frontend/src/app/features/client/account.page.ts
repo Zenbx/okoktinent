@@ -3,6 +3,7 @@ import { Router, RouterLink } from '@angular/router';
 import { dishPhoto } from '../../core/dish';
 import { ApiFacade } from '../../core/api.facade';
 import { AuthService } from '../../core/auth.service';
+import { labelJour } from '../../core/creneau';
 import { ProfileFormComponent } from '../../shared/profile-form.component';
 import { detailOf } from '../../core/errors';
 import { ToastService } from '../../core/toast.service';
@@ -49,7 +50,7 @@ import { LabelPipe } from '../../shared/label.pipe';
         </div>
         }
         <div class="tiles">
-          <a class="tile" routerLink="/catalogue"><app-icon name="food" /><strong>Menu du jour</strong><span>5 plats et feuilles</span></a>
+          <a class="tile" routerLink="/catalogue"><app-icon name="food" /><strong>Carte de l’okok</strong><span>Sucré ou salé</span></a>
           <a class="tile" routerLink="/panier"><app-icon name="bag" /><strong>Panier</strong><span>Finaliser sans compte</span></a>
           <a class="tile" routerLink="/commandes"><app-icon name="list" /><strong>Dernière commande</strong><span>Suivi de session</span></a>
           <a class="tile" routerLink="/"><app-icon name="house" /><strong>Accueil</strong><span>Créneaux mardi et jeudi</span></a>
@@ -67,7 +68,7 @@ import { LabelPipe } from '../../shared/label.pipe';
           </section>
           <section class="card">
             <h2>Pourquoi un compte</h2>
-            <p class="muted">Le compte n’est pas obligatoire. Il sert à retrouver vos commandes, vos adresses Mvan / Melen / Ngoa-Ekelle, et à laisser un avis après la remise.</p>
+            <p class="muted">Le compte n’est pas obligatoire. Il sert à retrouver vos commandes, vos adresses de livraison, et à laisser un avis après la remise.</p>
             <div class="actions" style="margin-top:12px">
               <a routerLink="/catalogue" class="btn">Voir le menu</a>
             </div>
@@ -190,7 +191,7 @@ export class AccountPage {
   creneauLabel(): string {
     const c = this.creneaux()[0];
     if (!c) return '—';
-    const jour = c.jour_semaine === 3 ? 'Jeu.' : 'Mar.';
+    const jour = labelJour(c.jour_semaine, true) || 'Créneau';
     return `${jour} ${c.heure_debut.slice(0, 5)}`;
   }
 

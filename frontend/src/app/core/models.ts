@@ -128,9 +128,14 @@ export interface Panier {
   lignes: LignePanier[];
 }
 
+/** Quantité maximale par article, alignée sur QUANTITE_MAX_PAR_ARTICLE côté boutique. */
+export const QUANTITE_MAX_PAR_ARTICLE = 20;
+
 export interface Commande {
   id_commande: string;
   reference: string;
+  /** Jeton du lien de suivi : présent seulement dans la réponse de création de la commande. */
+  jeton_suivi?: string;
   id_creneau_ref: string;
   id_zone_ref: string | null;
   mode_remise: 'LIVRAISON' | 'RETRAIT';
