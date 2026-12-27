@@ -17,7 +17,7 @@ import { IconComponent } from '../../shared/icon.component';
         <div>
           <p class="kicker">Commande</p>
           <h1>Panier</h1>
-          <p class="muted">Vérifiez les plats, puis choisissez le créneau de mardi ou de jeudi.</p>
+          <p class="muted">Vérifiez l’okok, puis choisissez le créneau de mardi ou de jeudi.</p>
         </div>
         @if (count()) {
           <p class="cart-count">{{ count() }} {{ count() > 1 ? 'articles' : 'article' }}</p>
@@ -35,7 +35,7 @@ import { IconComponent } from '../../shared/icon.component';
         <section class="cart-empty">
           <app-icon name="bag" [size]="28" />
           <h2>Votre panier est vide</h2>
-          <p class="muted">Les plats du campus partent encore chauds, avec leur accompagnement.</p>
+          <p class="muted">L’okok du campus part encore chaud, avec bâton ou manioc.</p>
           <a routerLink="/catalogue" class="btn">Voir la carte</a>
         </section>
       } @else {

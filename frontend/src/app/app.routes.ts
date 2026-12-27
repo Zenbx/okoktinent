@@ -26,6 +26,7 @@ export const routes: Routes = [
       { path: 'compte', loadComponent: () => import('./features/client/account.page').then((m) => m.AccountPage) },
       { path: 'avis/:id', canActivate: [authGuard], loadComponent: () => import('./features/client/review.page').then((m) => m.ReviewPage) },
       { path: 'changer-mot-de-passe', canActivate: [authGuard], loadComponent: () => import('./features/auth/password.page').then((m) => m.PasswordPage) },
+      { path: '**', loadComponent: () => import('./features/public/not-found.page').then((m) => m.NotFoundPage) },
     ],
   },
   {
@@ -41,6 +42,7 @@ export const routes: Routes = [
       { path: 'tournee', loadComponent: () => import('./features/livreur/tour.page').then((m) => m.TourPage) },
       { path: 'historique', loadComponent: () => import('./features/livreur/history.page').then((m) => m.HistoryPage) },
       { path: 'compte', loadComponent: () => import('./features/livreur/account.page').then((m) => m.LivreurAccountPage) },
+      { path: '**', loadComponent: () => import('./features/public/not-found.page').then((m) => m.NotFoundPage) },
     ],
   },
   {
@@ -56,6 +58,7 @@ export const routes: Routes = [
 
       { path: 'avis', loadComponent: () => import('./features/fournisseur/reviews.page').then((m) => m.FournisseurReviewsPage) },
       { path: 'compte', loadComponent: () => import('./features/fournisseur/account.page').then((m) => m.FournisseurAccountPage) },
+      { path: '**', loadComponent: () => import('./features/public/not-found.page').then((m) => m.NotFoundPage) },
     ],
   },
   {
@@ -74,7 +77,8 @@ export const routes: Routes = [
       { path: 'promos', loadComponent: () => import('./features/admin/promos.page').then((m) => m.AdminPromosPage) },
       { path: 'parametres', loadComponent: () => import('./features/admin/settings.page').then((m) => m.AdminSettingsPage) },
       { path: 'commandes/:id', loadComponent: () => import('./features/admin/order-detail.page').then((m) => m.AdminOrderDetailPage) },
+      { path: '**', loadComponent: () => import('./features/public/not-found.page').then((m) => m.NotFoundPage) },
     ],
   },
-  { path: '**', redirectTo: '' },
+  { path: '**', loadComponent: () => import('./features/public/not-found.page').then((m) => m.NotFoundPage) },
 ];
