@@ -3,7 +3,7 @@ import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { ApiFacade } from '../../core/api.facade';
 import { detailOf } from '../../core/errors';
 import { fcfa } from '../../core/money';
-import { Avis, AvisSummary, Menu, Produit, Supplement } from '../../core/models';
+import { Avis, AvisSummary, Menu, Produit, Supplement, QUANTITE_MAX_PAR_ARTICLE } from '../../core/models';
 import { indisponible, motifIndispo } from '../../core/creneau';
 import { commentaireVisible, estAccompagnementAutorise, estSupplementAutorise } from '../../core/offre';
 import { ToastService } from '../../core/toast.service';
@@ -214,7 +214,7 @@ export class ProductPage {
       this.toast.show(stock > 1 ? `Il ne reste que ${stock} portions de cet okok.` : 'Il ne reste qu’une portion de cet okok.');
       return;
     }
-    this.qty.set(Math.max(1, Math.min(stock, this.qty() + delta)));
+    this.qty.set(Math.max(1, Math.min(stock, QUANTITE_MAX_PAR_ARTICLE, this.qty() + delta)));
   }
 
   bumpSupp(supplement: Supplement, delta: number): void {
