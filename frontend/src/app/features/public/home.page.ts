@@ -571,7 +571,7 @@ import { SectionWaveComponent } from '../../shared/section-wave.component';
             <span class="photo-stack-back"></span>
             <span class="photo-stack-mid"></span>
             <div class="people-frame campus-photo">
-              <img src="/photos/okok-manioc.jpg" alt="Okok livré avec bâtons de manioc" />
+              <img src="/photos/gen/courier-okok.jpg" alt="Livreur campus avec sac isotherme" />
             </div>
           </div>
         </div>
@@ -614,7 +614,7 @@ import { SectionWaveComponent } from '../../shared/section-wave.component';
         </div>
         <div class="band-inner footer-base">
           <p>ENSPY · Yaoundé</p>
-          <p class="credit">Photos : Minette Lontsie et contributeurs Wikimedia Commons, CC BY-SA.</p>
+          <p class="credit">Photos des plats : Minette Lontsie et contributeurs Wikimedia Commons, CC BY-SA. Portrait du livreur : image générée pour OkokTinent.</p>
         </div>
       </footer>
     </div>
