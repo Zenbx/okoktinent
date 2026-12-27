@@ -84,6 +84,7 @@ import { memoriserSuivi } from '../../core/suivi';
           @if (formError()) {
             <p class="chip bad" role="alert">{{ formError() }}</p>
           }
+          <p class="tiny">Nom, téléphone et adresse servent uniquement à préparer et livrer cette commande. <a routerLink="/confidentialite">En savoir plus</a></p>
           <button class="btn" type="submit" [disabled]="busy() || !idCreneau">Confirmer la commande</button>
         </form>
         <aside class="card stack">
