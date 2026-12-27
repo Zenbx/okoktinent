@@ -2,7 +2,7 @@ import { Component, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { Router, RouterLink } from '@angular/router';
 import { NgmMotionDirective, type Transition } from '@scripttype/ng-motion';
-import { AuthService, OTP_EMAIL_KEY } from '../../core/auth.service';
+import { AuthService, OTP_EMAIL_KEY, OTP_PHONE_KEY } from '../../core/auth.service';
 import { detailOf } from '../../core/errors';
 import { PHONE_HINT, isValidPhone, normalizePhone } from '../../core/phone';
 import { ToastService } from '../../core/toast.service';
@@ -35,7 +35,7 @@ const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
         [animate]="{ opacity: 1, y: 0 }"
         [transition]="ease"
       >
-        <form (ngSubmit)="submit()">
+        <form (ngSubmit)="submit()" novalidate>
           <p class="kicker">Inscription</p>
           <h2>Créer un compte</h2>
           <div class="grid-2">
@@ -129,7 +129,8 @@ export class RegisterPage {
       sessionStorage.setItem(OTP_EMAIL_KEY, email);
       // Reponse identique si le numero ou l'e-mail a deja un compte (le titulaire est alors prevenu par message).
       this.toast.success('Si ce numéro et cette adresse sont libres, un code d’activation vient de vous être envoyé par e-mail.');
-      await this.router.navigate(['/otp'], { queryParams: { telephone: this.telephone } });
+      sessionStorage.setItem(OTP_PHONE_KEY, this.telephone);
+      await this.router.navigateByUrl('/otp');
     } catch (err) {
       this.toast.error(detailOf(err));
     } finally {
