@@ -17,6 +17,7 @@
 | `POST` | `/api/v1/paiements/{id}/rembourser` | `ADMIN` | Déclencher un remboursement total ou partiel | `200` (effectué), `202` (manuel), `403`, `404`, `409`, `422` |
 | `POST` | `/api/v1/webhooks/momo` | Passrelle MTN MoMo (HMAC) | Callback asynchrone MTN Mobile Money | `200`, `401`, `404`, `409`, `422` |
 | `POST` | `/api/v1/webhooks/om` | Passerelle Orange Money (HMAC) | Callback asynchrone Orange Money | `200`, `401`, `404`, `409`, `422` |
+| `GET` | `/api/v1/paiements/mode` | Public | Mode de paiement (`SANDBOX` = démonstration, aucun argent débité ; le site affiche alors un bandeau) | `200` |
 
 > La route `/internal/paiements/refund` est bloquée côté Nginx (`403`) et appelée uniquement en interne par Boutique/Livraison lors d'annulations ou incidents chaîne du chaud.
 
@@ -76,6 +77,11 @@
 ### Webhooks Opérateurs (`/api/v1/webhooks/momo` et `/webhooks/om`) — Référence Sandbox/Tests
 * **En-têtes requis** : `X-Webhook-Timestamp` (epoch UNIX ±300 s) et `X-Signature-HMAC` (`HMAC-SHA256(secret, "{timestamp}." + raw_body)` en hexadécimal).
 * **Anti-rejeu** : `idEvenementOperateur` unique ; un second envoi renvoie `409 Conflict`.
+* **Montant et devise** : un webhook `statut: SUCCES` doit porter `montantFcfa`, égal au montant initié (`422` s'il manque, `409` s'il diffère). Une `devise` fournie doit valoir `XAF` (`409` sinon).
+* **Initiation** : le montant, le statut et le propriétaire de la commande sont toujours vérifiés auprès de Boutique ; si Boutique ne répond pas, aucun paiement n'est créé (`503`, le client réessaie).
+
+### Encaissement des espèces (`POST /api/v1/paiements/{id}/encaisser-especes`)
+* Un `LIVREUR` n'encaisse que les commandes dont la livraison lui est assignée (vérifié auprès de Livraison) : `403` pour un autre livreur ou sans livraison, `409` si la livraison est annulée, `503` si Livraison ne répond pas. L'`ADMIN` n'est pas soumis à cette vérification.
 
 ---
 

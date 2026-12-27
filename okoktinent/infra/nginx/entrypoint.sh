@@ -4,11 +4,26 @@ set -eu
 TLS_MODE="${TLS_MODE:-selfsigned}"
 HTTPS_ENABLED="${HTTPS_ENABLED:-true}"
 CORS_ALLOW_ORIGIN="${CORS_ALLOW_ORIGIN:-*}"
-INTERNAL_SERVICE_TOKEN="${INTERNAL_SERVICE_TOKEN:-dev_internal_s2s_token}"
+# R43 : jeton interne propre a la passerelle s'il existe, sinon l'ancien jeton commun.
+INTERNAL_SERVICE_TOKEN="${INTERNAL_TOKEN_NGINX:-${INTERNAL_SERVICE_TOKEN:-dev_internal_s2s_token}}"
 APP_KEY_REQUIRED_ON_LOGIN="${APP_KEY_REQUIRED_ON_LOGIN:-true}"
 TLS_CERT_DIR="${TLS_CERT_DIR:-/etc/nginx/certs}"
 TLS_CERT_FILE="${TLS_CERT_FILE:-$TLS_CERT_DIR/okok.crt}"
 TLS_KEY_FILE="${TLS_KEY_FILE:-$TLS_CERT_DIR/okok.key}"
+
+# TLS_MODE=certbot : certificat Let's Encrypt obtenu par infra/tls/certbot_tls.sh (monte en lecture seule).
+# Tant qu'il n'existe pas, on reste sur le certificat auto-signe.
+if [ "$TLS_MODE" = "certbot" ] && [ -n "${TLS_DOMAIN:-}" ]; then
+    CERT_NAME=$(printf '%s' "$TLS_DOMAIN" | tr 'A-Z' 'a-z')
+    [ "${TLS_STAGING:-false}" = "true" ] && CERT_NAME="$CERT_NAME-staging"
+    LE_LIVE="${LE_DIR:-/etc/letsencrypt}/live/$CERT_NAME"
+    if [ -s "$LE_LIVE/fullchain.pem" ] && [ -s "$LE_LIVE/privkey.pem" ]; then
+        TLS_CERT_FILE="$LE_LIVE/fullchain.pem"
+        TLS_KEY_FILE="$LE_LIVE/privkey.pem"
+    else
+        echo "[nginx-entrypoint] Certificat Let's Encrypt absent pour $CERT_NAME : certificat auto-signe en attendant."
+    fi
+fi
 
 export INTERNAL_SERVICE_TOKEN TLS_CERT_FILE TLS_KEY_FILE
 
@@ -114,4 +129,8 @@ EOF
 fi
 
 nginx -t
+# "entrypoint.sh reload" : appele apres l'obtention ou le renouvellement d'un certificat.
+if [ "${1:-}" = "reload" ]; then
+    exec nginx -s reload
+fi
 exec nginx -g 'daemon off;'

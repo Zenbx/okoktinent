@@ -1,4 +1,5 @@
 """Tests ajoutes par la branche media (module separe pour eviter les conflits de fusion)."""
+import io
 import os
 import uuid
 from datetime import timedelta
@@ -20,11 +21,11 @@ import shutil  # noqa: E402
 import tempfile  # noqa: E402
 
 from django.core.files.uploadedfile import SimpleUploadedFile  # noqa: E402
+from PIL import Image  # noqa: E402
 
-PNG_1PX = bytes.fromhex(
-    "89504e470d0a1a0a0000000d4948445200000001000000010806000000"
-    "1f15c4890000000d49444154789c6360000002000154a24f5d0000000049454e44ae426082"
-)
+_tampon = io.BytesIO()
+Image.new("RGBA", (1, 1)).save(_tampon, "PNG")
+PNG_1PX = _tampon.getvalue()
 
 
 class MediaUploadTests(APITestCase):

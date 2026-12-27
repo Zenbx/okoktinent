@@ -1,4 +1,5 @@
 from datetime import timedelta
+from io import StringIO
 import logging
 import os
 from unittest.mock import patch
@@ -14,7 +15,7 @@ from okok_common.settings_helper import build_https_security_settings
 from rest_framework.test import APITestCase
 
 from accounts.app_key_service import AppKeyService, hash_app_key
-from accounts.models import ApplicationClient, CompteUtilisateur, JetonRafraichissement, JournalActivite, RoleActeur, VerificationOtp
+from accounts.models import ApplicationClient, CompteUtilisateur, JetonRafraichissement, JournalActivite, LimiteEssais, RoleActeur, VerificationOtp
 from accounts.services import _hash_otp
 
 _KEY = rsa.generate_private_key(public_exponent=65537, key_size=2048)
@@ -64,19 +65,17 @@ class AuthEndpointsTests(APITestCase):
         self.assertEqual(r.status_code, 201)
         self.assertEqual(r.data["statut_compte"], "NON_ACTIVE")
 
-        # Duplicate unactivated phone -> 409; resend-otp within 60s -> 429
-        self.assertEqual(
-            self.client.post(
-                "/api/v1/auth/register",
-                {"nom": "Ndi", "telephone": "+237690000101", "motDePasse": "SecretOkok123!"},
-                format="json",
-            ).status_code,
-            409,
+        # R31 : meme reponse pour un numero deja inscrit ; pas de nouveau code avant 60 s (ni a l'inscription, ni au renvoi)
+        dup = self.client.post(
+            "/api/v1/auth/register",
+            {"nom": "Ndi", "telephone": "+237690000101", "motDePasse": "SecretOkok123!"},
+            format="json",
         )
-        self.assertEqual(
-            self.client.post("/api/v1/auth/resend-otp", {"telephone": "+237690000101"}, format="json").status_code,
-            429,
-        )
+        self.assertEqual(dup.status_code, 201)
+        self.assertEqual(dup.data, r.data)
+        r_resend = self.client.post("/api/v1/auth/resend-otp", {"telephone": "+237690000101"}, format="json")
+        self.assertEqual(r_resend.status_code, 200)
+        self.assertEqual(VerificationOtp.objects.filter(telephone_cible="+237690000101").count(), 1)
 
         # Backdate OTP to allow resend after 60s
         VerificationOtp.objects.filter(telephone_cible="+237690000101").update(date_creation=timezone.now() - timedelta(seconds=70))
@@ -84,6 +83,7 @@ class AuthEndpointsTests(APITestCase):
             self.client.post("/api/v1/auth/resend-otp", {"telephone": "+237690000101"}, format="json").status_code,
             200,
         )
+        self.assertEqual(VerificationOtp.objects.filter(telephone_cible="+237690000101").count(), 2)
 
         # 3 wrong OTPs must persist nombre_tentatives despite 422 rollback guard
         for _ in range(3):
@@ -92,7 +92,12 @@ class AuthEndpointsTests(APITestCase):
         otp = VerificationOtp.objects.filter(telephone_cible="+237690000101", est_consomme=False).latest("date_creation")
         self.assertEqual(otp.nombre_tentatives, 3)
 
-        # 4th attempt -> 429
+        # Code epuise : meme message generique ; au 10e echec sur le numero -> 429 (R02)
+        for _ in range(6):
+            self.assertEqual(
+                self.client.post("/api/v1/auth/verify-otp", {"telephone": "+237690000101", "codeOtp": "000000"}, format="json").status_code,
+                422,
+            )
         locked = self.client.post("/api/v1/auth/verify-otp", {"telephone": "+237690000101", "codeOtp": "000000"}, format="json")
         self.assertEqual(locked.status_code, 429)
 
@@ -113,7 +118,7 @@ class AuthEndpointsTests(APITestCase):
             )
 
             # Expire lock window -> must allow login again and reset counter
-            CompteUtilisateur.objects.filter(telephone="+237690000202").update(bloque_jusqua=timezone.now() - timedelta(minutes=1))
+            LimiteEssais.objects.filter(cle="login:tel:+237690000202").update(bloque_jusqua=timezone.now() - timedelta(minutes=1))
             r_login = self.client.post("/api/v1/auth/login", {"telephone": "+237690000202", "motDePasse": "SecretOkok123!"}, format="json")
             self.assertEqual(r_login.status_code, 200)
             acc = r_login.data["accessToken"]
@@ -239,6 +244,39 @@ class AuthEndpointsTests(APITestCase):
             self.assertEqual(r_udet.status_code, 200)
             self.assertNotIn("mot_de_passe_hache", r_udet.data)
 
+    def test_pii_redaction_masks_cameroonian_phone_numbers(self):
+        filt = PIIRedactionFilter()
+
+        def rendu(msg, *args):
+            rec = logging.LogRecord("test", logging.INFO, __file__, 1, msg, args, None)
+            filt.filter(rec)
+            return rec.getMessage()
+
+        for numero in (
+            "+237690009999",
+            "+237 690 00 99 99",
+            "00237690009999",
+            "237690009999",
+            "%2B237690009999",
+            "690009999",
+            "6 90 00 99 99",
+            "690-00-99-99",
+            "222231234",
+        ):
+            self.assertEqual(rendu("client %s.", numero), "client [REDACTED].", numero)
+        self.assertEqual(rendu("GET /x?telephone=690009999&a=1"), "GET /x?telephone=[REDACTED]&a=1")
+
+        for texte in (
+            "montant 15000 FCFA, stock 42, HTTP 200",
+            "horodatage 1766750000, reference 123456789",
+            "transaction 1690009999123, solde 12.690009999",
+            "id 690a0b1c-1234-4abc-8def-690009999123",
+            "id 69000999-9123-4567-8901-234567890123",
+            "id 12345678-6900-0999-9000-000000000000",
+            "commande CMD-690009999",
+        ):
+            self.assertEqual(rendu(texte), texte)
+
 
 @override_settings(JWT_PRIVATE_KEY=_PRIV_PEM, JWT_PUBLIC_KEY=_PUB_PEM)
 class AppKeyAndSeedTests(APITestCase):
@@ -252,9 +290,12 @@ class AppKeyAndSeedTests(APITestCase):
             {"SEED_ADMIN_TELEPHONE": "+237600000000", "SEED_ADMIN_PASSWORD": "SeedAdminPass123!", "SEED_ADMIN_NOM": "SuperAdmin"},
             clear=False,
         ):
-            call_command("seed_admin")
-            call_command("seed_admin")
+            sortie = StringIO()
+            call_command("seed_admin", stdout=sortie)
+            call_command("seed_admin", stdout=sortie)
 
+        self.assertNotIn("600000000", sortie.getvalue())
+        self.assertNotIn("600000000", str(list(JournalActivite.objects.filter(type_action="SEED_ADMIN_INIT").values())))
         admins = CompteUtilisateur.objects.filter(role__code_role="ADMIN")
         self.assertEqual(admins.count(), 1)
         admin = admins.first()

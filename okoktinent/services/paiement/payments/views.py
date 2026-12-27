@@ -94,6 +94,26 @@ class PaiementsView(APIView):
         )
 
 
+class PaiementModeView(APIView):
+    """R41 : indique publiquement si les paiements sont reels ou simules, pour l'afficher sur le site."""
+
+    permission_classes = [AllowAny]
+
+    @safe_extend_schema(
+        tags=TAG,
+        summary="Connaître le mode de paiement",
+        description="Indique si les paiements mobile money sont réels ou simulés (démonstration : aucun argent n'est débité). "
+        "Le site l'affiche dans un bandeau. Accessible à tous, sans corps.",
+        responses={200: inline_serializer("PaiementModeOut", {
+            "mode": serializers.CharField(help_text="SANDBOX (démonstration) ou PRODUCTION."),
+            "paiementsReels": serializers.BooleanField(),
+        })},
+    )
+    def get(self, request):
+        mode = str(settings.PAYMENT_MODE or "SANDBOX").upper()
+        return Response({"mode": mode, "paiementsReels": mode != "SANDBOX"}, status=status.HTTP_200_OK)
+
+
 class PaiementDetailView(APIView):
     permission_classes = [AllowAny]
 
@@ -179,7 +199,7 @@ class PaiementEncaisserEspecesView(APIView):
     @safe_extend_schema(
         tags=TAG,
         summary="Encaisser un paiement en espèces",
-        description="Confirme l'encaissement en espèces d'un paiement à la livraison. Réservé aux livreurs et aux administrateurs. Aucun corps de requête n'est nécessaire.",
+        description="Confirme l'encaissement en espèces d'un paiement à la livraison. Réservé à l'administrateur et au livreur assigné à la livraison de cette commande (403 pour un autre livreur). Aucun corps de requête n'est nécessaire.",
         parameters=[_ID_PAIEMENT],
         request=None,
         responses={200: PaiementSerializer, 403: None, 404: None, 409: None},
@@ -188,6 +208,8 @@ class PaiementEncaisserEspecesView(APIView):
         p = PaiementService.encaisser_especes(
             id_paiement=str(id_paiement),
             correlation_id=getattr(request, "correlation_id", ""),
+            id_acteur=str(request.user.id),
+            role_acteur=request.user.role,
         )
         return Response(PaiementSerializer(p).data, status=status.HTTP_200_OK)
 
@@ -272,9 +294,12 @@ class RemboursementTraiterAdminView(APIView):
         return Response(RemboursementSerializer(remb).data, status=status.HTTP_200_OK)
 
 
+from okok_common.permissions import internal_from  # noqa: E402  (R43, place ici pour limiter les conflits)
+
+
 class InternalPaiementRefundView(APIView):
     authentication_classes = []
-    permission_classes = [IsInternalService]
+    permission_classes = [internal_from("boutique", "livraison")]
 
     @safe_extend_schema(
         tags=["Interne"],
