@@ -2,27 +2,112 @@
 
 Choix pour la preuve de concept (10 000 utilisateurs) : chaque service ecrit dans son propre volume
 Docker, et Nginx sert les fichiers directement sous /media/... (sans passer par Django, sans cle
-d'application, car une balise <img> ne peut pas envoyer d'en-tete). Le code passe par l'API de
-stockage de Django : passer plus tard a S3 ne demandera qu'un changement de configuration.
+d'application, car une balise <img> ne peut pas envoyer d'en-tete).
+
+Si MEDIA_S3_BUCKET est defini, chaque image est aussi copiee dans s3://<bucket>/media/<produits|profils>/
+(bucket prive). Quand un fichier manque sur le disque (instance remplacee), Nginx appelle
+restore_media, qui le recupere dans S3 et le remet dans le volume.
 
 Securite : le type est deduit du contenu du fichier (signature binaire), jamais du nom ni du
-Content-Type envoye par le navigateur ; le nom est aleatoire ; la taille est bornee.
+Content-Type envoye par le navigateur ; le nom est aleatoire ; la taille et les dimensions sont
+bornees. L'image est toujours re-encodee a partir de ses pixels : le fichier envoye n'est jamais
+stocke tel quel (metadonnees EXIF, donnees ajoutees et contenu cache disparaissent).
 """
 from __future__ import annotations
 
+import io
+import logging
+import mimetypes
+import os
+import re
+import tempfile
 import uuid
+import warnings
+from functools import lru_cache
 
+from django.conf import settings
+from django.core.files.base import ContentFile
 from django.core.files.storage import default_storage
+from django.http import FileResponse, Http404
+from django.views.decorators.http import require_safe
+from PIL import Image, ImageOps
 
 from .exceptions import UnprocessableProblem
 
 MAX_IMAGE_BYTES = 4 * 1024 * 1024
+# Un petit fichier peut se decompresser en une image enorme (« bombe ») qui sature la memoire.
+MAX_IMAGE_PIXELS = 25_000_000
+_PIL_FORMATS = {".jpg": "JPEG", ".png": "PNG", ".webp": "WEBP"}
 
 # Signatures binaires (« magic numbers ») des formats acceptes.
 _SIGNATURES = (
     (b"\xff\xd8\xff", ".jpg"),
     (b"\x89PNG\r\n\x1a\n", ".png"),
 )
+
+
+_NAME = re.compile(r"[0-9a-f]{32}\.(jpg|png|webp)")
+logger = logging.getLogger("okok.media")
+
+
+def _bucket() -> str:
+    return os.environ.get("MEDIA_S3_BUCKET", "")
+
+
+@lru_cache(maxsize=1)
+def _s3_client():
+    import boto3  # importe a la demande : inutile quand S3 est desactive
+    from botocore.config import Config
+
+    return boto3.client("s3", config=Config(connect_timeout=3, read_timeout=10, retries={"max_attempts": 2}))
+
+
+def _key(url_prefix: str, name: str) -> str:
+    return f"{url_prefix.strip('/')}/{name}"
+
+
+def _backup(url_prefix: str, name: str) -> bool:
+    """Copie un fichier local sur S3. Un echec est journalise sans bloquer l'utilisateur."""
+    try:
+        _s3_client().upload_file(
+            default_storage.path(name), _bucket(), _key(url_prefix, name),
+            ExtraArgs={"ContentType": mimetypes.guess_type(name)[0] or "application/octet-stream"},
+        )
+        return True
+    except Exception:
+        logger.exception("Copie S3 impossible pour %s", _key(url_prefix, name))
+        return False
+
+
+def backup_all(*, url_prefix: str) -> tuple[int, int]:
+    """Copie sur S3 toutes les images deja presentes. Renvoie (reussies, echouees)."""
+    if not _bucket():
+        return (0, 0)
+    results = [_backup(url_prefix, n) for n in default_storage.listdir("")[1] if _NAME.fullmatch(n)]
+    return (results.count(True), results.count(False))
+
+
+@require_safe
+def restore_media(request, name: str):
+    """Recupere dans S3 une image absente du disque, puis la sert."""
+    if not _bucket() or not _NAME.fullmatch(name):
+        raise Http404
+    target = default_storage.path(name)
+    if not os.path.exists(target):
+        os.makedirs(settings.MEDIA_ROOT, exist_ok=True)
+        handle, tmp = tempfile.mkstemp(dir=settings.MEDIA_ROOT, suffix=".part")
+        os.close(handle)
+        try:
+            _s3_client().download_file(_bucket(), _key(settings.MEDIA_URL_PREFIX, name), tmp)
+            os.chmod(tmp, 0o644)  # lisible par Nginx
+            os.replace(tmp, target)
+        except Exception as exc:
+            logger.warning("Image introuvable sur S3 : %s (%s)", name, exc)
+            raise Http404 from exc
+        finally:
+            if os.path.exists(tmp):
+                os.remove(tmp)
+    return FileResponse(open(target, "rb"), content_type=mimetypes.guess_type(name)[0])
 
 
 def detect_image_extension(head: bytes) -> str | None:
@@ -33,6 +118,32 @@ def detect_image_extension(head: bytes) -> str | None:
     if len(head) >= 12 and head[:4] == b"RIFF" and head[8:12] == b"WEBP":
         return ".webp"
     return None
+
+
+def _reencode(uploaded, ext: str) -> bytes:
+    """Decode l'image et la reecrit a partir de ses seuls pixels, dans le meme format."""
+    fmt = _PIL_FORMATS[ext]
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", Image.DecompressionBombWarning)
+            with Image.open(uploaded, formats=[fmt]) as source:
+                if source.width * source.height > MAX_IMAGE_PIXELS:  # lu dans l'en-tete, avant decodage
+                    raise UnprocessableProblem("L'image est trop grande (25 mégapixels au plus).")
+                source.load()
+                image = ImageOps.exif_transpose(source)  # applique l'orientation avant de perdre l'EXIF
+                if fmt != "JPEG" and image.has_transparency_data:
+                    image = image.convert("RGBA")
+                elif image.mode not in ("RGB", "L"):
+                    image = image.convert("RGB")
+                image.info.clear()  # EXIF, commentaires, profil ICC : rien n'est recopie
+                output = io.BytesIO()
+                image.save(output, fmt, **({} if fmt == "PNG" else {"quality": 90}))
+    except UnprocessableProblem:
+        raise
+    except Exception as exc:  # Pillow leve des types varies sur un fichier corrompu
+        logger.warning("Image refusee : %s", exc)
+        raise UnprocessableProblem("Le fichier image est illisible ou endommagé.") from exc
+    return output.getvalue()
 
 
 def store_image(uploaded, *, url_prefix: str) -> str:
@@ -46,7 +157,10 @@ def store_image(uploaded, *, url_prefix: str) -> str:
     ext = detect_image_extension(head)
     if not ext:
         raise UnprocessableProblem("Formats acceptés : JPEG, PNG ou WebP.")
-    name = default_storage.save(f"{uuid.uuid4().hex}{ext}", uploaded)
+    content = ContentFile(_reencode(uploaded, ext))
+    name = default_storage.save(f"{uuid.uuid4().hex}{ext}", content)
+    if _bucket():
+        _backup(url_prefix, name)
     return f"{url_prefix.rstrip('/')}/{name}"
 
 
@@ -60,3 +174,8 @@ def delete_image(url: str | None, *, url_prefix: str) -> None:
         return
     if default_storage.exists(name):
         default_storage.delete(name)
+    if _bucket():
+        try:
+            _s3_client().delete_object(Bucket=_bucket(), Key=_key(url_prefix, name))
+        except Exception:
+            logger.exception("Suppression S3 impossible pour %s", _key(url_prefix, name))

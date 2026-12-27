@@ -12,7 +12,7 @@ from rest_framework.test import APITestCase
 
 from django.core.management import call_command
 
-from shop.models import Commande, EvenementOutbox, Produit
+from shop.models import Commande, EvenementOutbox, Fournisseur, Menu, Produit
 from shop.services import OUTBOX_MAX_TENTATIVES, BoutiqueService
 
 _KEY = rsa.generate_private_key(public_exponent=65537, key_size=2048)
@@ -105,6 +105,14 @@ class BoutiqueEndpointsTests(APITestCase):
         )
         self.assertEqual(Produit.objects.get(id_produit=prod_id).stock_disponible, 10)
 
+        # R39 : zone non verifiee (Livraison injoignable) -> 503, jamais le tarif envoye par le client
+        mock_svc_int.side_effect = lambda url, **_kw: (503, {}) if "/zones/" in url else (201, {"ok": True})
+        self.assertEqual(
+            self.client.post("/api/v1/commandes", {"modeRemise": "LIVRAISON", "idCreneau": str(uuid.uuid4()), "idZone": str(uuid.uuid4()), "telVisiteur": "+237690000111", "fraisLivraisonFcfa": 0}, HTTP_IDEMPOTENCY_KEY=str(uuid.uuid4()), format="json").status_code,
+            503,
+        )
+        self.assertEqual(Produit.objects.get(id_produit=prod_id).stock_disponible, 10)
+
         def _liv_ok(url, **_kwargs):
             if "/zones/" in url:
                 return (200, {"tarif_fcfa": 1000})
@@ -190,7 +198,8 @@ class BoutiqueEndpointsTests(APITestCase):
     @patch("shop.views.call_internal_service")
     @patch("shop.services.call_internal_service")
     def test_frontend_evolutions_b01_to_b07_b11_b13_b16_b18(self, mock_svc_int, mock_view_int):
-        mock_svc_int.return_value = (201, {"tarif_fcfa": 1000})
+        # La route zones/{id} de Livraison repond 200 ; les reservations 201
+        mock_svc_int.side_effect = lambda url, **_kw: (200 if "/zones/" in url else 201, {"tarif_fcfa": 1000})
         admin_id, fourn_id, client_id = str(uuid.uuid4()), str(uuid.uuid4()), str(uuid.uuid4())
 
         # Menu + Produit image_url + ?mine=true + GET /produits/{id} + PATCH/DELETE menu
@@ -421,3 +430,37 @@ class SchedulerAndOutboxTests(APITestCase):
         p = Produit.objects.get(id_produit=self.produit_id)
         self.assertEqual((p.stock_disponible, p.stock_reserve), (4, 0))
         self.assertTrue(any(u.endswith(f"/creneaux/reservations/{cmd_id}") for u in self._urls(mock_int)))
+
+
+@override_settings(JWT_PUBLIC_KEY=_PUB)
+class RestockStatusTests(APITestCase):
+    """Un plat epuise doit redevenir publie quand son stock remonte."""
+
+    def setUp(self):
+        owner = str(uuid.uuid4())
+        fournisseur = Fournisseur.objects.create(id_utilisateur_ref=owner, nom_etablissement="F", telephone="+237690000001")
+        menu = Menu.objects.create(nom="M", categorie="OKOK")
+        self.prod = Produit.objects.create(
+            menu=menu, fournisseur=fournisseur, nom="P", prix_fcfa=1500, poids_net_g=300,
+            stock_disponible=0, statut_publication="INDISPONIBLE",
+        )
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {_jwt(owner, 'FOURNISSEUR')}")
+
+    def _patch(self, status_before, stock_before, payload):
+        Produit.objects.filter(pk=self.prod.pk).update(statut_publication=status_before, stock_disponible=stock_before)
+        r = self.client.patch(f"/api/v1/produits/{self.prod.pk}", payload, format="json")
+        self.assertEqual(r.status_code, 200, r.data)
+        self.prod.refresh_from_db()
+        return self.prod.statut_publication
+
+    def test_restock_republishes_sold_out_product(self):
+        self.assertEqual(self._patch("INDISPONIBLE", 0, {"stockDisponible": 50}), "PUBLIE")
+
+    def test_price_change_resending_same_stock_keeps_manual_unavailability(self):
+        self.assertEqual(self._patch("INDISPONIBLE", 8, {"stockDisponible": 8, "prixFcfa": 2000}), "INDISPONIBLE")
+
+    def test_draft_stays_draft(self):
+        self.assertEqual(self._patch("BROUILLON", 0, {"stockDisponible": 50}), "BROUILLON")
+
+    def test_explicit_status_wins(self):
+        self.assertEqual(self._patch("INDISPONIBLE", 0, {"stockDisponible": 50, "statutPublication": "INDISPONIBLE"}), "INDISPONIBLE")

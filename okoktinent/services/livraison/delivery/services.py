@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import json
 import logging
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
@@ -63,6 +63,31 @@ def _persist_hot_chain_incident(id_livraison: Any, scelle_intact: bool, temp_c: 
         return inc
 
 
+def _maintenant_local() -> datetime:
+    return timezone.localtime(timezone.now())
+
+
+def creneau_ferme_a_la_commande(creneau: CreneauHoraire, maintenant: datetime | None = None) -> bool:
+    """R39 : heure limite verifiee avec l'heure du serveur (fuseau TIME_ZONE).
+
+    - creneau a date precise : ferme si cette date est passee, ou si c'est aujourd'hui et l'heure limite est passee ;
+    - creneau recurrent : ferme pour aujourd'hui une fois l'heure limite passee (les autres jours restent ouverts).
+    Heure limite = debut du creneau moins CRENEAU_DELAI_COMMANDE_MIN minutes.
+    """
+    local = timezone.localtime(maintenant) if maintenant else _maintenant_local()
+    aujourdhui = local.date()
+    if creneau.date_specifique:
+        if creneau.date_specifique < aujourdhui:
+            return True
+        if creneau.date_specifique > aujourdhui:
+            return False
+    elif creneau.jour_semaine is None or creneau.jour_semaine != aujourdhui.weekday():
+        return False
+    delai = timedelta(minutes=int(getattr(settings, "CRENEAU_DELAI_COMMANDE_MIN", 0)))
+    limite = timezone.make_aware(datetime.combine(aujourdhui, creneau.heure_debut), local.tzinfo) - delai
+    return local >= limite
+
+
 class LivraisonService:
     @staticmethod
     def ensure_no_slot_overlap(*, jour_semaine: int | None, date_specifique: Any, heure_debut, heure_fin, exclude_id=None) -> None:
@@ -119,6 +144,8 @@ class LivraisonService:
         creneau = CreneauHoraire.objects.select_for_update().filter(id_creneau=id_creneau, statut_creneau="ACTIF").first()
         if not creneau:
             raise ConflictProblem("Créneau inexistant ou désactivé.")
+        if creneau_ferme_a_la_commande(creneau):
+            raise ConflictProblem("Heure limite de commande dépassée pour ce créneau.")
 
         LivraisonService._reclaim_expired_reservations(creneau.id_creneau)
 
@@ -240,7 +267,7 @@ class LivraisonService:
     def record_gps(*, liv: Livraison, id_utilisateur_livreur: str, lat: Decimal, lon: Decimal, correlation_id: str = "") -> PositionGps:
         if not (Decimal("-90") <= lat <= Decimal("90")) or not (Decimal("-180") <= lon <= Decimal("180")):
             raise UnprocessableProblem("Coordonnées GPS hors bornes (latitude [-90,90], longitude [-180,180]).")
-        locked = Livraison.objects.select_for_update().select_related("livreur").get(id_livraison=liv.id_livraison)
+        locked = Livraison.objects.select_for_update(of=("self",)).select_related("livreur").get(id_livraison=liv.id_livraison)
         if not locked.livreur or str(locked.livreur.id_utilisateur_ref) != str(id_utilisateur_livreur):
             raise ForbiddenProblem("Course non assignée à ce livreur.")
         if locked.statut_livraison not in ("ASSIGNEE", "EN_COURS"):
@@ -358,7 +385,7 @@ class LivraisonService:
     def cancel_delivery(*, id_livraison: str, actor_id: str, actor_role: str, motif: str, correlation_id: str = "") -> Livraison:
         if not motif.strip():
             raise UnprocessableProblem("Motif d'annulation requis (UC-18).")
-        liv = Livraison.objects.select_for_update().select_related("livreur").filter(id_livraison=id_livraison).first()
+        liv = Livraison.objects.select_for_update(of=("self",)).select_related("livreur").filter(id_livraison=id_livraison).first()
         if not liv:
             raise NotFoundProblem("Livraison introuvable.")
         if actor_role.upper() != "ADMIN":

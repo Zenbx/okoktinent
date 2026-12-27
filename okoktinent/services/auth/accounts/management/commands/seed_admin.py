@@ -30,7 +30,7 @@ class Command(BaseCommand):
             return
 
         if CompteUtilisateur.objects.filter(telephone=telephone).exists():
-            self.stdout.write(self.style.SUCCESS(f"Compte {telephone} déjà présent — aucune action requise."))
+            self.stdout.write(self.style.SUCCESS("Un compte utilise déjà le téléphone de l'administrateur : aucune action requise."))
             return
 
         admin_role = RoleActeur.objects.get(code_role="ADMIN")
@@ -46,6 +46,6 @@ class Command(BaseCommand):
                 doit_changer_mdp=True,
                 langue_preferee="fr",
             )
-            _log_audit(admin, "SEED_ADMIN_INIT", "127.0.0.1", {"telephone": telephone})
+            _log_audit(admin, "SEED_ADMIN_INIT", "127.0.0.1", {})
 
-        self.stdout.write(self.style.SUCCESS(f"Compte ADMIN initial créé ({telephone})."))
+        self.stdout.write(self.style.SUCCESS("Compte ADMIN initial créé."))

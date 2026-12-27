@@ -34,6 +34,17 @@ http {
         ""      $scheme;
     }
 
+    # R22 : journal d'acces sans donnees personnelles. Ni chaine de requete (les API recoivent ?telephone=),
+    # ni Referer, ni utilisateur HTTP Basic (fourni par le client).
+    map $request_uri $chemin_sans_requete {
+        "~^(?<chemin>[^?]*)" $chemin;
+    }
+    log_format sans_donnees_personnelles '$remote_addr [$time_local] "$request_method $chemin_sans_requete $server_protocol" '
+                                         '$status $body_bytes_sent $request_time "$http_user_agent" $correlation_id';
+    access_log /var/log/nginx/access.log sans_donnees_personnelles;
+    # Les rejets de limit_req recopient la requete complete dans le journal d'erreurs : niveau info, non ecrit.
+    limit_req_log_level info;
+
     upstream svc_auth         { server auth:8000; }
     upstream svc_boutique     { server boutique:8000; }
     upstream svc_paiement     { server paiement:8000; }

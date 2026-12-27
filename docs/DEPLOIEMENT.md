@@ -36,7 +36,7 @@ Une seule machine virtuelle AWS (instance EC2) héberge toute la plateforme sous
 | `postgres` | Base PostgreSQL 16, un schéma par service |
 | `redis-broker`, `redis-cache` | Deux instances Redis 7 (messages et cache) |
 
-La machine est gérée par AWS Elastic Beanstalk (EB), en mode « instance unique » (pas de répartiteur de charge), sur la plateforme « Docker sur Amazon Linux 2023 ». Il n'y a pas de nom de domaine : on accède à l'application par son adresse IP, avec un certificat TLS auto-signé.
+La machine est gérée par AWS Elastic Beanstalk (EB), en mode « instance unique » (pas de répartiteur de charge), sur la plateforme « Docker sur Amazon Linux 2023 ». Par défaut, on accède à l'application par son adresse IP, avec un certificat TLS auto-signé ; la section 11.11 décrit le passage à un nom de domaine avec un certificat Let's Encrypt.
 
 ### 1.2 Chaîne de livraison
 
@@ -272,6 +272,7 @@ Tout se trouve dans le dossier `okoktinent/` du dépôt :
 | `.platform/hooks/predeploy/01_prepare_env_and_keys.sh` | Génère les clés JWT et le fichier `.env` des secrets (section 6.3) |
 | `.platform/hooks/postdeploy/01_migrate_and_views.sh` | Migrations, comptes de départ, vues de la base (section 6.4) |
 | `infra/scripts/package_eb.sh` | Fabrique le zip |
+| `infra/backup/*.sh`, `.platform/hooks/postdeploy/02_install_backup.sh` | Sauvegarde quotidienne de la base et test de restauration (section 11.5) |
 | `infra/nginx/` | Image de la passerelle, certificat auto-signé |
 | `Jenkinsfile`, `infra/scripts/*.sh` | Pipeline de livraison |
 
@@ -635,15 +636,50 @@ Attention : les migrations de base de données ne sont pas annulées par un reto
 
 ### 11.5 Sauvegarde de la base
 
-Aucune sauvegarde automatique n'est en place à la date de rédaction : c'est le principal risque d'exploitation restant. Pour une copie manuelle, sur l'instance :
+**Ce qui est fait.** Chaque jour vers 01 h 30 UTC, `infra/backup/backup_db.sh` exporte toutes les bases et les rôles (`pg_dumpall`), compresse, vérifie que l'export est complet, puis l'envoie chiffré (SSE-S3, AES256) sous `s3://<bucket>/backups/`. Le bucket est celui de la variable `MEDIA_S3_BUCKET` (section 11.10). Si elle est vide, la sauvegarde est désactivée. Le fichier temporaire (mode 600, sous `/var/tmp`) est supprimé dans tous les cas.
+
+**Installation.** Le hook `.platform/hooks/postdeploy/02_install_backup.sh` installe le timer systemd `okok-backup.timer` à chaque déploiement complet. Une exécution manquée (instance arrêtée) est rattrapée au démarrage.
+
+**Vérifier et lancer à la main** (sur l'instance, par Session Manager) :
+
+```bash
+systemctl list-timers okok-backup.timer
+sudo systemctl start okok-backup.service        # sauvegarde immédiate
+sudo journalctl -u okok-backup.service -n 50    # résultat ; un échec commence par "ECHEC"
+systemctl is-failed okok-backup.service         # "failed" si la dernière sauvegarde a échoué
+```
+
+Aucune alerte automatique n'est envoyée : contrôlez ces commandes, ou la date du dernier objet sous `backups/`, au moins une fois par semaine.
+
+**Tester la restauration** (à faire après la mise en service, puis chaque mois) :
+
+```bash
+cd /var/app/current && sudo ./infra/backup/restore_test.sh
+```
+
+Le script télécharge la dernière sauvegarde, la restaure dans un conteneur PostgreSQL jetable sans réseau, compte les tables, puis supprime le conteneur. La base réelle n'est pas touchée.
+
+**Conservation.** 30 jours (variable `BACKUP_RETENTION_DAYS` pour changer). Seuls les objets `backups/okoktinent-*.sql.gz` sont supprimés. Le bucket étant versionné, une suppression garde l'ancienne version : pour la purger, ajoutez dans la console S3 une règle de cycle de vie **limitée au préfixe `backups/`** qui expire les versions non actuelles après 30 jours. Ne jamais appliquer de règle au préfixe `media/`.
+
+**Droits.** Le rôle d'instance doit avoir `s3:ListBucket`, `s3:PutObject`, `s3:GetObject` et `s3:DeleteObject` sur ce bucket. C'est le cas avec la politique actuelle `PowerUserAccess`. Si vous la remplacez par les politiques de la section 3.2, ajoutez ces droits.
+
+**Restaurer en production** (perte de la base ; les applications sont arrêtées pendant l'opération) :
 
 ```bash
 cd /var/app/current
-sudo docker compose exec -T postgres sh -c 'pg_dump -U "$POSTGRES_USER" "$POSTGRES_DB"' | gzip > /tmp/okoktinent-$(date +%F).sql.gz
-aws s3 cp /tmp/okoktinent-$(date +%F).sql.gz s3://<BUCKET_SAUVEGARDES>/
+aws s3 ls s3://<BUCKET>/backups/                # choisir la sauvegarde
+( umask 077; aws s3 cp s3://<BUCKET>/backups/<FICHIER>.sql.gz /var/tmp/restore.sql.gz )
+sudo docker compose stop                        # arrête tout
+sudo docker compose up -d postgres              # la base seule
+# Supprime la base actuelle : vérifiez le fichier téléchargé avant (gzip -t /var/tmp/restore.sql.gz).
+sudo docker compose exec -T postgres sh -c 'dropdb -U "$POSTGRES_USER" "$POSTGRES_DB"'
+gzip -dc /var/tmp/restore.sql.gz | sudo docker compose exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d postgres'
+rm -f /var/tmp/restore.sql.gz
 ```
 
-Cette procédure n'a pas été exécutée sur l'environnement de production au moment de la rédaction : testez-la, y compris une restauration sur une machine vierge, avant de vous y fier. Le rôle d'instance doit avoir le droit d'écrire dans le bucket choisi.
+Les erreurs `role "..." already exists` sont attendues. Relancez ensuite un déploiement complet, qui réaligne les mots de passe des rôles et redémarre les services.
+
+**Ce que la sauvegarde ne contient pas.** Le `.env` (dont `APP_KEY_PEPPER`) et les clés JWT de `/opt/okoktinent-secrets/`. Sans le même `APP_KEY_PEPPER`, les clés d'application restaurées sont inutilisables. Conservez une copie de ce dossier dans un coffre de mots de passe, hors de l'instance.
 
 ### 11.6 Changer un secret
 
@@ -678,6 +714,47 @@ Les commandes se lancent à la main par Session Manager (`sudo -i`, puis `cd /va
 | Supprimer les comptes aléatoires | `... seed_random_test_accounts --purge` (les 3 comptes fixes ne sont pas touchés) |
 
 Sans `SEED_TEST_PASSWORD`, un mot de passe aléatoire est généré par compte et affiché une seule fois. Il n'y a pas de compte administrateur de test : l'administrateur est créé par `seed_admin`. Un compte créé par ces scripts n'a pas d'adresse e-mail et ne reçoit donc pas d'OTP par mail.
+
+### 11.10 Copie des images sur S3
+
+Les images restent servies par Nginx depuis les volumes. Si la variable `MEDIA_S3_BUCKET` est définie dans la console EB (valeur : le bucket des livrables, `okoktinent-eb-artifacts-<ID_COMPTE_AWS>`), chaque image envoyée est aussi copiée sous `media/produits/` ou `media/profils/`. Le bucket reste privé. Quand un fichier manque dans le volume (instance remplacée), le service le récupère dans S3 à la première demande.
+
+Copier une fois les images déjà présentes, après avoir défini la variable :
+
+```
+docker compose exec -T boutique python manage.py shell -c "from okok_common import media; print(media.backup_all(url_prefix='/media/produits'))"
+docker compose exec -T auth python manage.py shell -c "from okok_common import media; print(media.backup_all(url_prefix='/media/profils'))"
+```
+
+Le résultat est `(réussies, échouées)`. Un échec de copie ne bloque pas l'envoi d'une photo : il est écrit dans le journal du service, et ces deux commandes rattrapent les images manquantes. Ne pas ajouter de règle d'expiration qui toucherait le préfixe `media/`.
+
+### 11.11 Nom de domaine et certificat Let's Encrypt
+
+Avec `TLS_MODE=certbot`, le script `okoktinent/infra/tls/certbot_tls.sh` obtient un certificat reconnu par les navigateurs (défi HTTP-01 sur le port 80) et un minuteur systemd (`okok-certbot.timer`, deux fois par jour) le renouvelle puis recharge Nginx. Certificats et fichiers du défi sont dans `/opt/okoktinent-certbot/` (hors du dossier de l'application, ils survivent aux déploiements). Aucun service AWS supplémentaire n'est utilisé. Sans certificat (premier essai en échec), le site reste en ligne avec le certificat auto-signé et le déploiement réussit.
+
+Étapes du propriétaire :
+
+1. Sur https://www.duckdns.org, créer un sous-domaine et y saisir l'adresse IP élastique de l'instance. Vérifier depuis son poste : `nslookup <nom>.duckdns.org` doit renvoyer cette adresse.
+2. Vérifier que le groupe de sécurité de l'instance autorise les ports 80 et 443 depuis `0.0.0.0/0`. Le port 80 doit rester ouvert en permanence, pour les renouvellements.
+3. Fusionner la modification et laisser Jenkins faire un déploiement complet (plan `full`).
+4. Essai : dans la console EB (Configuration, puis propriétés d'environnement), saisir :
+
+| Variable | Valeur |
+|---|---|
+| `TLS_MODE` | `certbot` |
+| `TLS_DOMAIN` | `<nom>.duckdns.org` (sans `https://` ni `/`) |
+| `TLS_EMAIL` | adresse de contact (facultative) |
+| `TLS_STAGING` | `true` |
+
+5. Après la mise à jour, ouvrir `https://<nom>.duckdns.org/`. Le navigateur affiche encore un avertissement, mais l'émetteur du certificat doit être un émetteur de test Let's Encrypt (mention « STAGING »). En cas d'échec, consulter `/var/log/eb-hooks.log` et `/opt/okoktinent-certbot/log/letsencrypt.log` (Session Manager, section 11.1).
+6. Passage au certificat réel : mettre `TLS_STAGING` à `false` et, dans la même mise à jour, `CORS_ALLOW_ORIGIN` à `https://<nom>.duckdns.org` (ajouter les autres origines encore utilisées, séparées par des virgules). Vérifier que le navigateur n'affiche plus d'avertissement.
+7. Si le frontend Vercel est encore utilisé, y définir `API_ORIGIN=https://<nom>.duckdns.org`.
+
+Faire l'essai avec `TLS_STAGING=true` d'abord : Let's Encrypt limite le nombre d'essais et de certificats en production.
+
+Relancer l'obtention sans attendre le minuteur : `sudo systemctl start okok-certbot.service`, puis `journalctl -u okok-certbot.service`. Vérifier le minuteur : `systemctl list-timers okok-certbot.timer`.
+
+`DJANGO_ALLOWED_HOSTS` n'a pas à changer : Nginx transmet `Host: nginx` aux services. L'accès par adresse IP reste possible (`http://<IP_APP>/healthz` répond toujours 200), mais en HTTPS le navigateur signalera que le certificat ne correspond pas à l'adresse. Retour arrière : `TLS_MODE=selfsigned`.
 
 ---
 
@@ -716,7 +793,7 @@ Ces incidents sont réellement arrivés pendant le déploiement initial. Ils ser
 
 Définies par défaut dans `.ebextensions/02_beanstalk_settings.config` et complétées par le `predeploy` :
 
-`DJANGO_ENV`, `DJANGO_DEBUG`, `DJANGO_ALLOWED_HOSTS`, `NGINX_HOST_PORT`, `NGINX_HTTPS_PORT`, `HTTPS_ENABLED`, `TLS_MODE`, `CORS_ALLOW_ORIGIN`, `APP_KEY_REQUIRED_ON_LOGIN`, `PAYMENT_MODE`, `SMS_PROVIDER`, `SMS_SENDER_ID`, `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_HOST`, `POSTGRES_PORT`, `SEED_ADMIN_TELEPHONE`, `SEED_ADMIN_NOM`.
+`DJANGO_ENV`, `DJANGO_DEBUG`, `DJANGO_ALLOWED_HOSTS`, `NGINX_HOST_PORT`, `NGINX_HTTPS_PORT`, `HTTPS_ENABLED`, `TLS_MODE`, `TLS_DOMAIN`, `TLS_EMAIL`, `TLS_STAGING`, `CORS_ALLOW_ORIGIN`, `APP_KEY_REQUIRED_ON_LOGIN`, `PAYMENT_MODE`, `SMS_PROVIDER`, `SMS_SENDER_ID`, `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_HOST`, `POSTGRES_PORT`, `SEED_ADMIN_TELEPHONE`, `SEED_ADMIN_NOM`.
 
 Générées au premier déploiement (secrets) : `POSTGRES_PASSWORD`, `SVC_AUTH_DB_PASS`, `SVC_BOUTIQUE_DB_PASS`, `SVC_PAIEMENT_DB_PASS`, `SVC_LIVRAISON_DB_PASS`, `SVC_NOTIFICATION_DB_PASS`, `IA_READONLY_DB_PASS`, `REDIS_BROKER_PASSWORD`, `REDIS_CACHE_PASSWORD`, `DJANGO_SECRET_KEY_AUTH`, `DJANGO_SECRET_KEY_BOUTIQUE`, `DJANGO_SECRET_KEY_PAIEMENT`, `DJANGO_SECRET_KEY_LIVRAISON`, `DJANGO_SECRET_KEY_NOTIFICATION`, `INTERNAL_SERVICE_TOKEN`, `MOMO_WEBHOOK_SECRET`, `OM_WEBHOOK_SECRET`, `SANDBOX_WEBHOOK_SECRET`, `APP_KEY_PEPPER`, `BOOTSTRAP_APP_KEY`, `SEED_ADMIN_PASSWORD`.
 
