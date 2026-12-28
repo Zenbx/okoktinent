@@ -9,6 +9,7 @@ import { fcfa } from '../../core/money';
 import { Creneau, Menu, Panier, Zone } from '../../core/models';
 import { PHONE_HINT, isValidPhone, normalizePhone } from '../../core/phone';
 import { ToastService } from '../../core/toast.service';
+import { memoriserSuivi } from '../../core/suivi';
 
 @Component({
   selector: 'app-checkout-page',
@@ -83,6 +84,7 @@ import { ToastService } from '../../core/toast.service';
           @if (formError()) {
             <p class="chip bad" role="alert">{{ formError() }}</p>
           }
+          <p class="tiny">Nom, téléphone et adresse servent uniquement à préparer et livrer cette commande. <a routerLink="/confidentialite">En savoir plus</a></p>
           <button class="btn" type="submit" [disabled]="busy() || !idCreneau">Confirmer la commande</button>
         </form>
         <aside class="card stack">
@@ -219,6 +221,7 @@ export class CheckoutPage {
       sessionStorage.setItem('okok_last_commande', commande.id_commande);
       sessionStorage.setItem('okok_last_tel', tel);
       sessionStorage.setItem('okok_last_ref', commande.reference);
+      memoriserSuivi(commande.id_commande, commande.reference, commande.jeton_suivi);
       this.toast.success(`Commande ${commande.reference} enregistrée. Il reste à la payer.`);
       await this.router.navigate(['/paiement', commande.id_commande]);
     } catch (err) {

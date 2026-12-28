@@ -24,9 +24,9 @@ export const routes: Routes = [
       { path: 'commandes/:id', loadComponent: () => import('./features/client/order-detail.page').then((m) => m.OrderDetailPage) },
       { path: 'suivi/:id', loadComponent: () => import('./features/client/track.page').then((m) => m.TrackPage) },
       { path: 'compte', loadComponent: () => import('./features/client/account.page').then((m) => m.AccountPage) },
+      { path: 'confidentialite', loadComponent: () => import('./features/legal/confidentialite.page').then((m) => m.ConfidentialitePage) },
       { path: 'avis/:id', canActivate: [authGuard], loadComponent: () => import('./features/client/review.page').then((m) => m.ReviewPage) },
       { path: 'changer-mot-de-passe', canActivate: [authGuard], loadComponent: () => import('./features/auth/password.page').then((m) => m.PasswordPage) },
-      { path: '**', loadComponent: () => import('./features/public/not-found.page').then((m) => m.NotFoundPage) },
     ],
   },
   {
@@ -80,5 +80,12 @@ export const routes: Routes = [
       { path: '**', loadComponent: () => import('./features/public/not-found.page').then((m) => m.NotFoundPage) },
     ],
   },
-  { path: '**', loadComponent: () => import('./features/public/not-found.page').then((m) => m.NotFoundPage) },
+  // Doit rester en dernier : placé dans le groupe public, '**' masquerait les espaces staff.
+  {
+    path: '',
+    component: PublicLayout,
+    children: [
+      { path: '**', loadComponent: () => import('./features/public/not-found.page').then((m) => m.NotFoundPage) },
+    ],
+  },
 ];
